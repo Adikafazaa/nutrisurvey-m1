@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NutriSurvey M1</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">NutriSurvey <span class="badge">ARM64 / Core</span></div>
+    <div class="actions">
+      <button id="btn-load-dir">Select Data Folder</button>
+      <button id="btn-import-epl" disabled>Open .epl</button>
+      <button id="btn-save-epl" disabled>Save .epl</button>
+      <button id="btn-save-csv" disabled>Export CSV</button>
+    </div>
+    <div id="status-text" class="status">Select NutriSurvey data folder (bls.dat, sprache.dat, *.rcd)</div>
+  </header>
+
+  <main class="layout">
+    <section class="panel search-panel">
+      <h2>Food Database</h2>
+      <div class="row">
+        <select id="group-filter"><option value="">All groups</option></select>
+      </div>
+      <div class="row">
+        <input id="search-input" type="text" placeholder="Search food name or BLS code..." disabled />
+      </div>
+      <div id="search-results" class="list"></div>
+    </section>
+
+    <section class="panel plan-panel">
+      <div class="plan-header">
+        <h2>Meal Plan</h2>
+        <div class="controls">
+          <label>Meal
+            <select id="meal-select">
+              <option>BREAKFAST</option>
+              <option>1. BREAK</option>
+              <option>LUNCH</option>
+              <option>2. BREAK</option>
+              <option>DINNER</option>
+              <option>IN BETWEEN</option>
+            </select>
+          </label>
+          <label>Days <input id="days-input" type="number" min="1" max="31" value="1" /></label>
+          <button id="btn-clear-plan" disabled>Clear</button>
+        </div>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr><th>Meal</th><th>Code</th><th>Food</th><th>Grams</th><th></th></tr>
+        </thead>
+        <tbody id="plan-body"></tbody>
+      </table>
+    </section>
+
+    <section class="panel summary-panel">
+      <h2>Nutrition Analysis</h2>
+      <div class="controls col-controls">
+        <label>Rec File <select id="rec-file"></select></label>
+        <label>Group <select id="rec-group"></select></label>
+        <div class="row">
+          <label class="inline"><input id="unit-kcal" type="checkbox" checked /> kcal</label>
+          <label class="inline"><input id="mode-123058" type="checkbox" /> 12/30/58%</label>
+          <input id="target-kcal" type="number" placeholder="Target kcal" disabled />
+        </div>
+      </div>
+      <div id="macro-bars" class="macro-bars"></div>
+      <table class="data-table">
+        <thead>
+          <tr><th>Nutrient</th><th class="num">Amount</th><th class="num">Rec</th><th class="num">%</th></tr>
+        </thead>
+        <tbody id="summary-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

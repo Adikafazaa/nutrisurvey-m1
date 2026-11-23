@@ -1,0 +1,15 @@
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+
+# NutriSurvey original data / binaries (never commit copyrighted datasets)
+*.dat
+*.DAT
+*.rcd
+*.epl
+*.exe
+*.dll
