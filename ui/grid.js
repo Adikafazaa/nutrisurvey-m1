@@ -1,6 +1,9 @@
 import {
   state,
   commitMutation,
+  savePrefs,
+  getNormalizedRange,
+  setTsvBuilder,
   insertLineAtActiveRow,
   deleteSelectedContents,
   cutSelectedRows,
@@ -11,30 +14,43 @@ import {
 
 let editing = null; // { row, key }
 let actions = {};
+let dragMode = null; // "cell" | "row" | null
+let dragMaxCol = 1;
 
 export function setGridActions(a) { actions = a; }
 export function isEditingCell() { return editing !== null; }
+
+function cw(key, fallback) {
+  const v = state.colWidths?.[key];
+  return typeof v === "number" && v >= 48 ? v : fallback;
+}
 
 export function getColumns() {
   const cols = [
     { key: "idx", label: "", width: 44, fixed: true, num: false },
   ];
-  if (state.showCodeCol) cols.push({ key: "code", label: "Code", width: 78, num: false });
-  cols.push({ key: "food", label: "Food", width: 250, editable: true, num: false });
-  cols.push({ key: "amount", label: "Amount", width: 84, editable: true, num: true });
-  if (state.showPortionCol) cols.push({ key: "portion", label: "Portion", width: 120, num: false });
-  cols.push({ key: "energy", label: state.kcal ? "Energy (kcal)" : "Energy (kJ)", width: 96, num: true });
+  if (state.showCodeCol) cols.push({ key: "code", label: "Code", width: cw("code", 78), num: false });
+  cols.push({ key: "food", label: "Food", width: cw("food", 250), editable: true, num: false });
+  cols.push({ key: "amount", label: "Amount", width: cw("amount", 84), editable: true, num: true });
+  if (state.showPortionCol) cols.push({ key: "portion", label: "Portion", width: cw("portion", 120), num: false });
+  cols.push({
+    key: "energy",
+    label: state.kcal ? "Energy (kcal)" : "Energy (kJ)",
+    width: cw("energy", 96),
+    num: true,
+  });
 
   for (let i = 0; i < state.displayIndices.length; i++) {
     const ni = state.displayIndices[i];
-    if (ni === 0) continue; // Energy already shown in col Energy
+    if (ni === 0) continue;
     const m = state.meta[ni];
     if (!m) continue;
+    const key = `nut_${ni}`;
     cols.push({
-      key: `nut_${i}`,
+      key,
       nutPos: i,
       label: m.unit ? `${m.short_name} (${m.unit})` : m.short_name,
-      width: 96,
+      width: cw(key, 96),
       num: true,
       decimals: m.decimals ?? 1,
     });
@@ -42,53 +58,139 @@ export function getColumns() {
   return cols;
 }
 
+function getCellText(r, ri, rv, c) {
+  if (c.key === "idx") return String(ri + 1);
+  if (c.key === "code") return r.code;
+  if (c.key === "food") return r.name;
+  if (c.key === "amount") return r.kind === "food" ? formatNum(r.grams, 1) : "";
+  if (c.key === "portion") {
+    return r.kind === "food" && ri === state.activeCell.row && state.workspaceResult?.selectedFood?.portions?.[0]
+      ? state.workspaceResult.selectedFood.portions[0].label
+      : "";
+  }
+  if (c.key === "energy") return rv?.energy != null ? formatNum(rv.energy, 1) : "";
+  if (c.nutPos != null) {
+    const v = rv?.nutrients?.[c.nutPos];
+    return v != null ? formatNum(v, 1) : "";
+  }
+  return "";
+}
+
+setTsvBuilder(({ r0, r1, c0, c1 }) => {
+  const cols = getColumns();
+  const vals = state.workspaceResult?.gridValues || [];
+  const lines = [];
+  const startCol = Math.max(1, c0);
+  const endCol = Math.min(cols.length - 1, c1);
+  for (let ri = r0; ri <= r1 && ri < state.rows.length; ri++) {
+    const row = [];
+    for (let ci = startCol; ci <= endCol; ci++) {
+      row.push(getCellText(state.rows[ri], ri, vals[ri], cols[ci]));
+    }
+    lines.push(row.join("\t"));
+  }
+  return lines.join("\n");
+});
+
 export function renderGrid() {
+  const colgroup = document.getElementById("grid-colgroup");
   const thead = document.getElementById("grid-head");
   const tbody = document.getElementById("grid-body");
   const cols = getColumns();
+  dragMaxCol = cols.length - 1;
 
-  // Clamp activeCell safely
   if (state.activeCell.row >= state.rows.length) state.activeCell.row = state.rows.length - 1;
   if (state.activeCell.col >= cols.length) state.activeCell.col = cols.length - 1;
   if (state.activeCell.col < 1) state.activeCell.col = cols.findIndex((c) => c.key === "food");
 
-  const activeColKey = cols[state.activeCell.col]?.key;
-
+  colgroup.innerHTML = "";
   thead.innerHTML = "";
   const htr = document.createElement("tr");
+
+  const fixedKeys = state.displayMode === "NC"
+    ? new Set(["idx", "code", "food", "amount"])
+    : new Set(["idx"]);
+  const lastFixedIdx = cols.reduce((acc, c, i) => (fixedKeys.has(c.key) ? i : acc), 0);
+
+  const liveWidths = cols.map((c) => c.width);
+  const updateStickyPositions = () => {
+    let left = 0;
+    for (let ci = 0; ci <= lastFixedIdx; ci++) {
+      const px = `${left}px`;
+      document.querySelectorAll(`#grid-head th[data-col="${ci}"], #grid-body td[data-col="${ci}"]`)
+        .forEach((el) => { el.style.left = px; });
+      left += liveWidths[ci];
+    }
+  };
+
   cols.forEach((c, ci) => {
+    const colEl = document.createElement("col");
+    colEl.style.width = `${c.width}px`;
+    colgroup.appendChild(colEl);
+
     const th = document.createElement("th");
+    th.dataset.col = String(ci);
     th.textContent = c.label;
-    th.style.width = `${c.width}px`;
     if (c.key === "idx") th.classList.add("col-idx");
+    if (ci <= lastFixedIdx) th.classList.add("col-fixed");
+    if (ci === lastFixedIdx) th.classList.add("col-fixed-last");
     if (c.num) th.classList.add("num");
-    if (ci === state.activeCell.col) th.classList.add("hdr-active");
     th.title = c.label;
+
+    if (ci >= 1) {
+      const resizer = document.createElement("span");
+      resizer.className = "col-resizer";
+      resizer.title = "Drag to resize column (double-click to reset)";
+      resizer.onmousedown = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startW = colEl.getBoundingClientRect().width || c.width;
+        let curW = startW;
+        resizer.classList.add("resizing");
+        const onMove = (mv) => {
+          curW = Math.round(Math.max(48, Math.min(640, startW + (mv.clientX - startX))));
+          colEl.style.width = `${curW}px`;
+          liveWidths[ci] = curW;
+          if (ci < lastFixedIdx) updateStickyPositions();
+        };
+        const onUp = () => {
+          resizer.classList.remove("resizing");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          state.colWidths[c.key] = curW;
+          savePrefs();
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+      resizer.ondblclick = (e) => {
+        e.stopPropagation();
+        delete state.colWidths[c.key];
+        savePrefs();
+        renderGrid();
+      };
+      th.appendChild(resizer);
+    }
     htr.appendChild(th);
   });
   thead.appendChild(htr);
 
   const vals = state.workspaceResult?.gridValues || [];
-  const [selA, selB] = state.rowSelection
-    ? [Math.min(state.rowSelection.startRow, state.rowSelection.endRow), Math.max(state.rowSelection.startRow, state.rowSelection.endRow)]
-    : [-1, -1];
-
   tbody.innerHTML = "";
   state.rows.forEach((r, ri) => {
     const tr = document.createElement("tr");
     if (r.kind === "heading") tr.classList.add("row-heading");
-    if (ri >= selA && ri <= selB) tr.classList.add("row-selected");
 
     const rv = vals[ri];
     cols.forEach((c, ci) => {
       const td = document.createElement("td");
-      td.style.width = `${c.width}px`;
+      td.dataset.row = String(ri);
+      td.dataset.col = String(ci);
       if (c.key === "idx") td.classList.add("col-idx");
+      if (ci <= lastFixedIdx) td.classList.add("col-fixed");
+      if (ci === lastFixedIdx) td.classList.add("col-fixed-last");
       if (c.num) td.classList.add("num");
-      if (ri === state.activeCell.row && c.key === "idx") td.classList.add("hdr-active");
-
-      const isActive = ri === state.activeCell.row && c.key === activeColKey;
-      if (isActive) td.classList.add("cell-active");
 
       if (editing && editing.row === ri && editing.key === c.key) {
         td.classList.add("cell-editing");
@@ -103,41 +205,35 @@ export function renderGrid() {
         });
         attachEditorHandlers(inp, ri, c.key);
       } else {
-        let text = "";
-        if (c.key === "idx") text = String(ri + 1);
-        else if (c.key === "code") text = r.code;
-        else if (c.key === "food") text = r.name;
-        else if (c.key === "amount") text = r.kind === "food" ? formatNum(r.grams, 1) : "";
-        else if (c.key === "portion") {
-          text = r.kind === "food" && ri === state.activeCell.row && state.workspaceResult?.selectedFood?.portions?.[0]
-            ? state.workspaceResult.selectedFood.portions[0].label
-            : "";
-        } else if (c.key === "energy") {
-          text = rv?.energy != null ? formatNum(rv.energy, 1) : "";
-        } else if (c.nutPos != null) {
-          const v = rv?.nutrients?.[c.nutPos];
-          text = v != null ? formatNum(v, 1) : "";
-        }
+        const text = getCellText(r, ri, rv, c);
         td.textContent = text;
         if (text && c.key !== "idx") td.title = text;
       }
 
       td.onmousedown = (e) => {
-        if (e.button === 2) {
-          state.activeCell = { row: ri, col: ci === 0 ? cols.findIndex((x) => x.key === "food") : ci };
-          state.rowSelection = null;
-          renderGrid();
-          actions.notifySelectionChanged?.();
-          return;
-        }
+        if (e.button !== 0) return;
+        actions.closeMenus?.();
         if (editing && (editing.row !== ri || editing.key !== c.key)) commitActiveEdit(false);
-        if (e.shiftKey) {
-          state.rowSelection = { startRow: state.activeCell.row, endRow: ri };
+
+        const foodCol = cols.findIndex((x) => x.key === "food");
+        if (ci === 0) {
+          dragMode = "row";
+          const anchorRow = e.shiftKey ? (state.selectionRange?.startRow ?? state.activeCell.row) : ri;
+          state.activeCell = { row: ri, col: foodCol >= 1 ? foodCol : 1 };
+          state.selectionRange = { startRow: anchorRow, startCol: 1, endRow: ri, endCol: cols.length - 1 };
         } else {
-          state.rowSelection = null;
+          dragMode = "cell";
+          if (e.shiftKey) {
+            const sr = state.selectionRange?.startRow ?? state.activeCell.row;
+            const sc = state.selectionRange?.startCol ?? state.activeCell.col;
+            state.activeCell = { row: ri, col: ci };
+            state.selectionRange = { startRow: sr, startCol: sc, endRow: ri, endCol: ci };
+          } else {
+            state.activeCell = { row: ri, col: ci };
+            state.selectionRange = { startRow: ri, startCol: ci, endRow: ri, endCol: ci };
+          }
         }
-        state.activeCell = { row: ri, col: ci === 0 ? cols.findIndex((x) => x.key === "food") : ci };
-        renderGrid();
+        syncSelectionClasses();
         actions.notifySelectionChanged?.();
       };
 
@@ -151,7 +247,33 @@ export function renderGrid() {
     tbody.appendChild(tr);
   });
 
+  updateStickyPositions();
+  syncSelectionClasses();
   if (!editing) ensureActiveCellVisible();
+}
+
+export function syncSelectionClasses() {
+  const { r0, r1, c0, c1 } = getNormalizedRange();
+  const hasMulti = Boolean(state.selectionRange && (r0 !== r1 || c0 !== c1));
+
+  document.querySelectorAll("#grid-head th[data-col]").forEach((th) => {
+    const ci = parseInt(th.dataset.col, 10);
+    const active = ci >= 1 && (hasMulti ? ci >= c0 && ci <= c1 : ci === state.activeCell.col);
+    th.classList.toggle("hdr-active", active);
+  });
+
+  document.querySelectorAll("#grid-body td[data-row]").forEach((td) => {
+    const ri = parseInt(td.dataset.row, 10);
+    const ci = parseInt(td.dataset.col, 10);
+    if (ci === 0) {
+      td.classList.toggle("hdr-active", ri >= r0 && ri <= r1);
+      return;
+    }
+    const isActive = ri === state.activeCell.row && ci === state.activeCell.col;
+    const isInRange = state.selectionRange != null && ri >= r0 && ri <= r1 && ci >= c0 && ci <= c1;
+    td.classList.toggle("cell-active", isActive);
+    td.classList.toggle("cell-selected", isInRange && !isActive);
+  });
 }
 
 function formatNum(v, dec = 1) {
@@ -227,6 +349,7 @@ function attachEditorHandlers(inp, row, key) {
       finish(true, false);
       const nextCol = cols.findIndex((c) => c.key === targetKey);
       if (nextCol >= 0) state.activeCell.col = nextCol;
+      state.selectionRange = null;
       renderGrid();
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -246,11 +369,21 @@ function ensureActiveCellVisible() {
   const box = document.getElementById("grid-scroll");
   const cell = document.querySelector("#grid-body td.cell-active");
   if (!box || !cell) return;
+  const cols = getColumns();
+  const fixedKeys = state.displayMode === "NC"
+    ? new Set(["idx", "code", "food", "amount"])
+    : new Set(["idx"]);
+  const lastFixedIdx = cols.reduce((acc, c, i) => (fixedKeys.has(c.key) ? i : acc), 0);
+  const activeCol = parseInt(cell.dataset.col || "0", 10);
+  const frozenW = activeCol > lastFixedIdx
+    ? cols.slice(0, lastFixedIdx + 1).reduce((s, c) => s + c.width, 0) + 2
+    : 46;
+
   const br = box.getBoundingClientRect();
   const cr = cell.getBoundingClientRect();
   if (cr.top < br.top + 26) box.scrollTop -= br.top + 26 - cr.top;
   else if (cr.bottom > br.bottom - 12) box.scrollTop += cr.bottom - (br.bottom - 12);
-  if (cr.left < br.left + 46) box.scrollLeft -= br.left + 46 - cr.left;
+  if (cr.left < br.left + frozenW) box.scrollLeft -= br.left + frozenW - cr.left;
   else if (cr.right > br.right - 12) box.scrollLeft += cr.right - (br.right - 12);
 }
 
@@ -262,7 +395,8 @@ export function handleGridKeydown(e) {
 
   if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();
-    const prevRow = state.activeCell.row;
+    const anchorRow = state.selectionRange ? state.selectionRange.startRow : state.activeCell.row;
+    const anchorCol = state.selectionRange ? state.selectionRange.startCol : state.activeCell.col;
     if (e.key === "ArrowDown") {
       if (state.activeCell.row === maxRow) state.rows.push(emptyRow());
       state.activeCell.row = Math.min(state.rows.length - 1, state.activeCell.row + 1);
@@ -273,11 +407,15 @@ export function handleGridKeydown(e) {
     } else if (e.key === "ArrowLeft") {
       state.activeCell.col = Math.max(1, state.activeCell.col - 1);
     }
-    if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      const start = state.rowSelection ? state.rowSelection.startRow : prevRow;
-      state.rowSelection = { startRow: start, endRow: state.activeCell.row };
+    if (e.shiftKey) {
+      state.selectionRange = {
+        startRow: anchorRow,
+        startCol: anchorCol,
+        endRow: state.activeCell.row,
+        endCol: state.activeCell.col,
+      };
     } else {
-      state.rowSelection = null;
+      state.selectionRange = null;
     }
     renderGrid();
     actions.notifySelectionChanged?.();
@@ -289,6 +427,7 @@ export function handleGridKeydown(e) {
     const nextKey = curCol?.key === "food" ? "amount" : "food";
     const ci = cols.findIndex((c) => c.key === nextKey);
     if (ci >= 0) state.activeCell.col = ci;
+    state.selectionRange = null;
     renderGrid();
     return true;
   }
@@ -301,7 +440,8 @@ export function handleGridKeydown(e) {
 
   if (e.key === "Delete") {
     e.preventDefault();
-    deleteSelectedContents();
+    const amtIdx = cols.findIndex((c) => c.key === "amount");
+    deleteSelectedContents(amtIdx);
     return true;
   }
 
@@ -335,13 +475,49 @@ export function handleGridKeydown(e) {
   return false;
 }
 
-export function initGridContextMenu() {
+export function initGridInteractions() {
+  const tbody = document.getElementById("grid-body");
+  tbody.addEventListener("mousemove", (e) => {
+    if (!dragMode || !state.selectionRange) return;
+    const td = e.target.closest("td[data-row]");
+    if (!td) return;
+    const ri = parseInt(td.dataset.row, 10);
+    const ci = parseInt(td.dataset.col, 10);
+    const endCol = dragMode === "row" ? dragMaxCol : Math.max(1, ci);
+    if (state.selectionRange.endRow !== ri || state.selectionRange.endCol !== endCol) {
+      state.selectionRange.endRow = ri;
+      state.selectionRange.endCol = endCol;
+      syncSelectionClasses();
+    }
+  });
+  window.addEventListener("mouseup", () => { dragMode = null; });
+
   const scrollEl = document.getElementById("grid-scroll");
   scrollEl.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     if (!state.loaded) return;
+    actions.closeMenus?.();
+
+    const td = e.target.closest("td[data-row]");
+    if (td) {
+      const ri = parseInt(td.dataset.row, 10);
+      const ci = Math.max(1, parseInt(td.dataset.col, 10));
+      const { r0, r1, c0, c1 } = getNormalizedRange();
+      const insideRange = state.selectionRange && ri >= r0 && ri <= r1 && ci >= c0 && ci <= c1;
+      if (!insideRange) {
+        state.activeCell = { row: ri, col: ci };
+        state.selectionRange = null;
+        syncSelectionClasses();
+        actions.notifySelectionChanged?.();
+      }
+    }
+
     const cm = document.getElementById("context-menu");
+    const sub = document.getElementById("context-submenu");
     cm.innerHTML = "";
+    sub.innerHTML = "";
+    sub.classList.add("hidden");
+
     const row = state.rows[state.activeCell.row];
     const items = [
       { label: "Portions...", disabled: row?.kind !== "food", fn: () => actions.openPortions?.(state.activeCell.row) },
@@ -350,9 +526,11 @@ export function initGridContextMenu() {
       { label: "Cut", sc: "Ctrl+X", fn: cutSelectedRows },
       { label: "Copy", sc: "Ctrl+C", fn: copySelectedRows },
       { label: "Paste", sc: "Ctrl+V", disabled: !state.clipboardRows.length, fn: pasteAtActiveRow },
-      { label: "Delete contents", sc: "Del", fn: deleteSelectedContents },
+      { label: "Delete contents", sc: "Del", fn: () => deleteSelectedContents(getColumns().findIndex((c) => c.key === "amount")) },
       { sep: true },
+      { label: "Add food from group", submenu: true },
     ];
+
     const topGroups = [
       ["B", "Bread and rolls"], ["C", "Cereals"], ["D", "Cakes, pastries"], ["E", "Eggs, pasta"],
       ["F", "Fruits"], ["G", "Vegetables"], ["H", "Legumes, nuts"], ["J", "Vegetarian foods"],
@@ -363,10 +541,14 @@ export function initGridContextMenu() {
       ["X", "Dishes vegetarian"], ["Y", "Dishes animal"], ["Z", "Additional foods"], ["_", "Recipes"],
     ];
     for (const [pfx, nm] of topGroups) {
-      items.push({
-        label: `(${pfx}) ${nm}`,
-        fn: () => actions.openFoodSelect?.({ groupPrefix: pfx, targetRow: state.activeCell.row }),
-      });
+      const gb = document.createElement("button");
+      gb.className = "popup-item";
+      gb.innerHTML = `<span>(${pfx}) ${nm}</span>`;
+      gb.onclick = () => {
+        actions.closeMenus?.();
+        actions.openFoodSelect?.({ groupPrefix: pfx, targetRow: state.activeCell.row });
+      };
+      sub.appendChild(gb);
     }
 
     for (const it of items) {
@@ -379,16 +561,39 @@ export function initGridContextMenu() {
       const b = document.createElement("button");
       b.className = "popup-item";
       b.disabled = Boolean(it.disabled);
-      b.innerHTML = `<span>${it.label}</span>${it.sc ? `<span class="sc">${it.sc}</span>` : ""}`;
-      b.onclick = () => {
-        cm.classList.add("hidden");
-        it.fn();
-      };
+      b.innerHTML = it.submenu
+        ? `<span>${it.label}</span><span class="sc">▸</span>`
+        : `<span>${it.label}</span>${it.sc ? `<span class="sc">${it.sc}</span>` : ""}`;
+      if (it.submenu) {
+        b.onmouseenter = () => {
+          b.classList.add("submenu-active");
+          const mr = cm.getBoundingClientRect();
+          const br = b.getBoundingClientRect();
+          sub.classList.remove("hidden");
+          const sw = sub.offsetWidth;
+          const sh = sub.offsetHeight;
+          const left = mr.right + sw + 4 <= window.innerWidth ? mr.right - 2 : Math.max(4, mr.left - sw + 2);
+          const top = Math.max(4, Math.min(br.top, window.innerHeight - sh - 4));
+          sub.style.left = `${left}px`;
+          sub.style.top = `${top}px`;
+        };
+      } else {
+        b.onmouseenter = () => {
+          sub.classList.add("hidden");
+          cm.querySelectorAll(".submenu-active").forEach((x) => x.classList.remove("submenu-active"));
+        };
+        b.onclick = () => {
+          actions.closeMenus?.();
+          it.fn();
+        };
+      }
       cm.appendChild(b);
     }
 
-    cm.style.left = `${Math.min(e.clientX, window.innerWidth - 250)}px`;
-    cm.style.top = `${Math.min(e.clientY, window.innerHeight - 360)}px`;
     cm.classList.remove("hidden");
+    const cwMenu = cm.offsetWidth;
+    const chMenu = cm.offsetHeight;
+    cm.style.left = `${Math.max(4, Math.min(e.clientX, window.innerWidth - cwMenu - 4))}px`;
+    cm.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - chMenu - 4))}px`;
   });
 }

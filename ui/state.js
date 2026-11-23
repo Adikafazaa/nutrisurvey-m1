@@ -38,7 +38,8 @@ export const state = {
 
   rows: padRows([]),
   activeCell: { row: 0, col: 1 },
-  rowSelection: null,
+  selectionRange: null,
+  colWidths: {},
   clipboardRows: [],
 
   displayMode: "TA",
@@ -93,6 +94,7 @@ export function loadPrefs() {
     if (Array.isArray(p.printNutrientIndices) && p.printNutrientIndices.length === 2) {
       state.printNutrientIndices = p.printNutrientIndices;
     }
+    if (p.colWidths && typeof p.colWidths === "object") state.colWidths = p.colWidths;
     if (p.energyProfile) Object.assign(state.energyProfile, p.energyProfile);
   } catch {}
 }
@@ -110,6 +112,7 @@ export function savePrefs() {
         showPortionCol: state.showPortionCol,
         displayIndices: state.displayIndices,
         printNutrientIndices: state.printNutrientIndices,
+        colWidths: state.colWidths,
         energyProfile: state.energyProfile,
       })
     );
@@ -172,13 +175,30 @@ export function redo() {
   notify(true);
 }
 
-export function selectedRowRange() {
-  if (!state.rowSelection) {
-    return [state.activeCell.row, state.activeCell.row];
+let tsvBuilder = null;
+export function setTsvBuilder(fn) { tsvBuilder = fn; }
+
+export function getNormalizedRange() {
+  const r = state.selectionRange;
+  if (!r) {
+    return {
+      r0: state.activeCell.row,
+      r1: state.activeCell.row,
+      c0: state.activeCell.col,
+      c1: state.activeCell.col,
+    };
   }
-  const a = Math.min(state.rowSelection.startRow, state.rowSelection.endRow);
-  const b = Math.max(state.rowSelection.startRow, state.rowSelection.endRow);
-  return [a, b];
+  return {
+    r0: Math.min(r.startRow, r.endRow),
+    r1: Math.max(r.startRow, r.endRow),
+    c0: Math.min(r.startCol, r.endCol),
+    c1: Math.max(r.startCol, r.endCol),
+  };
+}
+
+export function selectedRowRange() {
+  const { r0, r1 } = getNormalizedRange();
+  return [r0, r1];
 }
 
 export function cutSelectedRows() {
@@ -190,8 +210,12 @@ export function cutSelectedRows() {
 }
 
 export function copySelectedRows() {
-  const [a, b] = selectedRowRange();
-  state.clipboardRows = state.rows.slice(a, b + 1).map((r) => ({ ...r }));
+  const { r0, r1, c0, c1 } = getNormalizedRange();
+  state.clipboardRows = state.rows.slice(r0, r1 + 1).map((r) => ({ ...r }));
+  if (tsvBuilder) {
+    const tsv = tsvBuilder({ r0, r1, c0, c1 });
+    if (tsv) navigator.clipboard?.writeText(tsv).catch(() => {});
+  }
 }
 
 export function pasteAtActiveRow() {
@@ -213,10 +237,17 @@ export function insertLineAtActiveRow() {
   });
 }
 
-export function deleteSelectedContents() {
-  const [a, b] = selectedRowRange();
+export function deleteSelectedContents(amountColIdx = -1) {
+  const { r0, r1, c0, c1 } = getNormalizedRange();
+  const onlyAmountCol = amountColIdx >= 0 && c0 === amountColIdx && c1 === amountColIdx;
   commitMutation(() => {
-    for (let i = a; i <= b; i++) state.rows[i] = emptyRow(state.rows[i].meal);
+    for (let i = r0; i <= r1; i++) {
+      if (onlyAmountCol && state.rows[i].kind === "food") {
+        state.rows[i].grams = 0;
+      } else {
+        state.rows[i] = emptyRow(state.rows[i].meal);
+      }
+    }
   });
 }
 
@@ -224,6 +255,6 @@ export function deleteEmptyLines() {
   commitMutation(() => {
     state.rows = state.rows.filter((r) => r.kind !== "empty");
     state.activeCell.row = 0;
-    state.rowSelection = null;
+    state.selectionRange = null;
   });
 }

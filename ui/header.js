@@ -13,6 +13,7 @@ import {
 } from "./state.js";
 
 let handlers = {};
+let activeMenuKey = null;
 
 export function setHeaderHandlers(h) { handlers = h; }
 
@@ -38,9 +39,16 @@ function buildMenuBar() {
     const btn = document.createElement("button");
     btn.className = "menu-trigger";
     btn.textContent = m.label;
-    btn.onclick = (e) => {
+    btn.onmousedown = (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      openDropdownMenu(m.key, btn);
+      if (activeMenuKey === m.key) closeMenus();
+      else openDropdownMenu(m.key, btn);
+    };
+    btn.onmouseenter = () => {
+      if (activeMenuKey !== null && activeMenuKey !== m.key) {
+        openDropdownMenu(m.key, btn);
+      }
     };
     nav.appendChild(btn);
   }
@@ -129,8 +137,9 @@ function getMenuItems(key) {
 }
 
 function openDropdownMenu(key, triggerBtn) {
+  closeMenus();
+  activeMenuKey = key;
   const dd = document.getElementById("menu-dropdown");
-  document.querySelectorAll(".menu-trigger").forEach((b) => b.classList.remove("open"));
   triggerBtn.classList.add("open");
   dd.innerHTML = "";
 
@@ -153,14 +162,17 @@ function openDropdownMenu(key, triggerBtn) {
     dd.appendChild(b);
   }
   const rect = triggerBtn.getBoundingClientRect();
-  dd.style.left = `${rect.left}px`;
-  dd.style.top = `${rect.bottom + 2}px`;
   dd.classList.remove("hidden");
+  const left = Math.max(4, Math.min(rect.left, window.innerWidth - dd.offsetWidth - 4));
+  dd.style.left = `${left}px`;
+  dd.style.top = `${rect.bottom + 2}px`;
 }
 
 export function closeMenus() {
-  document.getElementById("menu-dropdown").classList.add("hidden");
-  document.getElementById("context-menu").classList.add("hidden");
+  activeMenuKey = null;
+  document.getElementById("menu-dropdown")?.classList.add("hidden");
+  document.getElementById("context-menu")?.classList.add("hidden");
+  document.getElementById("context-submenu")?.classList.add("hidden");
   document.querySelectorAll(".menu-trigger").forEach((b) => b.classList.remove("open"));
 }
 

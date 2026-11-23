@@ -12,7 +12,7 @@ import {
   copySelectedRows,
   pasteAtActiveRow,
 } from "./state.js";
-import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridContextMenu } from "./grid.js";
+import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions } from "./grid.js";
 import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
 import {
   isModalOpen,
@@ -107,7 +107,7 @@ async function openEplPath(path) {
   state.footerLines = loaded.footerLines || [];
   state.rows = padRows(loaded.rows || []);
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
-  state.rowSelection = null;
+  state.selectionRange = null;
   state.dirty = false;
   resetHistory();
   addRecentFile(path);
@@ -135,7 +135,7 @@ function newPlan() {
   state.footerLines = [];
   state.rows = padRows([]);
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
-  state.rowSelection = null;
+  state.selectionRange = null;
   state.days = 1;
   state.dirty = false;
   resetHistory();
@@ -143,6 +143,7 @@ function newPlan() {
 }
 
 setGridActions({
+  closeMenus,
   openFoodSelect: (opts) => openFoodSelectModal(opts),
   openPortions: (row) => openPortionsModal(row),
   notifySelectionChanged: () => {
@@ -195,8 +196,8 @@ setHeaderHandlers({
 
 onStateChange(() => syncWorkspace());
 
-window.addEventListener("click", (e) => {
-  if (!e.target.closest("#menubar") && !e.target.closest("#menu-dropdown")) closeMenus();
+window.addEventListener("mousedown", (e) => {
+  if (!e.target.closest(".popup-menu") && !e.target.closest(".menu-trigger")) closeMenus();
 });
 
 window.addEventListener("keydown", (e) => {
@@ -229,7 +230,7 @@ window.addEventListener("keydown", (e) => {
 
 loadPrefs();
 initHeaderUI();
-initGridContextMenu();
+initGridInteractions();
 updateHeaderUI();
 renderGrid();
 renderAnalysisPanel();
