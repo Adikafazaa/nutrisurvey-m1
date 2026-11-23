@@ -1,171 +1,238 @@
+import {
+  state,
+  padRows,
+  onStateChange,
+  loadPrefs,
+  savePrefs,
+  addRecentFile,
+  resetHistory,
+  undo,
+  redo,
+  cutSelectedRows,
+  copySelectedRows,
+  pasteAtActiveRow,
+} from "./state.js";
+import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridContextMenu } from "./grid.js";
+import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
+import {
+  isModalOpen,
+  closeModal,
+  openFoodSelectModal,
+  openPortionsModal,
+  openHeadingsModal,
+  openFoodSearchModal,
+  openSortModal,
+  openOptionsModal,
+  openChooseNutrientsModal,
+  openEnergyModal,
+  openChartModal,
+  openPrintoutModal,
+  openRecPickerModal,
+  openRecommendationsModal,
+  openDeficitModal,
+  openFoodGroupsModal,
+  openAdjustEnergyModal,
+  openHelpModal,
+} from "./modals.js";
+
 const { invoke } = window.__TAURI__.core;
 const { open, save } = window.__TAURI__.dialog;
-
-const state = {
-  loaded: false,
-  items: [],
-  recFiles: {},
-  lastAnalysis: null,
-};
-
-const el = (id) => document.getElementById(id);
 
 async function loadFolder(dir) {
   const info = await invoke("load_dataset", { dir });
   state.loaded = true;
-  state.recFiles = info.rec_files;
-  el("status-text").textContent = `${info.food_count} foods loaded from ${info.data_dir}`;
-
-  const gf = el("group-filter");
-  gf.innerHTML = '<option value="">All groups</option>';
-  for (const [code, label] of info.groups) {
-    const opt = document.createElement("option");
-    opt.value = code;
-    opt.textContent = `${code} — ${label}`;
-    gf.appendChild(opt);
+  state.dataDir = dir;
+  state.meta = info.meta;
+  state.groups = info.groups;
+  state.recFiles = info.recFiles;
+  state.presets = info.presets;
+  if (info.headings?.length) state.headings = info.headings;
+  state.activities = info.activities || [];
+  if (state.activities.length) {
+    state.energyProfile.activityRates = state.activities.slice(0, 9).map((a) => a[0]);
   }
+  savePrefs();
 
-  const rf = el("rec-file");
-  rf.innerHTML = "";
-  const rcdNames = Object.keys(info.rec_files).sort();
-  for (const name of rcdNames) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    rf.appendChild(opt);
+  const rcdNames = Object.keys(info.recFiles).sort();
+  if (!rcdNames.includes(state.recFile)) {
+    state.recFile = rcdNames.includes("dge2000.rcd") ? "dge2000.rcd" : (rcdNames[0] || "");
   }
-  if (rcdNames.includes("dge2000.rcd")) rf.value = "dge2000.rcd";
   populateRecGroups();
 
-  for (const id of ["search-input", "btn-import-epl", "btn-save-epl", "btn-save-csv", "btn-clear-plan"]) {
-    el(id).disabled = false;
-  }
-  await refreshSearch();
-  await recompute();
+  document.getElementById("status-text").textContent = `${info.foodCount} foods · ${dir}`;
+  await syncWorkspace();
 }
 
 function populateRecGroups() {
-  const rg = el("rec-group");
+  const rg = document.getElementById("rec-group");
   rg.innerHTML = "";
-  const list = state.recFiles[el("rec-file").value] || [];
+  const list = state.recFiles[state.recFile] || [];
   list.forEach((label, idx) => {
     const opt = document.createElement("option");
     opt.value = String(idx);
     opt.textContent = label;
     rg.appendChild(opt);
   });
+  rg.value = String(Math.min(state.recGroupIndex, Math.max(0, list.length - 1)));
 }
 
-async function refreshSearch() {
+async function syncWorkspace() {
+  if (!state.loaded) {
+    updateHeaderUI();
+    renderGrid();
+    renderAnalysisPanel();
+    return;
+  }
+  state.workspaceResult = await invoke("compute_workspace", {
+    rows: state.rows,
+    activeRow: state.activeCell.row,
+    displayIndices: state.displayIndices,
+    recFile: state.recFile,
+    recGroupIndex: state.recGroupIndex,
+    kcal: state.kcal,
+    days: state.days,
+    use123058: state.use123058,
+    targetEnergyKcal: state.targetEnergyKcal,
+    displayMode: state.displayMode,
+  });
+  updateHeaderUI();
+  renderGrid();
+  renderAnalysisPanel();
+}
+
+async function openEplPath(path) {
+  if (!state.loaded || !path) return;
+  const loaded = await invoke("import_epl_grid", { path });
+  state.currentFilePath = path;
+  state.footerLines = loaded.footerLines || [];
+  state.rows = padRows(loaded.rows || []);
+  state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+  state.rowSelection = null;
+  state.dirty = false;
+  resetHistory();
+  addRecentFile(path);
+  await syncWorkspace();
+}
+
+async function savePlan(saveAs = false) {
   if (!state.loaded) return;
-  const foods = await invoke("search_foods", {
-    query: el("search-input").value,
-    groupPrefix: el("group-filter").value,
-    limit: 80,
-  });
-  const box = el("search-results");
-  box.innerHTML = "";
-  for (const f of foods) {
-    const div = document.createElement("div");
-    div.className = "food-item";
-    const defG = f.default_portion_g > 0 ? f.default_portion_g : 100;
-    div.innerHTML = `<div><span class="food-code">${f.code}</span> ${f.name}</div>
-      <div class="food-meta">${f.energy_kcal.toFixed(0)} kcal/100g · default ${defG} g</div>`;
-    div.onclick = () => {
-      state.items.push({ meal: el("meal-select").value, grams: defG, code: f.code, name: f.name });
-      renderPlan();
-      recompute();
-    };
-    box.appendChild(div);
+  let path = saveAs ? null : state.currentFilePath;
+  if (!path) {
+    path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath: "plan.epl" });
+    if (!path) return;
   }
+  await invoke("save_epl_grid", { path, rows: state.rows, footerLines: state.footerLines });
+  state.currentFilePath = path;
+  state.dirty = false;
+  addRecentFile(path);
+  updateHeaderUI();
 }
 
-function renderPlan() {
-  const tbody = el("plan-body");
-  tbody.innerHTML = "";
-  state.items.forEach((it, idx) => {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${it.meal}</td><td class="food-code">${it.code}</td><td title="${it.name}">${it.name}</td>
-      <td><input class="grams-input" type="number" step="0.5" min="0" value="${it.grams}" /></td>
-      <td><button title="Remove">×</button></td>`;
-    tr.querySelector("input").onchange = (e) => {
-      state.items[idx].grams = parseFloat(e.target.value) || 0;
-      recompute();
-    };
-    tr.querySelector("button").onclick = () => {
-      state.items.splice(idx, 1);
-      renderPlan();
-      recompute();
-    };
-    tbody.appendChild(tr);
-  });
-}
-
-async function recompute() {
+function newPlan() {
   if (!state.loaded) return;
-  const use123058 = el("mode-123058").checked;
-  const targetRaw = parseFloat(el("target-kcal").value);
-  const analysis = await invoke("compute_plan", {
-    items: state.items,
-    recFile: el("rec-file").value || "",
-    recGroupIndex: parseInt(el("rec-group").value || "0", 10),
-    kcal: el("unit-kcal").checked,
-    days: Math.max(1, parseInt(el("days-input").value || "1", 10)),
-    use123058,
-    targetEnergyKcal: use123058 && targetRaw > 0 ? targetRaw : null,
-  });
-  state.lastAnalysis = analysis;
-
-  const p = analysis.macro_pct;
-  el("macro-bars").innerHTML = `<span><b>P:</b> ${p.protein.toFixed(0)}%</span><span><b>F:</b> ${p.fat.toFixed(0)}%</span><span><b>C:</b> ${p.carb.toFixed(0)}%</span><span><b>A:</b> ${p.alcohol.toFixed(0)}%</span>`;
-
-  const tbody = el("summary-body");
-  tbody.innerHTML = "";
-  for (const r of analysis.rows) {
-    const tr = document.createElement("tr");
-    const rec = r.recommended != null ? r.recommended.toFixed(1) : "—";
-    const pct = r.pct_of_rec != null ? `${r.pct_of_rec.toFixed(0)}%` : "—";
-    tr.innerHTML = `<td>${r.name}</td><td class="num">${r.amount.toFixed(1)} ${r.unit}</td><td class="num">${rec}</td><td class="num">${pct}</td>`;
-    tbody.appendChild(tr);
-  }
+  if (state.dirty && !confirm("Your food record is not saved. Discard changes and create new?")) return;
+  state.currentFilePath = null;
+  state.footerLines = [];
+  state.rows = padRows([]);
+  state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+  state.rowSelection = null;
+  state.days = 1;
+  state.dirty = false;
+  resetHistory();
+  syncWorkspace();
 }
 
-el("btn-load-dir").onclick = async () => {
-  const dir = await open({ directory: true, multiple: false });
-  if (dir) await loadFolder(dir);
-};
+setGridActions({
+  openFoodSelect: (opts) => openFoodSelectModal(opts),
+  openPortions: (row) => openPortionsModal(row),
+  notifySelectionChanged: () => {
+    if (state.displayMode === "FA" || state.displayMode === "MA") syncWorkspace();
+    else updateHeaderUI();
+  },
+});
 
-el("btn-import-epl").onclick = async () => {
-  const path = await open({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
-  if (path) {
-    state.items = await invoke("import_epl", { path });
-    renderPlan();
-    await recompute();
+setHeaderHandlers({
+  selectFolder: async () => {
+    const dir = await open({ directory: true, multiple: false });
+    if (dir) await loadFolder(dir);
+  },
+  newPlan,
+  openPlan: async () => {
+    const path = await open({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+    if (path) await openEplPath(path);
+  },
+  openRecent: openEplPath,
+  savePlan,
+  exportCsv: async () => {
+    if (!state.workspaceResult?.analysis) return;
+    const path = await save({ filters: [{ name: "CSV", extensions: ["csv"] }], defaultPath: "analysis.csv" });
+    if (!path) return;
+    const items = state.rows.filter((r) => r.kind === "food").map((r) => ({ meal: r.meal, grams: r.grams, code: r.code, name: r.name }));
+    await invoke("save_csv", { path, items, analysis: state.workspaceResult.analysis });
+  },
+  setDisplayMode: (mode) => {
+    state.displayMode = mode;
+    syncWorkspace();
+  },
+  openHeadings: (row) => openHeadingsModal(row),
+  openPortions: (row) => openPortionsModal(row),
+  openEnergy: () => openEnergyModal(() => syncWorkspace()),
+  openPrintout: (boxOnly) => openPrintoutModal(boxOnly),
+  openChart: openChartModal,
+  openDeficit: openDeficitModal,
+  openFoodGroups: openFoodGroupsModal,
+  openSort: openSortModal,
+  openAdjustEnergy: openAdjustEnergyModal,
+  openFoodSearch: openFoodSearchModal,
+  openOptions: () => openOptionsModal(() => syncWorkspace()),
+  openChooseNutrients: () => openChooseNutrientsModal(() => syncWorkspace()),
+  openRecPicker: () => openRecPickerModal(() => { populateRecGroups(); syncWorkspace(); }),
+  openRecommendations: () => openRecommendationsModal(() => { populateRecGroups(); syncWorkspace(); }),
+  openRecordInfo: () => alert(state.footerLines.length ? state.footerLines.join("\n") : "No record footer metadata."),
+  openHelp: openHelpModal,
+  recompute: syncWorkspace,
+});
+
+onStateChange(() => syncWorkspace());
+
+window.addEventListener("click", (e) => {
+  if (!e.target.closest("#menubar") && !e.target.closest("#menu-dropdown")) closeMenus();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeMenus();
+    if (isModalOpen()) { closeModal(); return; }
   }
-};
+  if (isModalOpen() || isEditingCell()) return;
 
-el("btn-save-epl").onclick = async () => {
-  const path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath: "plan.epl" });
-  if (path) await invoke("save_epl", { path, items: state.items });
-};
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); return; }
+  if (ctrl && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); redo(); return; }
+  if (ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); newPlan(); return; }
+  if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); open({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] }).then((p) => p && openEplPath(p)); return; }
+  if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); savePlan(false); return; }
+  if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); cutSelectedRows(); return; }
+  if (ctrl && e.key.toLowerCase() === "c") { e.preventDefault(); copySelectedRows(); return; }
+  if (ctrl && e.key.toLowerCase() === "v") { e.preventDefault(); pasteAtActiveRow(); return; }
+  if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }
+  if (ctrl && e.key.toLowerCase() === "e") { e.preventDefault(); if (state.loaded) openEnergyModal(() => syncWorkspace()); return; }
+  if (ctrl && e.key.toLowerCase() === "p") { e.preventDefault(); if (state.loaded) openPrintoutModal(false); return; }
+  if (ctrl && e.key.toLowerCase() === "g") { e.preventDefault(); if (state.loaded) openChartModal(); return; }
+  if (ctrl && e.key.toLowerCase() === "d") { e.preventDefault(); if (state.loaded) openDeficitModal(); return; }
+  if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
+  if (e.key === "F3") { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
+  if (e.key === "F1") { e.preventDefault(); openHelpModal("contents"); return; }
 
-el("btn-save-csv").onclick = async () => {
-  if (!state.lastAnalysis) return;
-  const path = await save({ filters: [{ name: "CSV", extensions: ["csv"] }], defaultPath: "analysis.csv" });
-  if (path) await invoke("save_csv", { path, items: state.items, analysis: state.lastAnalysis });
-};
+  handleGridKeydown(e);
+});
 
-el("btn-clear-plan").onclick = () => {
-  state.items = [];
-  renderPlan();
-  recompute();
-};
-
-el("search-input").oninput = refreshSearch;
-el("group-filter").onchange = refreshSearch;
-el("rec-file").onchange = () => { populateRecGroups(); recompute(); };
-el("rec-group").onchange = recompute;
-el("unit-kcal").onchange = recompute;
-el("days-input").onchange = recompute;
-el("mode-123058").onchange = () => { el("target-kcal").disabled = !el("mode-123058").checked; recompute(); };
-el("target-kcal").oninput = recompute;
+loadPrefs();
+initHeaderUI();
+initGridContextMenu();
+updateHeaderUI();
+renderGrid();
+renderAnalysisPanel();
+if (state.dataDir) {
+  loadFolder(state.dataDir).catch(() => {});
+}

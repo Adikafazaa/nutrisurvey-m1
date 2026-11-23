@@ -7,76 +7,60 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">NutriSurvey <span class="badge">ARM64 / Core</span></div>
-    <div class="actions">
-      <button id="btn-load-dir">Select Data Folder</button>
-      <button id="btn-import-epl" disabled>Open .epl</button>
-      <button id="btn-save-epl" disabled>Save .epl</button>
-      <button id="btn-save-csv" disabled>Export CSV</button>
-    </div>
-    <div id="status-text" class="status">Select NutriSurvey data folder (bls.dat, sprache.dat, *.rcd)</div>
-  </header>
+  <div class="app-shell">
+    <nav id="menubar" class="menubar" aria-label="Main menu">
+      <div id="menubar-items" class="menubar-items"></div>
+      <div id="status-text" class="status-pill" title="Click to select NutriSurvey data folder">Select data folder...</div>
+    </nav>
 
-  <main class="layout">
-    <section class="panel search-panel">
-      <h2>Food Database</h2>
-      <div class="row">
-        <select id="group-filter"><option value="">All groups</option></select>
-      </div>
-      <div class="row">
-        <input id="search-input" type="text" placeholder="Search food name or BLS code..." disabled />
-      </div>
-      <div id="search-results" class="list"></div>
-    </section>
-
-    <section class="panel plan-panel">
-      <div class="plan-header">
-        <h2>Meal Plan</h2>
-        <div class="controls">
-          <label>Meal
-            <select id="meal-select">
-              <option>BREAKFAST</option>
-              <option>1. BREAK</option>
-              <option>LUNCH</option>
-              <option>2. BREAK</option>
-              <option>DINNER</option>
-              <option>IN BETWEEN</option>
-            </select>
-          </label>
-          <label>Days <input id="days-input" type="number" min="1" max="31" value="1" /></label>
-          <button id="btn-clear-plan" disabled>Clear</button>
+    <header class="native-panel-header">
+      <div class="header-left">
+        <div id="toolbar" class="toolbar-row" role="toolbar" aria-label="Main toolbar"></div>
+        <div class="control-row">
+          <select id="rec-group" title="Comparison group" disabled></select>
+          <button id="rec-file-btn" class="rec-label-btn" title="Switch recommendation file (.rcd)" disabled>DGE2000</button>
+          <button id="btn-portion" class="ctrl-btn" title="Select portion size for active food" disabled>Portion</button>
+          <div class="days-stepper" title="Number of days for averaging">
+            <button id="btn-days-dec" type="button" class="step-btn" disabled>−</button>
+            <input id="days-input" type="number" min="1" max="365" value="1" disabled />
+            <button id="btn-days-inc" type="button" class="step-btn" disabled>+</button>
+            <span class="days-label">Days</span>
+          </div>
         </div>
       </div>
-      <table class="data-table">
-        <thead>
-          <tr><th>Meal</th><th>Code</th><th>Food</th><th>Grams</th><th></th></tr>
-        </thead>
-        <tbody id="plan-body"></tbody>
-      </table>
-    </section>
 
-    <section class="panel summary-panel">
-      <h2>Nutrition Analysis</h2>
-      <div class="controls col-controls">
-        <label>Rec File <select id="rec-file"></select></label>
-        <label>Group <select id="rec-group"></select></label>
-        <div class="row">
-          <label class="inline"><input id="unit-kcal" type="checkbox" checked /> kcal</label>
-          <label class="inline"><input id="mode-123058" type="checkbox" /> 12/30/58%</label>
-          <input id="target-kcal" type="number" placeholder="Target kcal" disabled />
+      <fieldset class="display-options-box">
+        <legend>Display options</legend>
+        <div id="display-options-btns" class="display-options-row"></div>
+      </fieldset>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <section id="grid-pane" class="grid-pane">
+        <div id="grid-scroll" class="grid-scroll" tabindex="0">
+          <table id="sheet-grid" class="sheet-grid">
+            <thead id="grid-head"></thead>
+            <tbody id="grid-body"></tbody>
+          </table>
         </div>
-      </div>
-      <div id="macro-bars" class="macro-bars"></div>
-      <table class="data-table">
-        <thead>
-          <tr><th>Nutrient</th><th class="num">Amount</th><th class="num">Rec</th><th class="num">%</th></tr>
-        </thead>
-        <tbody id="summary-body"></tbody>
-      </table>
-    </section>
-  </main>
+      </section>
 
-  <script src="app.js"></script>
+      <aside id="analysis-pane" class="analysis-pane">
+        <div class="analysis-header">
+          <span id="analysis-mode-title">Total analysis:</span>
+          <span id="macro-summary" class="macro-summary"></span>
+        </div>
+        <div id="analysis-scroll" class="analysis-scroll">
+          <div id="analysis-list" class="analysis-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="menu-dropdown" class="popup-menu hidden"></div>
+  <div id="context-menu" class="popup-menu hidden"></div>
+  <div id="modal-root"></div>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>
