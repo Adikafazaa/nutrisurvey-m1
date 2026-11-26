@@ -77,18 +77,8 @@ pub struct FoodRecord {
     pub nutrients: Vec<f32>,
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FoodSummary {
-    pub code: String,
-    pub name: String,
-    pub energy_kcal: f32,
-    pub protein_g: f32,
-    pub fat_g: f32,
-    pub carb_g: f32,
-    pub default_portion_g: f32,
-    pub portions: Vec<PortionOption>,
+    #[serde(default)]
+    pub kitchen_waste: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -195,12 +185,14 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
                 portions.push(PortionOption { label, grams: g });
             }
         }
+        let kitchen_waste = rec[0x483];
         foods.push(FoodRecord {
             code,
             name,
             nutrients,
             default_portion_g,
             portions,
+            kitchen_waste,
         });
     }
     Ok(foods)
@@ -226,18 +218,42 @@ pub fn parse_rcd(path: &Path) -> Result<Vec<RecGroup>, String> {
 pub fn parse_gruppen(path: &Path) -> Result<Vec<(String, String)>, String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading gruppen.dat: {e}"))?;
     let text = decode_cp1252(&raw);
-    let mut groups = Vec::new();
+    let mut main_groups = Vec::new();
+    let mut sub_groups = Vec::new();
     for line in text.lines() {
         let t = line.trim();
-        if t.len() >= 3 && !t.starts_with('(') {
+        if t.starts_with('(') && t.len() >= 4 && t.as_bytes()[2] == b')' {
+            main_groups.push((t[1..2].to_string(), t[3..].trim().to_string()));
+        } else if t.len() >= 3 && !t.starts_with('(') {
             if let Some((code, label)) = t.split_once(' ') {
                 if code.len() == 2 {
-                    groups.push((code.to_string(), label.trim().to_string()));
+                    sub_groups.push((code.to_string(), label.trim().to_string()));
                 }
             }
         }
     }
-    Ok(groups)
+    Ok(if !main_groups.is_empty() { main_groups } else { sub_groups })
+}
+
+pub fn parse_sprache_main_groups(path: &Path) -> Result<Vec<(String, String)>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading sprache.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        // Entries 0175..0198 hold verbatim "(B) Bread and rolls" .. "(_) Recipes"
+        if t.len() > 8 && t[..4].bytes().all(|b| b.is_ascii_digit()) {
+            let rest = t[4..].trim_start();
+            if rest.starts_with('(') && rest.len() >= 4 && rest.as_bytes()[2] == b')' {
+                if let Ok(id) = t[..4].parse::<u32>() {
+                    if (175..=198).contains(&id) {
+                        out.push((rest[1..2].to_string(), rest[3..].trim().to_string()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn parse_diet_epl(path: &Path, foods_by_code: &HashMap<String, usize>, foods: &[FoodRecord]) -> Result<Vec<DietItem>, String> {
@@ -486,6 +502,8 @@ pub struct GridRow {
     pub code: String,
     pub name: String,
     pub grams: f32,
+    #[serde(default)]
+    pub portion: String,
     pub meal: String,
 }
 
@@ -571,13 +589,27 @@ pub fn parse_diet_epl_grid(
     let text = decode_cp1252(&raw);
     let all_lines: Vec<&str> = text.lines().collect();
 
-    // Separate optional 2-line native footer metadata if present at EOF (lines starting with "a " / date tabs).
+    // Separate native 3-line footer metadata (a ... profile, date line, optional comment)
     let mut body_end = all_lines.len();
     let mut footer_lines = Vec::new();
-    if all_lines.len() >= 2 && all_lines[all_lines.len() - 2].starts_with("a ") {
-        body_end = all_lines.len() - 2;
-        footer_lines.push(all_lines[body_end].to_string());
-        footer_lines.push(all_lines[body_end + 1].to_string());
+    let search_from = all_lines.len().saturating_sub(4);
+    if let Some(rel) = all_lines[search_from..].iter().position(|l| {
+        l.strip_prefix('a')
+            .and_then(|r| r.get(0..2))
+            .is_some_and(|s| s.bytes().all(|b| b == b' ' || b.is_ascii_digit()))
+    }) {
+        body_end = search_from + rel;
+        footer_lines.extend(all_lines[body_end..].iter().map(|s| (*s).to_string()));
+        while footer_lines.len() < 3 {
+            footer_lines.push(String::new());
+        }
+    } else if all_lines.len() >= 3
+        && all_lines[all_lines.len() - 3].trim().is_empty()
+        && all_lines[all_lines.len() - 2].trim().is_empty()
+        && !all_lines[all_lines.len() - 1].contains('\t')
+    {
+        body_end = all_lines.len() - 3;
+        footer_lines.extend(all_lines[body_end..].iter().map(|s| (*s).to_string()));
     }
 
     let mut rows = Vec::new();
@@ -591,6 +623,7 @@ pub fn parse_diet_epl_grid(
                 code: String::new(),
                 name: cur_meal.clone(),
                 grams: 0.0,
+                portion: String::new(),
                 meal: cur_meal.clone(),
             });
         } else if cols.len() >= 3
@@ -608,11 +641,13 @@ pub fn parse_diet_epl_grid(
                 .get(&code)
                 .map(|&i| foods[i].name.clone())
                 .unwrap_or_else(|| cols[2].trim().to_string());
+            let portion = cols.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
             rows.push(GridRow {
                 kind: GridRowKind::Food,
                 code,
                 name,
                 grams,
+                portion,
                 meal: cur_meal.clone(),
             });
         } else if line.trim().is_empty() || cols.iter().all(|c| c.trim().is_empty()) {
@@ -621,6 +656,7 @@ pub fn parse_diet_epl_grid(
                 code: String::new(),
                 name: String::new(),
                 grams: 0.0,
+                portion: String::new(),
                 meal: cur_meal.clone(),
             });
         }
@@ -629,6 +665,25 @@ pub fn parse_diet_epl_grid(
         rows.pop();
     }
     Ok((rows, footer_lines))
+}
+
+fn format_epl_grams(g: f32) -> String {
+    if (g - g.round()).abs() < 1e-4 {
+        format!("{}", g.round() as i64)
+    } else {
+        let s = format!("{g:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+pub fn parse_epl_days(footer_lines: &[String]) -> u32 {
+    footer_lines
+        .first()
+        .and_then(|f| f.strip_prefix('a'))
+        .and_then(|r| r.get(0..2))
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&d| d >= 1)
+        .unwrap_or(1)
 }
 
 pub fn export_diet_epl_grid(rows: &[GridRow], footer_lines: &[String]) -> String {
@@ -642,14 +697,23 @@ pub fn export_diet_epl_grid(rows: &[GridRow], footer_lines: &[String]) -> String
             GridRowKind::Empty => out.push_str("\t\t\r\n"),
             GridRowKind::Heading => out.push_str(&format!("\t\t{}\r\n", r.name.trim())),
             GridRowKind::Food => {
-                out.push_str(&format!("{}\t{}\t{}\t\r\n", r.grams, r.code, r.name));
+                out.push_str(&format!(
+                    "{}\t{}\t{}\t{}\r\n",
+                    format_epl_grams(r.grams),
+                    r.code,
+                    r.name,
+                    r.portion
+                ));
             }
         }
     }
-    if footer_lines.len() >= 2 {
-        out.push_str(&format!("{}\r\n{}\r\n", footer_lines[0], footer_lines[1]));
+    if !footer_lines.is_empty() {
+        let f0 = footer_lines.first().map(String::as_str).unwrap_or("");
+        let f1 = footer_lines.get(1).map(String::as_str).unwrap_or("");
+        let f2 = footer_lines.get(2).map(String::as_str).unwrap_or("");
+        out.push_str(&format!("{f0}\r\n{f1}\r\n{f2}\r\n"));
     } else {
-        out.push_str("\t\t\r\n\t\t\r\n");
+        out.push_str("\t\t\r\n\t\t\r\n\r\n");
     }
     out
 }
@@ -714,6 +778,7 @@ pub fn analyze_meal(
     rec_group: Option<&RecGroup>,
     indices: &[usize],
     kcal: bool,
+    days: u32,
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
 ) -> PlanAnalysis {
@@ -726,7 +791,7 @@ pub fn analyze_meal(
             rec_group,
             indices,
             kcal,
-            1,
+            days,
             use_12_30_58,
             target_energy_kcal,
         );
@@ -760,7 +825,7 @@ pub fn analyze_meal(
         rec_group,
         indices,
         kcal,
-        1,
+        days,
         use_12_30_58,
         target_energy_kcal,
     )
@@ -784,7 +849,7 @@ pub fn analyze_single_food(
         .map(|r| {
             vec![DietItem {
                 meal: r.meal.clone(),
-                grams: 100.0,
+                grams: r.grams,
                 code: r.code.clone(),
                 name: r.name.clone(),
             }]
@@ -825,17 +890,18 @@ pub struct EnergyOutput {
     pub bmr_kcal: f32,
     pub activity_kcal: f32,
     pub total_kcal: f32,
+    pub recommended_kj: f32,
+    pub recommended_kcal: f32,
     pub bmi: f32,
     pub bmi_opt_low: f32,
     pub bmi_opt_high: f32,
     pub ideal_weight_kg: f32,
 }
 
-// Mirrors FUN_0048a778 & FUN_005725c0 exactly.
-pub fn compute_energy_requirement(inp: &EnergyInput) -> EnergyOutput {
+fn energy_for_weight(inp: &EnergyInput, w_kg: f64) -> (f32, f32, f32) {
     const PAL_PCT: [f32; 5] = [120.0, 145.0, 165.0, 185.0, 220.0];
-    let w = inp.weight_kg.max(1.0) as f64;
-    let h = inp.height_cm.max(1.0) as f64;
+    let w = w_kg.max(1.0);
+    let h = (inp.height_cm as f64).max(1.0);
     let age_diff = 30.0 - inp.age as f64;
     let w075 = w.powf(0.75);
     let h_ratio = h / w.powf(1.0 / 3.0);
@@ -846,16 +912,22 @@ pub fn compute_energy_requirement(inp: &EnergyInput) -> EnergyOutput {
         (w075 * 275.3) * (1.0 + (h_ratio - 42.1) * 0.018 + age_diff * 0.004)
     } as f32;
 
-    let pal_pct = PAL_PCT.get(inp.pal_index).copied().unwrap_or(145.0);
+    let pal_pct = PAL_PCT.get(inp.pal_index).copied().unwrap_or(100.0);
     let mut activity_kj = (pal_pct / 100.0) * bmr_kj - bmr_kj;
     for (rate, min) in inp.activity_rates.iter().zip(inp.activity_minutes.iter()) {
         if *min > 0.0 && *rate > 0.0 {
-            activity_kj += (*min / 60.0) * (*rate) * inp.weight_kg;
+            activity_kj += (*min / 60.0) * (*rate) * (w as f32);
         }
     }
-    let total_kj = bmr_kj + activity_kj;
+    (bmr_kj, activity_kj, bmr_kj + activity_kj)
+}
 
-    let hm = h / 100.0;
+// Mirrors FUN_0048a778 & FUN_005725c0 exactly.
+pub fn compute_energy_requirement(inp: &EnergyInput) -> EnergyOutput {
+    let w = inp.weight_kg.max(1.0) as f64;
+    let hm = (inp.height_cm.max(1.0) as f64) / 100.0;
+    let (bmr_kj, activity_kj, total_kj) = energy_for_weight(inp, w);
+
     let bmi = (w / (hm * hm)) as f32;
     let (bmi_opt_mid, bmi_opt_low, bmi_opt_high) = if inp.age < 70 {
         let a = inp.age as f32;
@@ -864,6 +936,7 @@ pub fn compute_energy_requirement(inp: &EnergyInput) -> EnergyOutput {
         (26.5, 24.0, 29.0)
     };
     let ideal_weight_kg = bmi_opt_mid * (hm * hm) as f32;
+    let (_, _, recommended_kj) = energy_for_weight(inp, ideal_weight_kg as f64);
 
     EnergyOutput {
         bmr_kj,
@@ -872,6 +945,8 @@ pub fn compute_energy_requirement(inp: &EnergyInput) -> EnergyOutput {
         bmr_kcal: bmr_kj / KCAL_FACTOR,
         activity_kcal: activity_kj / KCAL_FACTOR,
         total_kcal: total_kj / KCAL_FACTOR,
+        recommended_kj,
+        recommended_kcal: recommended_kj / KCAL_FACTOR,
         bmi,
         bmi_opt_low,
         bmi_opt_high,
@@ -897,8 +972,10 @@ pub struct FoodSearchHit {
     pub protein_g: f32,
     pub fat_g: f32,
     pub carb_g: f32,
+    pub extra_values: Vec<Option<f32>>,
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
+    pub kitchen_waste: u8,
     pub sort_score: f32,
 }
 
@@ -908,6 +985,11 @@ pub fn search_foods_advanced(
     group_prefixes: &[String],
     criteria: &[NutrientCriterion],
     use_normal_portion: bool,
+    kcal: bool,
+    tolerance_pct: f32,
+    sort_by_group: bool,
+    display_indices: &[usize],
+    sort_mode: &str,
     limit: usize,
 ) -> Vec<FoodSearchHit> {
     let q = query.trim();
@@ -918,7 +1000,8 @@ pub fn search_foods_advanced(
         .map(|s| s.trim().to_uppercase())
         .filter(|s| !s.is_empty())
         .collect();
-    let cap = limit.clamp(1, 300);
+    let cap = limit.clamp(1, 2000);
+    let tol_frac = (tolerance_pct.clamp(0.0, 100.0) / 100.0).max(0.01);
     let mut hits = Vec::new();
 
     for (idx, f) in foods.iter().enumerate() {
@@ -952,7 +1035,7 @@ pub fn search_foods_advanced(
                 ok = false;
                 break;
             }
-            let val = if c.nutrient_index == 0 {
+            let val = if c.nutrient_index == 0 && kcal {
                 (raw / KCAL_FACTOR) * scale
             } else {
                 raw * scale
@@ -973,21 +1056,28 @@ pub fn search_foods_advanced(
                     }
                 }
                 "=" => {
-                    let tol = (c.value.abs() * 0.1).max(0.05);
+                    let tol = (c.value.abs() * tol_frac).max(0.05);
                     if (val - c.value).abs() > tol {
                         ok = false;
+                    } else {
+                        score += c.value.abs() - (val - c.value).abs();
                     }
                 }
                 "density" => {
-                    let e_kcal = (f.nutrients[0].max(0.0) / KCAL_FACTOR) * scale;
-                    if e_kcal <= 0.0 {
+                    let v100 = if c.nutrient_index == 0 && kcal {
+                        raw / KCAL_FACTOR
+                    } else {
+                        raw
+                    };
+                    if v100 <= 0.0 || c.value <= 0.0 {
                         ok = false;
                     } else {
-                        let dens = val / e_kcal;
-                        if dens < c.value {
+                        let g_needed = (c.value * 100.0) / v100;
+                        if g_needed <= 0.0 || g_needed >= 10000.0 {
                             ok = false;
+                        } else {
+                            score += 10000.0 - g_needed;
                         }
-                        score += dens * 100.0;
                     }
                 }
                 _ => {}
@@ -999,20 +1089,49 @@ pub fn search_foods_advanced(
         if !ok {
             continue;
         }
+        let extra_values = display_indices
+            .iter()
+            .map(|&ni| {
+                let raw = *f.nutrients.get(ni).unwrap_or(&-1.0);
+                if raw < 0.0 {
+                    None
+                } else if ni == 0 && kcal {
+                    Some((raw / KCAL_FACTOR) * scale)
+                } else {
+                    Some(raw * scale)
+                }
+            })
+            .collect();
         hits.push(FoodSearchHit {
             row_no,
             code: f.code.clone(),
             name: f.name.clone(),
-            energy_kcal: (f.nutrients[0].max(0.0)) / KCAL_FACTOR,
-            protein_g: f.nutrients[2].max(0.0),
-            fat_g: f.nutrients[3].max(0.0),
-            carb_g: f.nutrients[4].max(0.0),
+            energy_kcal: (f.nutrients[0].max(0.0)) / KCAL_FACTOR * scale,
+            protein_g: f.nutrients[2].max(0.0) * scale,
+            fat_g: f.nutrients[3].max(0.0) * scale,
+            carb_g: f.nutrients[4].max(0.0) * scale,
+            extra_values,
             default_portion_g: f.default_portion_g,
             portions: f.portions.clone(),
+            kitchen_waste: f.kitchen_waste,
             sort_score: score,
         });
     }
-    if !criteria.is_empty() {
+    if sort_by_group {
+        hits.sort_by(|a, b| {
+            a.code[..1.min(a.code.len())]
+                .cmp(&b.code[..1.min(b.code.len())])
+                .then_with(|| b.sort_score.partial_cmp(&a.sort_score).unwrap_or(std::cmp::Ordering::Equal))
+        });
+    } else if sort_mode == "name" {
+        hits.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    } else if sort_mode == "energy" {
+        hits.sort_by(|a, b| {
+            b.energy_kcal
+                .partial_cmp(&a.energy_kcal)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    } else if !criteria.is_empty() {
         hits.sort_by(|a, b| {
             b.sort_score
                 .partial_cmp(&a.sort_score)
@@ -1021,6 +1140,192 @@ pub fn search_foods_advanced(
     }
     hits.truncate(cap);
     hits
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeIngredient {
+    pub grams: f32,
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeEntry {
+    pub code: String,
+    pub name: String,
+    pub yield_grams: f32,
+    pub ingredients: Vec<RecipeIngredient>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+pub fn parse_rezepte(path: &Path) -> Result<HashMap<String, RecipeEntry>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut map = HashMap::new();
+    let mut cur: Option<RecipeEntry> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "///" || t == "---" || t == "***" {
+            if let Some(entry) = cur.take() {
+                map.insert(entry.code.clone(), entry);
+            }
+            continue;
+        }
+        if t.is_empty() {
+            if let Some(entry) = cur.take() {
+                map.insert(entry.code.clone(), entry);
+            }
+            continue;
+        }
+        if t.starts_with("Zusammensetzung") || t.starts_with("Composition") {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() >= 3 {
+            let grams = cols[0].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
+            let code = cols[1].trim().to_string();
+            let name = cols[2].trim().to_string();
+            if cur.is_none() {
+                cur = Some(RecipeEntry {
+                    code,
+                    name,
+                    yield_grams: grams,
+                    ingredients: Vec::new(),
+                    notes: String::new(),
+                });
+            } else if let Some(entry) = cur.as_mut() {
+                entry.ingredients.push(RecipeIngredient { grams, code, name });
+            }
+        } else if let Some(entry) = cur.as_mut() {
+            if t != "0" {
+                if !entry.notes.is_empty() {
+                    entry.notes.push('\n');
+                }
+                entry.notes.push_str(t);
+            }
+        }
+    }
+    if let Some(entry) = cur.take() {
+        map.insert(entry.code.clone(), entry);
+    }
+    Ok(map)
+}
+
+pub fn compute_nutrient_stats(foods: &[FoodRecord]) -> Vec<[f32; 4]> {
+    let mut max_100 = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut sum_100 = vec![0.0_f64; NUM_NUTRIENTS];
+    let mut max_p = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut sum_p = vec![0.0_f64; NUM_NUTRIENTS];
+    let mut counts = vec![0_usize; NUM_NUTRIENTS];
+    for f in foods {
+        let scale = if f.default_portion_g > 0.0 {
+            f.default_portion_g / 100.0
+        } else {
+            1.0
+        };
+        for (k, &v) in f.nutrients.iter().enumerate() {
+            if v >= 0.0 {
+                if v > max_100[k] {
+                    max_100[k] = v;
+                }
+                sum_100[k] += v as f64;
+                let vp = v * scale;
+                if vp > max_p[k] {
+                    max_p[k] = vp;
+                }
+                sum_p[k] += vp as f64;
+                counts[k] += 1;
+            }
+        }
+    }
+    (0..NUM_NUTRIENTS)
+        .map(|k| {
+            let (m100, mp) = if counts[k] > 0 {
+                let c = counts[k] as f64;
+                ((sum_100[k] / c) as f32, (sum_p[k] / c) as f32)
+            } else {
+                (0.0, 0.0)
+            };
+            [max_100[k], m100, max_p[k], mp]
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeightCurveInput {
+    pub profile: EnergyInput,
+    pub diet1_kcal: f32,
+    pub diet2_kcal: f32,
+    pub target_weight_kg: f32,
+    pub is_gain: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeightCurveOutput {
+    pub start_weight_kg: f32,
+    pub target_weight_kg: f32,
+    pub weeks1: f32,
+    pub weeks2: f32,
+    pub end_req_kcal: f32,
+    pub points1: Vec<(f32, f32)>,
+    pub points2: Vec<(f32, f32)>,
+}
+
+// Mirrors TGrafikFormG (0x4f0b38 / 0x48a988 / 0x48aa10): daily loop with 29310 kJ/kg body fat.
+pub fn simulate_weight_curve(inp: &WeightCurveInput) -> WeightCurveOutput {
+    const KJ_PER_KG_WEIGHT: f32 = 29310.0;
+    const MAX_DAYS: usize = 1825;
+
+    let simulate_one = |diet_kcal: f32| -> (usize, Vec<(f32, f32)>) {
+        let mut p = inp.profile.clone();
+        let intake_kj = diet_kcal.max(100.0) * KCAL_FACTOR;
+        let mut pts = vec![(0.0_f32, p.weight_kg)];
+        let mut days = 0_usize;
+        for d in 1..=MAX_DAYS {
+            let req_kj = compute_energy_requirement(&p).total_kj;
+            if inp.is_gain {
+                if p.weight_kg >= inp.target_weight_kg || intake_kj - req_kj < 1.0 {
+                    break;
+                }
+                p.weight_kg += (intake_kj - req_kj) / KJ_PER_KG_WEIGHT;
+            } else {
+                if p.weight_kg <= inp.target_weight_kg || req_kj - intake_kj < 1.0 {
+                    break;
+                }
+                p.weight_kg -= (req_kj - intake_kj) / KJ_PER_KG_WEIGHT;
+            }
+            days = d;
+            if d % 7 == 0 {
+                pts.push((d as f32 / 7.0, p.weight_kg));
+            }
+        }
+        let end_w = days as f32 / 7.0;
+        if pts.last().map(|&(w, _)| (w - end_w).abs() > 0.01).unwrap_or(true) {
+            pts.push((end_w, p.weight_kg));
+        }
+        (days, pts)
+    };
+
+    let (d1, points1) = simulate_one(inp.diet1_kcal);
+    let (d2, points2) = simulate_one(inp.diet2_kcal);
+    let mut target_prof = inp.profile.clone();
+    target_prof.weight_kg = inp.target_weight_kg.max(20.0);
+    let end_req_kcal = compute_energy_requirement(&target_prof).total_kcal;
+
+    WeightCurveOutput {
+        start_weight_kg: inp.profile.weight_kg,
+        target_weight_kg: inp.target_weight_kg,
+        weeks1: d1 as f32 / 7.0,
+        weeks2: d2 as f32 / 7.0,
+        end_req_kcal,
+        points1,
+        points2,
+    }
 }
 
 pub fn parse_deckung(path: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
@@ -1090,7 +1395,8 @@ pub fn compute_food_group_distribution(
     let label_for = |c: &str| -> String {
         groups
             .iter()
-            .find(|(k, _)| k.starts_with(c))
+            .find(|(k, _)| k.eq_ignore_ascii_case(c))
+            .or_else(|| groups.iter().find(|(k, _)| k.starts_with(c)))
             .map(|(_, l)| format!("({c}) {l}"))
             .unwrap_or_else(|| format!("Group {c}"))
     };
@@ -1138,12 +1444,462 @@ pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
     fs::write(path, buf).map_err(|e| format!("Failed saving {}: {e}", path.display()))
 }
 
+fn write_short_str(dst: &mut [u8], max_len: usize, text: &str) {
+    let enc = encode_cp1252(text);
+    let n = enc.len().min(max_len).min(dst.len().saturating_sub(1));
+    dst.fill(0);
+    dst[0] = n as u8;
+    dst[1..1 + n].copy_from_slice(&enc[..n]);
+}
+
+pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) -> Result<(), String> {
+    if path.exists() {
+        let _ = fs::copy(path, path.with_extension("bak"));
+    }
+    let rev_units: HashMap<String, u8> = units.iter().map(|(&k, v)| (v.trim().to_lowercase(), k)).collect();
+    let mut buf = Vec::with_capacity(foods.len() * BLS_RECORD_SIZE);
+    for f in foods {
+        let mut rec = [0_u8; BLS_RECORD_SIZE];
+        write_short_str(&mut rec[0..8], 7, &f.code);
+        write_short_str(&mut rec[8..209], 200, &f.name);
+        for k in 0..NUM_NUTRIENTS {
+            let v = *f.nutrients.get(k).unwrap_or(&-1.16955e-7);
+            rec[0x0D2 + k * 4..0x0D6 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        rec[0x452..0x456].copy_from_slice(&f.default_portion_g.to_le_bytes());
+        for (p, opt) in f.portions.iter().take(8).enumerate() {
+            rec[0x456 + p * 4..0x45A + p * 4].copy_from_slice(&opt.grams.to_le_bytes());
+            let ucode = rev_units.get(&opt.label.trim().to_lowercase()).copied().unwrap_or(102);
+            rec[0x476 + p] = ucode;
+        }
+        rec[0x482] = if f.code.starts_with('_') { b'_' } else { b'B' };
+        rec[0x483] = f.kitchen_waste;
+        buf.extend_from_slice(&rec);
+    }
+    fs::write(path, buf).map_err(|e| format!("Failed saving bls.dat: {e}"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionScheme {
+    pub id: String,
+    pub group_label: String,
+    pub name: String,
+    pub yield_ratio: f32,
+    pub factors: Vec<f32>,
+}
+
+pub fn parse_retention_schemes(path: &Path) -> Result<Vec<RetentionScheme>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading Naehrstoff_Erhaltung.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 4 {
+        return Err("Naehrstoff_Erhaltung.dat too short".into());
+    }
+    let grp_cols: Vec<&str> = lines[0].split('\t').collect();
+    let name_cols: Vec<&str> = lines[1].split('\t').collect();
+    let yield_cols: Vec<&str> = lines[2].split('\t').collect();
+    let mut cur_grp = String::new();
+    let mut schemes = Vec::with_capacity(15);
+    for ci in 2..17 {
+        let g = grp_cols.get(ci).map(|s| s.trim()).unwrap_or("");
+        if !g.is_empty() {
+            cur_grp = g.to_string();
+        }
+        let nm = name_cols.get(ci).map(|s| s.trim()).unwrap_or("").to_string();
+        let yr = yield_cols
+            .get(ci)
+            .and_then(|s| s.trim().replace(',', ".").parse::<f32>().ok())
+            .filter(|&v| v > 0.0)
+            .unwrap_or(1.0);
+        schemes.push(RetentionScheme {
+            id: format!("NE{:02}", ci - 1),
+            group_label: cur_grp.clone(),
+            name: nm,
+            yield_ratio: yr,
+            factors: vec![1.0; NUM_NUTRIENTS],
+        });
+    }
+    for (row_idx, line) in lines.iter().skip(3).take(NUM_NUTRIENTS).enumerate() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        for (si, sch) in schemes.iter_mut().enumerate() {
+            if let Some(v) = cols.get(si + 2).and_then(|s| s.trim().replace(',', ".").parse::<f32>().ok()) {
+                sch.factors[row_idx] = v;
+            }
+        }
+    }
+    Ok(schemes)
+}
+
+pub fn compute_recipe_nutrients(
+    ingredients: &[RecipeIngredient],
+    by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+    yield_ratio: f32,
+    retention_factors: &[f32],
+) -> Vec<f32> {
+    let total_raw: f32 = ingredients.iter().map(|i| i.grams.max(0.0)).sum();
+    if total_raw <= 0.0 {
+        return vec![-1.16955e-7; NUM_NUTRIENTS];
+    }
+    let yr = if yield_ratio > 0.0 { yield_ratio } else { 1.0 };
+    let mut out = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut seen = vec![false; NUM_NUTRIENTS];
+    for ing in ingredients {
+        if let Some(&fidx) = by_code.get(&ing.code) {
+            let w = ing.grams.max(0.0) / total_raw;
+            for (k, &v) in foods[fidx].nutrients.iter().enumerate() {
+                if v >= 0.0 {
+                    out[k] += w * v;
+                    seen[k] = true;
+                }
+            }
+        }
+    }
+    for k in 0..NUM_NUTRIENTS {
+        if !seen[k] {
+            out[k] = -1.16955e-7;
+        } else {
+            let rf = *retention_factors.get(k).unwrap_or(&1.0);
+            out[k] = (out[k] * rf) / yr;
+        }
+    }
+    out
+}
+
+pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> {
+    if path.exists() {
+        let _ = fs::copy(path, path.with_extension("bak"));
+    }
+    let mut out = String::new();
+    for rec in recipes {
+        let raw_sum: f32 = rec.ingredients.iter().map(|i| i.grams.max(0.0)).sum();
+        let header_g = if rec.yield_grams > 0.0 { rec.yield_grams } else { raw_sum };
+        out.push_str(&format!("{:.0}\t{}\t{}\r\nZusammensetzung:\r\n", header_g, rec.code, rec.name));
+        for ing in &rec.ingredients {
+            out.push_str(&format!("{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name));
+        }
+        out.push_str("0\r\n");
+        if !rec.notes.trim().is_empty() {
+            for nl in rec.notes.lines() {
+                out.push_str(&format!("{}\r\n", nl.trim_end()));
+            }
+        }
+        out.push_str("///\r\n");
+    }
+    fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving rezepte.dat: {e}"))
+}
+
+pub fn export_foods_txt(path: &Path, foods: &[FoodRecord]) -> Result<(), String> {
+    let mut out = String::new();
+    for f in foods {
+        let n_str: Vec<String> = f.nutrients.iter().map(|v| if *v < 0.0 { String::new() } else { format!("{v}") }).collect();
+        let p_str: Vec<String> = f.portions.iter().map(|p| format!("{}\t{}", p.label, p.grams)).collect();
+        out.push_str(&format!("{}\t{}\t{}\t{}\t{}\r\n", f.code, f.name, f.default_portion_g, n_str.join("\t"), p_str.join("\t")));
+    }
+    fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed exporting lebensmittel.txt: {e}"))
+}
+
+pub fn import_foods_txt(path: &Path) -> Result<Vec<FoodRecord>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+    let text = decode_cp1252(&raw);
+    let mut imported = Vec::new();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 4 || cols[0].trim().is_empty() {
+            continue;
+        }
+        let code = cols[0].trim().to_string();
+        let name = cols[1].trim().to_string();
+        let def_g = cols[2].trim().replace(',', ".").parse::<f32>().unwrap_or(100.0);
+        let mut nutrients = vec![-1.16955e-7; NUM_NUTRIENTS];
+        for (k, val) in cols.iter().skip(3).take(NUM_NUTRIENTS).enumerate() {
+            if let Ok(v) = val.trim().replace(',', ".").parse::<f32>() {
+                nutrients[k] = v;
+            }
+        }
+        imported.push(FoodRecord {
+            code,
+            name,
+            nutrients,
+            default_portion_g: def_g,
+            portions: Vec::new(),
+            kitchen_waste: 0,
+        });
+    }
+    Ok(imported)
+}
+
+pub fn save_sprache_full(
+    path: &Path,
+    meta: &[NutrientMeta],
+    headings: &[String],
+    activities: &[(u32, String)],
+) -> Result<(), String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading sprache.dat: {e}"))?;
+    let _ = fs::copy(path, path.with_extension("bak"));
+    let text = decode_cp1252(&raw);
+    let lines: Vec<String> = text.lines().map(String::from).collect();
+    let delims: Vec<usize> = lines.iter().enumerate().filter_map(|(i, l)| (l == "¥").then_some(i)).collect();
+    if delims.len() < 3 || lines.len() < NUM_NUTRIENTS * 5 {
+        return Err("Unexpected sprache.dat layout".into());
+    }
+    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
+    for i in 0..NUM_NUTRIENTS {
+        if let Some(m) = meta.get(i) {
+            out_lines.push(m.name.clone());
+            out_lines.push(m.short_name.clone());
+            out_lines.push(m.unit.clone());
+            out_lines.push(m.code.clone());
+            out_lines.push(m.decimals.to_string());
+        } else {
+            out_lines.extend(lines[i * 5..i * 5 + 5].iter().cloned());
+        }
+    }
+    // Preserve portion units block between meta and delims[1]
+    out_lines.extend(lines[NUM_NUTRIENTS * 5..=delims[1]].iter().cloned());
+    for h in headings {
+        if !h.trim().is_empty() {
+            out_lines.push(h.trim().to_string());
+        }
+    }
+    out_lines.push("¥".into());
+    // Rewrite activities then copy remaining UI strings
+    for (rate, lbl) in activities {
+        out_lines.push(format!("[{rate:2}] {lbl}"));
+    }
+    if delims.len() >= 4 {
+        out_lines.extend(lines[delims[3]..].iter().cloned());
+    }
+    let joined = format!("{}\r\n", out_lines.join("\r\n"));
+    fs::write(path, encode_cp1252(&joined)).map_err(|e| format!("Failed saving sprache.dat: {e}"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterviewNode {
+    pub level: u8,
+    pub code: String,
+    pub name: String,
+    pub freq_per_week: f32,
+}
+
+pub fn parse_interview(path: &Path) -> Result<Vec<InterviewNode>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading intervie.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut nodes = Vec::new();
+    for line in text.lines() {
+        let tabs = line.bytes().take_while(|&b| b == b'\t').count() as u8;
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let mut parts = t.splitn(2, ' ');
+        let first = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("").trim();
+        let has_code = first.len() == 7 && first.chars().next().is_some_and(|c| c.is_ascii_uppercase() || c == '_');
+        nodes.push(InterviewNode {
+            level: tabs,
+            code: if has_code { first.to_string() } else { String::new() },
+            name: if has_code && !rest.is_empty() { rest.to_string() } else { t.to_string() },
+            freq_per_week: 0.0,
+        });
+    }
+    Ok(nodes)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnthroVisit {
+    pub date: String,
+    pub weight_kg: f32,
+    pub height_cm: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnthroChild {
+    pub name: String,
+    pub sex: String,
+    pub birthdate: String,
+    pub info: String,
+    pub visits: Vec<AnthroVisit>,
+}
+
+pub fn parse_anthro_children(path: &Path) -> Result<Vec<AnthroChild>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read(path).map_err(|e| format!("Failed reading anthro_data.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let blocks: Vec<&str> = text.split('¥').collect();
+    let mut out = Vec::new();
+    for blk in blocks.iter().skip(1) {
+        let ls: Vec<&str> = blk.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+        if ls.len() < 3 {
+            continue;
+        }
+        let mut visits = Vec::new();
+        for l in ls.iter().skip(4) {
+            let cols: Vec<&str> = l.split('\t').collect();
+            if cols.len() >= 3 {
+                let w = cols[1].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
+                let h = cols[2].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
+                visits.push(AnthroVisit { date: cols[0].trim().to_string(), weight_kg: w, height_cm: h });
+            }
+        }
+        out.push(AnthroChild {
+            name: ls[0].to_string(),
+            sex: ls[1].to_string(),
+            birthdate: ls[2].to_string(),
+            info: ls.get(3).map(|s| (*s).to_string()).unwrap_or_default(),
+            visits,
+        });
+    }
+    Ok(out)
+}
+
+pub fn save_anthro_children(path: &Path, children: &[AnthroChild]) -> Result<(), String> {
+    let mut out = String::from("dmy\r\n");
+    for ch in children {
+        out.push_str("¥\r\n");
+        out.push_str(&format!("{}\r\n{}\r\n{}\r\n{}\r\n", ch.name, ch.sex, ch.birthdate, if ch.info.is_empty() { " " } else { &ch.info }));
+        for v in &ch.visits {
+            out.push_str(&format!("{}\t{}\t{}\r\n", v.date, v.weight_kg, v.height_cm));
+        }
+    }
+    fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving anthro_data.dat: {e}"))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LmsRow {
+    pub x: f32,
+    pub l: f32,
+    pub m: f32,
+    pub s: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnthroResult {
+    pub age_months: f32,
+    pub bmi: f32,
+    pub waz: Option<f32>,
+    pub haz: Option<f32>,
+    pub whz: Option<f32>,
+    pub bmiz: Option<f32>,
+    pub w_pct_med: Option<f32>,
+    pub h_pct_med: Option<f32>,
+    pub wh_pct_med: Option<f32>,
+    pub w_pct: Option<f32>,
+    pub h_pct: Option<f32>,
+    pub wh_pct: Option<f32>,
+}
+
+pub fn parse_ant_new(path: &Path) -> Result<Vec<LmsRow>, String> {
+    let data = fs::read(path).map_err(|e| format!("Failed reading ant_new.dat: {e}"))?;
+    if data.len() % 16 != 0 || data.len() < 1604 * 16 {
+        return Err(format!("Unexpected ant_new.dat size: {}", data.len()));
+    }
+    Ok(data
+        .chunks_exact(16)
+        .map(|c| LmsRow {
+            x: read_f32_le(c, 0),
+            l: read_f32_le(c, 4),
+            m: read_f32_le(c, 8),
+            s: read_f32_le(c, 12),
+        })
+        .collect())
+}
+
+fn lms_interp_z(slice: &[LmsRow], x: f32, val: f32) -> Option<(f32, f32)> {
+    if slice.is_empty() || val <= 0.0 || x < slice[0].x || x > slice.last()?.x {
+        return None;
+    }
+    let pos = slice.partition_point(|r| r.x < x);
+    let (l, m, s) = if pos == 0 {
+        (slice[0].l, slice[0].m, slice[0].s)
+    } else if pos >= slice.len() {
+        let last = slice.last()?;
+        (last.l, last.m, last.s)
+    } else {
+        let a = &slice[pos - 1];
+        let b = &slice[pos];
+        let t = if (b.x - a.x).abs() > 1e-6 { (x - a.x) / (b.x - a.x) } else { 0.0 };
+        (a.l + (b.l - a.l) * t, a.m + (b.m - a.m) * t, a.s + (b.s - a.s) * t)
+    };
+    if m <= 0.0 || s <= 0.0 {
+        return None;
+    }
+    let z = if l.abs() < 1e-5 { (val / m).ln() / s } else { ((val / m).powf(l) - 1.0) / (l * s) };
+    Some((z, (val / m) * 100.0))
+}
+
+fn norm_cdf_pct(z: f32) -> f32 {
+    let x = z as f64 / std::f64::consts::SQRT_2;
+    // Abramowitz & Stegun erf approximation (max error < 1.5e-7)
+    let sign = if x < 0.0 { -1.0 } else { 1.0 };
+    let ax = x.abs();
+    let t = 1.0 / (1.0 + 0.3275911 * ax);
+    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    let erf = sign * (1.0 - poly * (-ax * ax).exp());
+    (50.0 * (1.0 + erf)).clamp(0.0, 100.0) as f32
+}
+
+pub fn compute_anthro_metrics(lms: &[LmsRow], sex: &str, age_days: f32, weight_kg: f32, height_cm: f32) -> AnthroResult {
+    let is_boy = sex.eq_ignore_ascii_case("m") || sex.eq_ignore_ascii_case("b") || sex.eq_ignore_ascii_case("boy");
+    let bmi = if height_cm > 0.0 { weight_kg / ((height_cm / 100.0).powi(2)) } else { 0.0 };
+    let wfa = if is_boy { &lms[0..241] } else { &lms[241..482] };
+    let hfa = if is_boy { &lms[482..723] } else { &lms[723..964] };
+    let wfl = if is_boy { &lms[964..1023] } else { &lms[1023..1082] };
+    let wfh = if is_boy { &lms[1082..1127] } else { &lms[1127..1172] };
+    let bfa = if is_boy { &lms[1172..1388] } else { &lms[1388..1604] };
+
+    let w_res = lms_interp_z(wfa, age_days, weight_kg);
+    let h_res = lms_interp_z(hfa, age_days, height_cm);
+    let wh_res = if age_days < 730.5 {
+        lms_interp_z(wfl, height_cm, weight_kg).or_else(|| lms_interp_z(wfh, height_cm, weight_kg))
+    } else {
+        lms_interp_z(wfh, height_cm, weight_kg).or_else(|| lms_interp_z(wfl, height_cm, weight_kg))
+    };
+    let b_res = lms_interp_z(bfa, age_days, bmi);
+
+    AnthroResult {
+        age_months: age_days / 30.4375,
+        bmi,
+        waz: w_res.map(|x| x.0),
+        haz: h_res.map(|x| x.0),
+        whz: wh_res.map(|x| x.0),
+        bmiz: b_res.map(|x| x.0),
+        w_pct_med: w_res.map(|x| x.1),
+        h_pct_med: h_res.map(|x| x.1),
+        wh_pct_med: wh_res.map(|x| x.1),
+        w_pct: w_res.map(|x| norm_cdf_pct(x.0)),
+        h_pct: h_res.map(|x| norm_cdf_pct(x.0)),
+        wh_pct: wh_res.map(|x| norm_cdf_pct(x.0)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn orig_dir() -> &'static Path {
-        Path::new(r"D:\KULIAH-2\SAYANGG\NUTRISURVEY-RE\00-original")
+    fn orig_dir() -> std::path::PathBuf {
+        if let Some(p) = std::env::var_os("NUTRISURVEY_DATA_DIR") {
+            return std::path::PathBuf::from(p);
+        }
+        for rel in [
+            "../NUTRISURVEY",
+            "../../NUTRISURVEY",
+            "../NUTRISURVEY-RE/00-original",
+            "../../NUTRISURVEY-RE/00-original",
+        ] {
+            let p = Path::new(rel);
+            if p.join("bls.dat").exists() {
+                return p.to_path_buf();
+            }
+        }
+        std::path::PathBuf::from("NUTRISURVEY_DATA_UNSET")
     }
 
     #[test]
@@ -1255,21 +2011,29 @@ mod tests {
         let expected_e = (f.nutrients[0] / KCAL_FACTOR) * (fr.grams / 100.0);
         assert!((row_vals[first_food_idx].energy.unwrap() - expected_e).abs() < 0.05);
 
-        // FA: per 100 g of active row food
+        // FA: active-row entered portion (r.grams), NOT 100 g
         let fa = analyze_single_food(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
-        assert!((fa.rows[0].amount - (f.nutrients[0] / KCAL_FACTOR)).abs() < 0.05);
+        assert!((fa.rows[0].amount - expected_e).abs() < 0.05);
 
-        // MA: meal block containing first food (only items before next Heading)
-        let ma = analyze_meal(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
+        // MA: meal block containing first food divided by days
+        let ma = analyze_meal(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, 1, false, None);
         assert!(ma.rows[0].amount > 0.0 && ma.rows[0].amount < 1257.5);
+        let ma2 = analyze_meal(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, 2, false, None);
+        assert!((ma2.rows[0].amount * 2.0 - ma.rows[0].amount).abs() < 0.05);
 
-        // Grid roundtrip preserves food items and footer
-        let exported = export_diet_epl_grid(&rows, &footer);
+        // Grid roundtrip preserves food items, portions, and 3-line footer comment
+        let mut footer_with_comment = footer.clone();
+        while footer_with_comment.len() < 3 {
+            footer_with_comment.push(String::new());
+        }
+        footer_with_comment[2] = "Low salt note".to_string();
+        let exported = export_diet_epl_grid(&rows, &footer_with_comment);
         let tmp = std::env::temp_dir().join("nutrisurvey_grid_rt.epl");
         fs::write(&tmp, encode_cp1252(&exported)).unwrap();
-        let (reloaded, _) = parse_diet_epl_grid(&tmp, &by_code, &foods).unwrap();
+        let (reloaded, rel_footer) = parse_diet_epl_grid(&tmp, &by_code, &foods).unwrap();
         let _ = fs::remove_file(&tmp);
         assert_eq!(rows_to_diet_items(&reloaded).len(), 30);
+        assert_eq!(rel_footer.get(2).map(String::as_str), Some("Low salt note"));
 
         // Energy formula sanity check & DECKUNG.DAT parse
         let eo = compute_energy_requirement(&EnergyInput {
@@ -1283,10 +2047,400 @@ mod tests {
         });
         assert!(eo.bmr_kcal > 1100.0 && eo.bmr_kcal < 1700.0);
         assert!((eo.total_kcal / eo.bmr_kcal - 1.45).abs() < 0.01);
+        assert!(eo.recommended_kcal > 1100.0 && eo.recommended_kcal < 2600.0);
+        let eo_24h = compute_energy_requirement(&EnergyInput {
+            sex: "w".into(),
+            age: 15,
+            height_cm: 120.0,
+            weight_kg: 30.0,
+            pal_index: 99,
+            activity_rates: vec![0.0, 2.0],
+            activity_minutes: vec![420.0, 1020.0],
+        });
+        assert!((eo_24h.activity_kj - 1020.0).abs() < 0.1);
 
         let deck = parse_deckung(&dir.join("DECKUNG.DAT")).unwrap();
         assert!(!deck.is_empty());
-        let hits = search_foods_advanced(&foods, "1", &[], &[], false, 10);
+        let hits = search_foods_advanced(&foods, "1", &[], &[], false, true, 10.0, false, &[0, 2], "none", 10);
         assert_eq!(hits[0].row_no, 1);
+        assert_eq!(hits[0].extra_values.len(), 2);
+
+        // Sort energy across full database before truncating to top 5
+        let top_e = search_foods_advanced(&foods, "", &[], &[], false, true, 10.0, false, &[], "energy", 5);
+        assert_eq!(top_e.len(), 5);
+        assert!(top_e[0].energy_kcal >= top_e[1].energy_kcal && top_e[0].row_no > 200);
+
+        let stats = compute_nutrient_stats(&foods);
+        assert!(stats[0][0] > stats[0][1] && stats[0][1] > 0.0);
+        assert!(stats[0][2] > 0.0 && stats[0][3] > 0.0);
+
+        let recipes = parse_rezepte(&dir.join("rezepte.dat")).unwrap();
+        assert!(!recipes.is_empty());
+
+        let curve = simulate_weight_curve(&WeightCurveInput {
+            profile: EnergyInput {
+                sex: "w".into(),
+                age: 22,
+                height_cm: 165.0,
+                weight_kg: 70.0,
+                pal_index: 1,
+                activity_rates: vec![],
+                activity_minutes: vec![],
+            },
+            diet1_kcal: 1200.0,
+            diet2_kcal: 1500.0,
+            target_weight_kg: 60.0,
+            is_gain: false,
+        });
+        assert!(curve.weeks1 > 0.0 && curve.weeks2 > curve.weeks1);
+    }
+
+    #[test]
+    fn rcd_save_roundtrip_criteria_search_and_food_groups() {
+        let dir = orig_dir();
+        if !dir.exists() {
+            return;
+        }
+        let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let groups_meta = parse_gruppen(&dir.join("gruppen.dat")).unwrap();
+        let dge = parse_rcd(&dir.join("dge2000.rcd")).unwrap();
+
+        // 1. save_rcd binary roundtrip
+        let mut modified = dge.clone();
+        modified[0].nutrients[2] = 55.5;
+        let tmp_rcd = std::env::temp_dir().join("nutrisurvey_rcd_rt.rcd");
+        save_rcd(&tmp_rcd, &modified).unwrap();
+        let reloaded_rcd = parse_rcd(&tmp_rcd).unwrap();
+        let _ = fs::remove_file(&tmp_rcd);
+        assert_eq!(reloaded_rcd.len(), dge.len());
+        assert_eq!(reloaded_rcd[0].label, dge[0].label);
+        assert!((reloaded_rcd[0].nutrients[2] - 55.5).abs() < 0.01);
+
+        // 2. search_foods_advanced operators: >, <, = (with tolerance), density, normal portion
+        let gt_prot = search_foods_advanced(
+            &foods, "", &[],
+            &[NutrientCriterion { nutrient_index: 2, op: ">".into(), value: 25.0 }],
+            false, true, 10.0, false, &[], "none", 20,
+        );
+        assert!(!gt_prot.is_empty() && gt_prot.iter().all(|h| h.protein_g > 25.0));
+
+        let eq_kcal = search_foods_advanced(
+            &foods, "", &["F".into()],
+            &[NutrientCriterion { nutrient_index: 0, op: "=".into(), value: 50.0 }],
+            false, true, 10.0, false, &[], "none", 50,
+        );
+        assert!(!eq_kcal.is_empty() && eq_kcal.iter().all(|h| (h.energy_kcal - 50.0).abs() <= 5.05));
+
+        let dense_c = search_foods_advanced(
+            &foods, "", &[],
+            &[NutrientCriterion { nutrient_index: 27, op: "density".into(), value: 1.0 }],
+            true, true, 10.0, true, &[], "none", 20,
+        );
+        assert!(!dense_c.is_empty());
+
+        // 3. compute_food_group_distribution & use_12_30_58 target analysis
+        let items = parse_diet_epl(&dir.join("diet.epl"), &by_code, &foods).unwrap();
+        let dist = compute_food_group_distribution(&items, &by_code, &foods, &groups_meta, &[0, 2], true);
+        assert!(!dist.is_empty());
+        let sum_e_pct: f32 = dist.iter().map(|r| r.pct_values[0]).sum();
+        assert!((sum_e_pct - 100.0).abs() < 0.5);
+
+        let a_123058 = analyze_plan_with_indices(
+            &items, &by_code, &foods, &meta, Some(&dge[0]), &DEFAULT_DISPLAY_INDICES, true, 1, true, Some(2000.0),
+        );
+        assert!((a_123058.rows[0].recommended.unwrap() - 2000.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn bls_save_retention_recipe_and_anthro_lms_roundtrip() {
+        let dir = orig_dir();
+        if !dir.exists() {
+            return;
+        }
+        let (_meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        // 1. save_bls lossless binary size & record roundtrip
+        let tmp_bls = std::env::temp_dir().join("nutrisurvey_bls_rt.dat");
+        save_bls(&tmp_bls, &units, &foods).unwrap();
+        let bytes = fs::read(&tmp_bls).unwrap();
+        assert_eq!(bytes.len(), foods.len() * BLS_RECORD_SIZE);
+        let reloaded_bls = parse_bls(&tmp_bls, &units).unwrap();
+        let _ = fs::remove_file(&tmp_bls);
+        assert_eq!(reloaded_bls[0].code, foods[0].code);
+        assert_eq!(reloaded_bls[0].portions.len(), foods[0].portions.len());
+
+        // 2. retention schemes + compute_recipe_nutrients
+        let schemes = parse_retention_schemes(&dir.join("Naehrstoff_Erhaltung.dat")).unwrap();
+        assert_eq!(schemes.len(), 15);
+        assert!((schemes[0].yield_ratio - 0.9).abs() < 0.01);
+        let ing = vec![RecipeIngredient { grams: 100.0, code: foods[0].code.clone(), name: foods[0].name.clone() }];
+        let nuts = compute_recipe_nutrients(&ing, &by_code, &foods, schemes[0].yield_ratio, &schemes[0].factors);
+        assert!(nuts[0] > 0.0);
+
+        // 3. CDC 2000 LMS ant_new.dat & anthro_data.dat
+        let lms = parse_ant_new(&dir.join("ant_new.dat")).unwrap();
+        assert_eq!(lms.len(), 1604);
+        let m = compute_anthro_metrics(&lms, "m", 1460.0, 16.6, 100.0);
+        assert!(m.waz.is_some() && m.haz.is_some() && m.bmiz.is_some());
+        assert!(m.waz.unwrap().abs() < 3.0);
+    }
+
+    fn native_dir() -> std::path::PathBuf {
+        orig_dir()
+    }
+
+    #[test]
+    fn scenario1_golden_master_diet_epl_per_row_and_totals() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let (rows, _) = parse_diet_epl_grid(&dir.join("diet.epl"), &by_code, &foods).unwrap();
+        let row_vals = compute_row_values(&rows, &DEFAULT_DISPLAY_INDICES, &by_code, &foods, true);
+
+        // Anchor row: Tea (beverage) 300g
+        let tea_idx = rows.iter().position(|r| r.code == "N600100").unwrap();
+        assert_eq!(format!("{:.1}", row_vals[tea_idx].nutrients[0].unwrap()), "1.4");
+        assert_eq!(format!("{:.1}", row_vals[tea_idx].nutrients[1].unwrap()), "299.4");
+        assert_eq!(format!("{:.1}", row_vals[tea_idx].nutrients[2].unwrap()), "0.3");
+
+        // Rust {:.1} uses IEEE round-half-to-even (matches Delphi FloatToStrF on .x5 ties)
+        let apple75 = rows.iter().position(|r| r.code == "F110111" && (r.grams - 75.0).abs() < 0.01).unwrap();
+        let sodium_pos = DEFAULT_DISPLAY_INDICES.iter().position(|&x| x == 28).unwrap();
+        assert_eq!(format!("{:.1}", row_vals[apple75].nutrients[sodium_pos].unwrap()), "2.2");
+
+        let dge = parse_rcd(&dir.join("dge2000.rcd")).unwrap();
+        let items = rows_to_diet_items(&rows);
+        let analysis = analyze_plan(&items, &by_code, &foods, &meta, Some(&dge[0]), true, 1, false, None);
+        for (idx, exp) in [
+            (0usize, "1257.5"), (1, "2200.7"), (2, "66.2"), (3, "38.4"),
+            (4, "157.8"), (5, "32.3"), (9, "2423.1"), (28, "785.5"), (35, "12.0"), (36, "7.7"),
+        ] {
+            let r = analysis.rows.iter().find(|x| x.index == idx).unwrap();
+            assert_eq!(format!("{:.1}", r.amount), exp, "idx={idx}");
+        }
+        assert_eq!(analysis.macro_pct.protein.round() as i32, 22);
+        assert_eq!(analysis.macro_pct.fat.round() as i32, 27);
+        assert_eq!(analysis.macro_pct.carb.round() as i32, 51);
+    }
+
+    #[test]
+    fn scenario2_grid_amount_portion_and_days() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let f_idx = by_code["B101000"]; // Wholemeal bread
+        let food = &foods[f_idx];
+
+        let rows = vec![
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "BREAKFAST".into(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "B101000".into(), name: food.name.clone(), grams: 12.5, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "N600100".into(), name: "Tea".into(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+        ];
+        let rv = compute_row_values(&rows, &DEFAULT_DISPLAY_INDICES, &by_code, &foods, true);
+        let exp_125 = (food.nutrients[0] / KCAL_FACTOR) * 0.125;
+        assert!((rv[1].energy.unwrap() - exp_125).abs() < 1e-4);
+        assert_eq!(rv[2].energy, Some(0.0));
+        assert_eq!(rv[3].energy, None);
+
+        // Portion multiplier: 3x default portion vs 1x, and Days=3 divisor
+        let mut p_rows = rows.clone();
+        p_rows[1].grams = food.default_portion_g * 3.0;
+        let a_d1 = analyze_plan(&rows_to_diet_items(&p_rows), &by_code, &foods, &meta, None, true, 1, false, None);
+        let a_d3 = analyze_plan(&rows_to_diet_items(&p_rows), &by_code, &foods, &meta, None, true, 3, false, None);
+        assert!((a_d3.rows[0].amount * 3.0 - a_d1.rows[0].amount).abs() < 0.05);
+        // FA mode ignores Days
+        let fa_d3 = analyze_single_food(&p_rows, 1, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
+        assert!((fa_d3.rows[0].amount - a_d1.rows[0].amount).abs() < 0.05);
+    }
+
+    #[test]
+    fn scenario3_display_options_modes_and_rec_groups() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let (rows, _) = parse_diet_epl_grid(&dir.join("diet.epl"), &by_code, &foods).unwrap();
+        let items = rows_to_diet_items(&rows);
+        let dge = parse_rcd(&dir.join("dge2000.rcd")).unwrap();
+
+        // Group 0 (Women 19-24, 1900 kcal) vs Group 4 (Men 19-24, 2500 kcal)
+        let a_w = analyze_plan(&items, &by_code, &foods, &meta, Some(&dge[0]), true, 1, false, None);
+        let a_m = analyze_plan(&items, &by_code, &foods, &meta, Some(&dge[4]), true, 1, false, None);
+        assert!((a_w.rows[0].pct_of_rec.unwrap() - (1257.5 / 1900.0 * 100.0)).abs() < 0.1);
+        assert!((a_m.rows[0].pct_of_rec.unwrap() - (1257.5 / 2500.0 * 100.0)).abs() < 0.1);
+        // Alcohol has no DGE recommendation -> None in A% ('   -')
+        let alc_row = a_w.rows.iter().find(|r| r.index == 8).unwrap();
+        assert_eq!(alc_row.pct_of_rec, None);
+
+        // MA Lunch block differs from Breakfast and TA total
+        let lunch_row = rows.iter().position(|r| r.code == "V416111").unwrap();
+        let ma_lunch = analyze_meal(&rows, lunch_row, &by_code, &foods, &meta, Some(&dge[0]), &DEFAULT_DISPLAY_INDICES, true, 1, false, None);
+        let fa_chicken = analyze_single_food(&rows, lunch_row, &by_code, &foods, &meta, Some(&dge[0]), &DEFAULT_DISPLAY_INDICES, true, false, None);
+        assert!(ma_lunch.rows[0].amount > fa_chicken.rows[0].amount);
+        assert!(ma_lunch.rows[0].amount < a_w.rows[0].amount);
+
+        // 12/30/58 Calculated mode using Recommended target energy (2036 kcal)
+        let a_calc = analyze_plan(&items, &by_code, &foods, &meta, Some(&dge[0]), true, 1, true, Some(2036.0));
+        let prot_rec = a_calc.rows.iter().find(|r| r.index == 2).unwrap().recommended.unwrap();
+        let exp_prot = ((2036.0 * KCAL_FACTOR * 12.0) / 1700.0).min(80.0);
+        assert!((prot_rec - exp_prot).abs() < 0.05);
+    }
+
+    #[test]
+    fn scenario4_energy_requirement_native_anchors() {
+        let eo = compute_energy_requirement(&EnergyInput {
+            sex: "w".into(),
+            age: 37,
+            height_cm: 170.0,
+            weight_kg: 65.0,
+            pal_index: 99,
+            activity_rates: vec![0.0, 2.0, 4.0],
+            activity_minutes: vec![420.0, 1020.0, 0.0],
+        });
+        assert_eq!(eo.bmr_kcal.round() as i32, 1469);
+        assert_eq!(eo.activity_kcal.round() as i32, 528);
+        assert_eq!(eo.total_kcal.round() as i32, 1997);
+        assert_eq!(format!("{:.1}", eo.bmi), "22.5");
+        assert_eq!(format!("{:.1}", (eo.bmi_opt_low + eo.bmi_opt_high) / 2.0), "23.2");
+        assert_eq!(eo.recommended_kcal.round() as i32, 2036);
+
+        // PAL very light (1.2x) and light (1.45x)
+        let pal0 = compute_energy_requirement(&EnergyInput {
+            sex: "w".into(), age: 37, height_cm: 170.0, weight_kg: 65.0, pal_index: 0,
+            activity_rates: vec![], activity_minutes: vec![],
+        });
+        let pal1 = compute_energy_requirement(&EnergyInput {
+            sex: "w".into(), age: 37, height_cm: 170.0, weight_kg: 65.0, pal_index: 1,
+            activity_rates: vec![], activity_minutes: vec![],
+        });
+        assert_eq!(pal0.total_kcal.round() as i32, 1763);
+        assert_eq!(pal1.total_kcal.round() as i32, 2130);
+
+        // Adding 60 min [4] Light work (auto-reduces Sitting 1020 -> 960)
+        let eo_walk = compute_energy_requirement(&EnergyInput {
+            sex: "w".into(), age: 37, height_cm: 170.0, weight_kg: 65.0, pal_index: 99,
+            activity_rates: vec![0.0, 2.0, 4.0],
+            activity_minutes: vec![420.0, 960.0, 60.0],
+        });
+        assert_eq!(eo_walk.activity_kcal.round() as i32, 559);
+        assert_eq!(eo_walk.total_kcal.round() as i32, 2028);
+    }
+
+    #[test]
+    fn scenario5_calculations_recipes_search_and_anthro() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (_meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        // Recipe with NE01 retention (yield 0.9) increases energy density by ~1/0.9
+        let schemes = parse_retention_schemes(&dir.join("Naehrstoff_Erhaltung.dat")).unwrap();
+        let apple_code = "F110121";
+        let apple_e = foods[by_code[apple_code]].nutrients[0];
+        let rec_nuts = compute_recipe_nutrients(
+            &[RecipeIngredient { grams: 100.0, code: apple_code.into(), name: "Apple".into() }],
+            &by_code, &foods, schemes[0].yield_ratio, &schemes[0].factors,
+        );
+        assert!((rec_nuts[0] - (apple_e * schemes[0].factors[0] / schemes[0].yield_ratio)).abs() < 0.05);
+
+        // Normal portion Food Search scales energy_kcal/protein_g/fat_g/carb_g consistently
+        let hits_100 = search_foods_advanced(&foods, "C133001", &[], &[], false, true, 10.0, false, &[0], "none", 5);
+        let hits_por = search_foods_advanced(&foods, "C133001", &[], &[], true, true, 10.0, false, &[0], "none", 5);
+        let sc = hits_100[0].default_portion_g / 100.0;
+        assert!((hits_por[0].energy_kcal - hits_100[0].energy_kcal * sc).abs() < 0.05);
+        assert!((hits_por[0].energy_kcal - hits_por[0].extra_values[0].unwrap()).abs() < 0.05);
+
+        // Anthro LMS Girl (f) & Boy (m) from anthro_data.dat
+        let children = parse_anthro_children(&dir.join("anthro_data.dat")).unwrap();
+        assert_eq!(children.len(), 2);
+        let lms = parse_ant_new(&dir.join("ant_new.dat")).unwrap();
+        let girl = compute_anthro_metrics(&lms, &children[1].sex, 735.0, 11.9, 83.5);
+        assert!(girl.waz.is_some() && girl.whz.is_some());
+    }
+
+    #[test]
+    fn scenario6_epl_roundtrip_preserves_decimals_meals_and_footers() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (_meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        let rows = vec![
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "BREAKFAST".into(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "B601011".into(), name: foods[by_code["B601011"]].name.clone(), grams: 0.25, portion: "1 Slice thin".into(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "1. BREAK".into(), grams: 0.0, portion: String::new(), meal: "1. BREAK".into() },
+            GridRow { kind: GridRowKind::Food, code: "F110111".into(), name: foods[by_code["F110111"]].name.clone(), grams: 12.5, portion: String::new(), meal: "1. BREAK".into() },
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "LUNCH".into(), grams: 0.0, portion: String::new(), meal: "LUNCH".into() },
+            GridRow { kind: GridRowKind::Food, code: "N600100".into(), name: foods[by_code["N600100"]].name.clone(), grams: 300.0, portion: String::new(), meal: "LUNCH".into() },
+        ];
+        // Test 1: footer without 'a ' line (Record Info comment only)
+        let footer_no_a = vec!["\t\t".to_string(), "\t\t".to_string(), "Patient note CP1252 ü".to_string()];
+        let exp1 = export_diet_epl_grid(&rows, &footer_no_a);
+        let tmp1 = std::env::temp_dir().join("ns_sc6_noa.epl");
+        fs::write(&tmp1, encode_cp1252(&exp1)).unwrap();
+        let (rel1, rf1) = parse_diet_epl_grid(&tmp1, &by_code, &foods).unwrap();
+        let _ = fs::remove_file(&tmp1);
+        assert_eq!(rel1.len(), 6);
+        assert!((rel1[1].grams - 0.25).abs() < 1e-4);
+        assert_eq!(rel1[1].portion, "1 Slice thin");
+        assert_eq!(rf1.get(2).map(String::as_str), Some("Patient note CP1252 ü"));
+
+        // Test 2: parse_epl_days with both single-digit and 2-digit fixed width ('a 1' and 'a12')
+        assert_eq!(parse_epl_days(&["a 1 1170...".to_string()]), 1);
+        assert_eq!(parse_epl_days(&["a12 1170...".to_string()]), 12);
+    }
+
+    #[test]
+    fn scenario7_edge_cases_empty_missing_comma_and_over_1440() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        // 1. Empty table across TA / MA / FA
+        let ta0 = analyze_plan(&[], &by_code, &foods, &meta, None, true, 1, false, None);
+        let ma0 = analyze_meal(&[], 0, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, 1, false, None);
+        let fa0 = analyze_single_food(&[], 0, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
+        assert_eq!(ta0.rows[0].amount, 0.0);
+        assert_eq!(ma0.rows[0].amount, 0.0);
+        assert_eq!(fa0.rows[0].amount, 0.0);
+        assert_eq!(ta0.macro_pct.protein, 0.0);
+
+        // 2. Missing nutrient sentinel (< 0) -> None in grid, ignored in totals
+        let food_missing = foods.iter().position(|f| f.nutrients[131] < 0.0).unwrap();
+        let r_miss = vec![GridRow { kind: GridRowKind::Food, code: foods[food_missing].code.clone(), name: foods[food_missing].name.clone(), grams: 100.0, portion: String::new(), meal: "BREAKFAST".into() }];
+        let rv_miss = compute_row_values(&r_miss, &[131], &by_code, &foods, true);
+        assert_eq!(rv_miss[0].nutrients[0], None);
+        let tot_miss = calculate_totals(&rows_to_diet_items(&r_miss), &by_code, &foods, true, 1);
+        assert_eq!(tot_miss[131], 0.0);
+
+        // 3. Comma decimal and alpha garbage in .epl
+        let tmp_edge = std::env::temp_dir().join("ns_sc7_edge.epl");
+        fs::write(&tmp_edge, "12,5\tN600100\tTea\t\r\nabc\tN600100\tTea\t\r\n\t\t\r\n\t\t\r\n\r\n").unwrap();
+        let (rel_edge, _) = parse_diet_epl_grid(&tmp_edge, &by_code, &foods).unwrap();
+        let _ = fs::remove_file(&tmp_edge);
+        assert!((rel_edge[0].grams - 12.5).abs() < 1e-4);
+        assert_eq!(rel_edge[1].grams, 0.0);
+
+        // 4. Total activity minutes > 1440 min stays finite and exact
+        let eo_over = compute_energy_requirement(&EnergyInput {
+            sex: "m".into(), age: 30, height_cm: 180.0, weight_kg: 75.0, pal_index: 99,
+            activity_rates: vec![0.0, 2.0, 8.0],
+            activity_minutes: vec![600.0, 0.0, 1200.0], // 1800 min > 1440
+        });
+        assert!(eo_over.total_kcal.is_finite() && eo_over.activity_kj == (1200.0 / 60.0) * 8.0 * 75.0);
     }
 }

@@ -1,15 +1,15 @@
 import {
   state,
+  MIN_GRID_ROWS,
+  FOOD_GROUPS,
   commitMutation,
   savePrefs,
   getNormalizedRange,
   setTsvBuilder,
   insertLineAtActiveRow,
   deleteSelectedContents,
-  cutSelectedRows,
-  copySelectedRows,
-  pasteAtActiveRow,
   emptyRow,
+  formatNative,
 } from "./state.js";
 
 let editing = null; // { row, key }
@@ -32,48 +32,65 @@ export function getColumns() {
   if (state.showCodeCol) cols.push({ key: "code", label: "Code", width: cw("code", 78), num: false });
   cols.push({ key: "food", label: "Food", width: cw("food", 250), editable: true, num: false });
   cols.push({ key: "amount", label: "Amount", width: cw("amount", 84), editable: true, num: true });
-  if (state.showPortionCol) cols.push({ key: "portion", label: "Portion", width: cw("portion", 120), num: false });
-  cols.push({
-    key: "energy",
-    label: state.kcal ? "Energy (kcal)" : "Energy (kJ)",
-    width: cw("energy", 96),
-    num: true,
-  });
+  if (state.showPortionCol) cols.push({ key: "portion", label: "Portions", width: cw("portion", 120), num: false });
 
   for (let i = 0; i < state.displayIndices.length; i++) {
     const ni = state.displayIndices[i];
-    if (ni === 0) continue;
     const m = state.meta[ni];
     if (!m) continue;
-    const key = `nut_${ni}`;
+    const isEnergy = ni === 0;
+    const key = isEnergy ? "energy" : `nut_${ni}`;
+    const label = isEnergy
+      ? `energy ${state.kcal ? "kcal" : "kJ"}`
+      : (m.unit ? `${m.short_name} ${m.unit}` : m.short_name);
     cols.push({
       key,
       nutPos: i,
-      label: m.unit ? `${m.short_name} (${m.unit})` : m.short_name,
+      label,
       width: cw(key, 96),
       num: true,
-      decimals: m.decimals ?? 1,
+      decimals: 1,
     });
   }
   return cols;
+}
+
+function formatAmountDisplay(r) {
+  if (r.kind !== "food") return "";
+  if (r.gramsText != null && r.gramsText !== "") return r.gramsText;
+  if (!r.grams || r.grams <= 0) return "";
+  return Number.isInteger(r.grams) ? String(r.grams) : String(Number(r.grams.toFixed(3)));
 }
 
 function getCellText(r, ri, rv, c) {
   if (c.key === "idx") return String(ri + 1);
   if (c.key === "code") return r.code;
   if (c.key === "food") return r.name;
-  if (c.key === "amount") return r.kind === "food" ? formatNum(r.grams, 1) : "";
-  if (c.key === "portion") {
-    return r.kind === "food" && ri === state.activeCell.row && state.workspaceResult?.selectedFood?.portions?.[0]
-      ? state.workspaceResult.selectedFood.portions[0].label
-      : "";
-  }
-  if (c.key === "energy") return rv?.energy != null ? formatNum(rv.energy, 1) : "";
+  if (c.key === "amount") return formatAmountDisplay(r);
+  if (c.key === "portion") return r.kind === "food" ? (r.portion || "") : "";
   if (c.nutPos != null) {
     const v = rv?.nutrients?.[c.nutPos];
     return v != null ? formatNum(v, 1) : "";
   }
   return "";
+}
+
+export function updateRowCellsInPlace(ri) {
+  const tbody = document.getElementById("grid-body");
+  const tr = tbody?.children[ri];
+  if (!tr) return;
+  const cols = getColumns();
+  const r = state.rows[ri];
+  const rv = state.workspaceResult?.gridValues?.[ri];
+  cols.forEach((c, ci) => {
+    if (editing && editing.row === ri && editing.key === c.key) return;
+    if (c.key === "idx" || c.key === "food" || c.key === "amount") return;
+    const td = tr.children[ci];
+    if (!td) return;
+    const text = getCellText(r, ri, rv, c);
+    td.textContent = text;
+    if (text) td.title = text;
+  });
 }
 
 setTsvBuilder(({ r0, r1, c0, c1 }) => {
@@ -130,6 +147,7 @@ export function renderGrid() {
 
     const th = document.createElement("th");
     th.dataset.col = String(ci);
+    th.dataset.key = c.key;
     th.textContent = c.label;
     if (c.key === "idx") th.classList.add("col-idx");
     if (ci <= lastFixedIdx) th.classList.add("col-fixed");
@@ -177,6 +195,7 @@ export function renderGrid() {
   thead.appendChild(htr);
 
   const vals = state.workspaceResult?.gridValues || [];
+  const sheetEmpty = state.loaded && !state.rows.some((r) => r.kind !== "empty" || r.name);
   tbody.innerHTML = "";
   state.rows.forEach((r, ri) => {
     const tr = document.createElement("tr");
@@ -204,6 +223,9 @@ export function renderGrid() {
           else inp.setSelectionRange(inp.value.length, inp.value.length);
         });
         attachEditorHandlers(inp, ri, c.key);
+      } else if (sheetEmpty && c.key === "food" && (ri === 0 || ri === 1)) {
+        td.textContent = ri === 0 ? "Please enter here the part of a" : "foodname and then press Enter";
+        td.classList.add("cell-hint");
       } else {
         const text = getCellText(r, ri, rv, c);
         td.textContent = text;
@@ -237,9 +259,13 @@ export function renderGrid() {
         actions.notifySelectionChanged?.();
       };
 
-      td.ondblclick = () => {
-        if (c.key === "food" || c.key === "amount") startEdit(ri, c.key, null, true);
-        else if (c.key === "portion" && r.kind === "food") actions.openPortions?.(ri);
+      td.ondblclick = (e) => {
+        if (c.key === "food") {
+          const rect = td.getBoundingClientRect();
+          openGridContextMenu(ri, rect.left + 8, rect.bottom);
+        } else if ((c.key === "amount" || c.key === "portion") && r.kind === "food") {
+          actions.openPortions?.(ri);
+        }
       };
 
       tr.appendChild(td);
@@ -255,41 +281,60 @@ export function renderGrid() {
 export function syncSelectionClasses() {
   const { r0, r1, c0, c1 } = getNormalizedRange();
   const hasMulti = Boolean(state.selectionRange && (r0 !== r1 || c0 !== c1));
+  const theadRow = document.querySelector("#grid-head tr");
+  const tbody = document.getElementById("grid-body");
+  if (!theadRow || !tbody) return;
 
-  document.querySelectorAll("#grid-head th[data-col]").forEach((th) => {
-    const ci = parseInt(th.dataset.col, 10);
-    const active = ci >= 1 && (hasMulti ? ci >= c0 && ci <= c1 : ci === state.activeCell.col);
-    th.classList.toggle("hdr-active", active);
-  });
+  document
+    .querySelectorAll("#grid-head th.hdr-active, #grid-body td.hdr-active, #grid-body td.cell-active, #grid-body td.cell-selected")
+    .forEach((el) => el.classList.remove("hdr-active", "cell-active", "cell-selected"));
 
-  document.querySelectorAll("#grid-body td[data-row]").forEach((td) => {
-    const ri = parseInt(td.dataset.row, 10);
-    const ci = parseInt(td.dataset.col, 10);
-    if (ci === 0) {
-      td.classList.toggle("hdr-active", ri >= r0 && ri <= r1);
-      return;
+  for (let ci = 1; ci < theadRow.children.length; ci++) {
+    if (hasMulti ? (ci >= c0 && ci <= c1) : ci === state.activeCell.col) {
+      theadRow.children[ci].classList.add("hdr-active");
     }
-    const isActive = ri === state.activeCell.row && ci === state.activeCell.col;
-    const isInRange = state.selectionRange != null && ri >= r0 && ri <= r1 && ci >= c0 && ci <= c1;
-    td.classList.toggle("cell-active", isActive);
-    td.classList.toggle("cell-selected", isInRange && !isActive);
-  });
+  }
+
+  for (let ri = r0; ri <= r1 && ri < tbody.children.length; ri++) {
+    const tr = tbody.children[ri];
+    tr.children[0]?.classList.add("hdr-active");
+    if (state.selectionRange != null) {
+      for (let ci = Math.max(1, c0); ci <= c1 && ci < tr.children.length; ci++) {
+        if (ri !== state.activeCell.row || ci !== state.activeCell.col) {
+          tr.children[ci].classList.add("cell-selected");
+        }
+      }
+    }
+  }
+  const activeTd = tbody.children[state.activeCell.row]?.children[state.activeCell.col];
+  if (activeTd && state.activeCell.col >= 1) activeTd.classList.add("cell-active");
 }
 
 function formatNum(v, dec = 1) {
-  if (v == null || Number.isNaN(v)) return "";
-  return Number(v).toFixed(dec);
+  return formatNative(v, dec);
 }
 
 export function startEdit(row, key, draft = null, selectAll = false) {
   if (!state.loaded) return;
   editing = { row, key, draft, selectAll };
+  if (key === "amount" && draft != null && state.rows[row]?.kind === "food") {
+    const cleaned = String(draft).replace(/[^0-9.,]/g, "").slice(0, 5);
+    editing.draft = cleaned;
+    const num = cleaned === "" ? 0 : parseFloat(cleaned.replace(",", "."));
+    if (!Number.isNaN(num) && num >= 0) {
+      state.rows[row].grams = num;
+      state.rows[row].gramsText = cleaned;
+      state.rows[row].portion = "";
+      state.dirty = true;
+      actions.liveRecomputeAmount?.(row);
+    }
+  }
   renderGrid();
 }
 
 function attachEditorHandlers(inp, row, key) {
   let done = false;
-  const finish = (commit, openLookup = false) => {
+  const finish = (commit, openLookup = false, advanceOnEnter = false) => {
     if (done) return;
     done = true;
     const raw = inp.value;
@@ -303,7 +348,7 @@ function attachEditorHandlers(inp, row, key) {
       const q = raw.trim();
       const isHeadingMatch = state.headings.some((h) => h.toLowerCase() === q.toLowerCase());
       if (!q) {
-        if (state.rows[row].kind !== "empty") {
+        if (state.rows[row].kind !== "empty" || state.rows[row].name) {
           commitMutation((s) => { s.rows[row] = emptyRow(s.rows[row].meal); });
         } else {
           renderGrid();
@@ -311,13 +356,16 @@ function attachEditorHandlers(inp, row, key) {
       } else if (isHeadingMatch) {
         const matched = state.headings.find((h) => h.toLowerCase() === q.toLowerCase()) || q.toUpperCase();
         commitMutation((s) => {
-          s.rows[row] = { kind: "heading", code: "", name: matched, grams: 0, meal: matched };
+          s.rows[row] = { kind: "heading", code: "", name: matched, grams: 0, portion: "", gramsText: null, meal: matched };
         });
       } else if (openLookup) {
+        state.rows[row].name = q;
         renderGrid();
-        actions.openFoodSelect?.({ initialQuery: q, targetRow: row });
+        actions.lookupFoodOnEnter?.(q, row);
         return;
       } else {
+        // Keep partially typed text visible in Col Food when focus moves without Enter
+        state.rows[row].name = raw;
         renderGrid();
       }
     } else if (key === "amount") {
@@ -329,7 +377,17 @@ function attachEditorHandlers(inp, row, key) {
       }
       const num = parseFloat(t.replace(",", "."));
       if (!Number.isNaN(num) && num >= 0 && state.rows[row].kind === "food") {
-        commitMutation((s) => { s.rows[row].grams = num; });
+        const cols = getColumns();
+        const foodCol = cols.findIndex((c) => c.key === "food");
+        commitMutation((s) => {
+          s.rows[row].grams = num;
+          s.rows[row].gramsText = t;
+          s.rows[row].portion = "";
+          if (advanceOnEnter && foodCol >= 1) {
+            s.activeCell = { row: Math.min(MIN_GRID_ROWS - 1, row + 1), col: foodCol };
+            s.selectionRange = null;
+          }
+        });
       } else {
         renderGrid();
       }
@@ -337,26 +395,59 @@ function attachEditorHandlers(inp, row, key) {
     document.getElementById("grid-scroll").focus();
   };
 
+  if (key === "amount") {
+    inp.oninput = () => {
+      const cleaned = inp.value.replace(/[^0-9.,]/g, "").slice(0, 5);
+      if (inp.value !== cleaned) inp.value = cleaned;
+      if (state.rows[row]?.kind !== "food") return;
+      const t = cleaned.trim();
+      const num = t === "" ? 0 : parseFloat(t.replace(",", "."));
+      if (!Number.isNaN(num) && num >= 0) {
+        state.rows[row].grams = num;
+        state.rows[row].gramsText = cleaned;
+        state.rows[row].portion = "";
+        state.dirty = true;
+        actions.liveRecomputeAmount?.(row);
+      }
+    };
+  } else if (key === "food") {
+    inp.oninput = () => {
+      if (inp.value === "" && (state.rows[row]?.kind !== "empty" || state.rows[row]?.name)) {
+        done = true;
+        editing = null;
+        commitMutation((s) => { s.rows[row] = emptyRow(s.rows[row].meal); });
+        document.getElementById("grid-scroll").focus();
+      }
+    };
+  }
+
   inp.onkeydown = (e) => {
     e.stopPropagation();
-    if (e.key === "Enter") {
-      e.preventDefault();
-      finish(true, true);
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      const cols = getColumns();
-      const targetKey = key === "food" ? "amount" : "food";
-      finish(true, false);
-      const nextCol = cols.findIndex((c) => c.key === targetKey);
-      if (nextCol >= 0) state.activeCell.col = nextCol;
-      state.selectionRange = null;
-      renderGrid();
-    } else if (e.key === "Escape") {
+    if (key === "amount" && e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       finish(false, false);
+      if (state.rows[row]?.kind === "food") actions.openPortions?.(row);
+      return;
+    }
+    if (key === "amount" && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!/[0-9.,]/.test(e.key) || (inp.value.length >= 5 && inp.selectionStart === inp.selectionEnd)) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish(true, true, key === "amount");
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      finish(true, false, false);
+      document.getElementById("rec-group")?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      finish(false, false, false);
     }
   };
-  inp.onblur = () => finish(true, false);
+  inp.onblur = () => finish(true, false, false);
 }
 
 function commitActiveEdit(openLookup) {
@@ -397,15 +488,17 @@ export function handleGridKeydown(e) {
     e.preventDefault();
     const anchorRow = state.selectionRange ? state.selectionRange.startRow : state.activeCell.row;
     const anchorCol = state.selectionRange ? state.selectionRange.startCol : state.activeCell.col;
+    const foodCol = cols.findIndex((c) => c.key === "food");
+    const minNavCol = foodCol >= 1 ? foodCol : 1;
     if (e.key === "ArrowDown") {
-      if (state.activeCell.row === maxRow) state.rows.push(emptyRow());
+      if (state.activeCell.row === maxRow) state.rows.push(emptyRow(state.rows[maxRow]?.meal || "BREAKFAST"));
       state.activeCell.row = Math.min(state.rows.length - 1, state.activeCell.row + 1);
     } else if (e.key === "ArrowUp") {
       state.activeCell.row = Math.max(0, state.activeCell.row - 1);
     } else if (e.key === "ArrowRight") {
       state.activeCell.col = Math.min(cols.length - 1, state.activeCell.col + 1);
     } else if (e.key === "ArrowLeft") {
-      state.activeCell.col = Math.max(1, state.activeCell.col - 1);
+      state.activeCell.col = Math.max(minNavCol, state.activeCell.col - 1);
     }
     if (e.shiftKey) {
       state.selectionRange = {
@@ -424,11 +517,7 @@ export function handleGridKeydown(e) {
 
   if (e.key === "Tab") {
     e.preventDefault();
-    const nextKey = curCol?.key === "food" ? "amount" : "food";
-    const ci = cols.findIndex((c) => c.key === nextKey);
-    if (ci >= 0) state.activeCell.col = ci;
-    state.selectionRange = null;
-    renderGrid();
+    document.getElementById("rec-group")?.focus();
     return true;
   }
 
@@ -438,41 +527,122 @@ export function handleGridKeydown(e) {
     return true;
   }
 
-  if (e.key === "Delete") {
+  if (e.key === "Delete" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    const amtIdx = cols.findIndex((c) => c.key === "amount");
-    deleteSelectedContents(amtIdx);
+    deleteSelectedContents();
+    return true;
+  }
+  if (e.key === "Delete") return false;
+
+  if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const row = state.activeCell.row;
+    const rowObj = state.rows[row];
+    if (curCol?.key === "amount") {
+      if (rowObj?.kind !== "food") return true;
+      const s = formatAmountDisplay(rowObj).slice(0, -1);
+      startEdit(row, "amount", s, false);
+    } else {
+      const next = (rowObj?.name || "").slice(0, -1);
+      if (!next) {
+        commitMutation((s) => { s.rows[row] = emptyRow(s.rows[row]?.meal || "BREAKFAST"); });
+      } else {
+        startEdit(row, "food", next, false);
+      }
+    }
     return true;
   }
 
   if (e.key === "F2" || e.key === "Enter") {
     e.preventDefault();
-    if (curCol?.key === "amount" && state.rows[state.activeCell.row]?.kind === "food") {
-      startEdit(state.activeCell.row, "amount", null, true);
+    const rowObj = state.rows[state.activeCell.row];
+    if (curCol?.key === "amount") {
+      if (rowObj?.kind === "food") {
+        if (e.key === "Enter" && !rowObj.grams && !rowObj.gramsText) {
+          actions.openPortions?.(state.activeCell.row);
+        } else {
+          startEdit(state.activeCell.row, "amount", null, true);
+        }
+      }
+    } else if (e.key === "Enter" && curCol?.key === "food" && rowObj?.name?.trim()) {
+      const q = rowObj.name.trim();
+      const isH = state.headings.some((h) => h.toLowerCase() === q.toLowerCase());
+      if (isH) {
+        const matched = state.headings.find((h) => h.toLowerCase() === q.toLowerCase()) || q.toUpperCase();
+        commitMutation((s) => { s.rows[state.activeCell.row] = { kind: "heading", code: "", name: matched, grams: 0, portion: "", gramsText: null, meal: matched }; });
+      } else {
+        actions.lookupFoodOnEnter?.(q, state.activeCell.row);
+      }
     } else {
-      const targetKey = curCol?.key === "amount" ? "amount" : "food";
-      startEdit(state.activeCell.row, targetKey, null, true);
+      startEdit(state.activeCell.row, "food", null, true);
     }
     return true;
   }
 
   if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
     e.preventDefault();
+    const rowObj = state.rows[state.activeCell.row];
     if (curCol?.key === "amount") {
-      if (e.key.toLowerCase() === "p" && state.rows[state.activeCell.row]?.kind === "food") {
+      if (rowObj?.kind !== "food") return true;
+      if (e.key.toLowerCase() === "p") {
         actions.openPortions?.(state.activeCell.row);
         return true;
       }
+      if (!/[0-9.,]/.test(e.key)) return true;
       startEdit(state.activeCell.row, "amount", e.key, false);
     } else {
       const foodCol = cols.findIndex((c) => c.key === "food");
       if (foodCol >= 0) state.activeCell.col = foodCol;
-      startEdit(state.activeCell.row, "food", e.key, false);
+      const curName = rowObj?.name || "";
+      startEdit(state.activeCell.row, "food", curName + e.key, false);
     }
     return true;
   }
 
   return false;
+}
+
+function openGridContextMenu(ri, clientX, clientY) {
+  if (!state.loaded) return;
+  actions.closeMenus?.();
+  const cm = document.getElementById("context-menu");
+  const sub = document.getElementById("context-submenu");
+  cm.innerHTML = "";
+  sub.innerHTML = "";
+  sub.classList.add("hidden");
+
+  const row = state.rows[ri];
+  const isFood = row?.kind === "food";
+  const isRecipe = isFood && row.code.startsWith("_");
+  const groups = state.groups?.length ? state.groups : FOOD_GROUPS;
+
+  const items = [
+    { label: "Portion sizes", disabled: !isFood, fn: () => actions.openPortions?.(ri) },
+    ...(isRecipe ? [{ label: "Recipe composition", fn: () => actions.openRecipeComposition?.(row.code) }] : []),
+    { label: "Picture for food/recipe", disabled: !isFood, fn: () => actions.openFoodPicture?.(row.code, row.name) },
+    ...groups.map(([pfx, nm]) => ({
+      label: `(${pfx}) ${nm}`,
+      fn: () => actions.openFoodSelect?.({ groupPrefix: pfx, targetRow: ri }),
+    })),
+  ];
+
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.className = "popup-item";
+    b.disabled = Boolean(it.disabled);
+    b.textContent = it.label;
+    b.onclick = () => {
+      actions.closeMenus?.();
+      it.fn?.();
+    };
+    cm.appendChild(b);
+  }
+
+  cm.classList.remove("hidden");
+  const cwMenu = cm.offsetWidth;
+  const chMenu = cm.offsetHeight;
+  cm.style.left = `${Math.max(4, Math.min(clientX, window.innerWidth - cwMenu - 4))}px`;
+  cm.style.top = `${Math.max(4, Math.min(clientY, window.innerHeight - chMenu - 4))}px`;
 }
 
 export function initGridInteractions() {
@@ -496,7 +666,6 @@ export function initGridInteractions() {
   scrollEl.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     if (!state.loaded) return;
-    actions.closeMenus?.();
 
     const td = e.target.closest("td[data-row]");
     if (td) {
@@ -511,89 +680,6 @@ export function initGridInteractions() {
         actions.notifySelectionChanged?.();
       }
     }
-
-    const cm = document.getElementById("context-menu");
-    const sub = document.getElementById("context-submenu");
-    cm.innerHTML = "";
-    sub.innerHTML = "";
-    sub.classList.add("hidden");
-
-    const row = state.rows[state.activeCell.row];
-    const items = [
-      { label: "Portions...", disabled: row?.kind !== "food", fn: () => actions.openPortions?.(state.activeCell.row) },
-      { sep: true },
-      { label: "Insert line", sc: "Ins", fn: insertLineAtActiveRow },
-      { label: "Cut", sc: "Ctrl+X", fn: cutSelectedRows },
-      { label: "Copy", sc: "Ctrl+C", fn: copySelectedRows },
-      { label: "Paste", sc: "Ctrl+V", disabled: !state.clipboardRows.length, fn: pasteAtActiveRow },
-      { label: "Delete contents", sc: "Del", fn: () => deleteSelectedContents(getColumns().findIndex((c) => c.key === "amount")) },
-      { sep: true },
-      { label: "Add food from group", submenu: true },
-    ];
-
-    const topGroups = [
-      ["B", "Bread and rolls"], ["C", "Cereals"], ["D", "Cakes, pastries"], ["E", "Eggs, pasta"],
-      ["F", "Fruits"], ["G", "Vegetables"], ["H", "Legumes, nuts"], ["J", "Vegetarian foods"],
-      ["K", "Potatoes, roots"], ["L", "Special needs"], ["M", "Milk, dairy, cheese"],
-      ["N", "Non-alcoholic drinks"], ["P", "Alcoholic drinks"], ["Q", "Oils, fats, butter"],
-      ["R", "Spices, additives"], ["S", "Sweets, chocolate"], ["T", "Fish"],
-      ["U", "Meat"], ["V", "Poultry, offals"], ["W", "Sausage, meat prod."],
-      ["X", "Dishes vegetarian"], ["Y", "Dishes animal"], ["Z", "Additional foods"], ["_", "Recipes"],
-    ];
-    for (const [pfx, nm] of topGroups) {
-      const gb = document.createElement("button");
-      gb.className = "popup-item";
-      gb.innerHTML = `<span>(${pfx}) ${nm}</span>`;
-      gb.onclick = () => {
-        actions.closeMenus?.();
-        actions.openFoodSelect?.({ groupPrefix: pfx, targetRow: state.activeCell.row });
-      };
-      sub.appendChild(gb);
-    }
-
-    for (const it of items) {
-      if (it.sep) {
-        const d = document.createElement("div");
-        d.className = "popup-sep";
-        cm.appendChild(d);
-        continue;
-      }
-      const b = document.createElement("button");
-      b.className = "popup-item";
-      b.disabled = Boolean(it.disabled);
-      b.innerHTML = it.submenu
-        ? `<span>${it.label}</span><span class="sc">▸</span>`
-        : `<span>${it.label}</span>${it.sc ? `<span class="sc">${it.sc}</span>` : ""}`;
-      if (it.submenu) {
-        b.onmouseenter = () => {
-          b.classList.add("submenu-active");
-          const mr = cm.getBoundingClientRect();
-          const br = b.getBoundingClientRect();
-          sub.classList.remove("hidden");
-          const sw = sub.offsetWidth;
-          const sh = sub.offsetHeight;
-          const left = mr.right + sw + 4 <= window.innerWidth ? mr.right - 2 : Math.max(4, mr.left - sw + 2);
-          const top = Math.max(4, Math.min(br.top, window.innerHeight - sh - 4));
-          sub.style.left = `${left}px`;
-          sub.style.top = `${top}px`;
-        };
-      } else {
-        b.onmouseenter = () => {
-          sub.classList.add("hidden");
-          cm.querySelectorAll(".submenu-active").forEach((x) => x.classList.remove("submenu-active"));
-        };
-        b.onclick = () => {
-          actions.closeMenus?.();
-          it.fn();
-        };
-      }
-      cm.appendChild(b);
-    }
-
-    cm.classList.remove("hidden");
-    const cwMenu = cm.offsetWidth;
-    const chMenu = cm.offsetHeight;
-    cm.style.left = `${Math.max(4, Math.min(e.clientX, window.innerWidth - cwMenu - 4))}px`;
-    cm.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - chMenu - 4))}px`;
+    openGridContextMenu(state.activeCell.row, e.clientX, e.clientY);
   });
 }

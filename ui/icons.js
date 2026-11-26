@@ -5,8 +5,6 @@ export const ICONS = {
   new: svg(`<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>`),
   open: svg(`<path d="M2 4h4l1.5 1.5H14v7.5H2z"/>`),
   save: svg(`<path d="M3 2h8l2 2v10H3z"/><path d="M5 2v4h5V2"/><rect x="5" y="9" width="6" height="5"/>`),
-  undo: svg(`<path d="M6 4L2.5 7.5 6 11"/><path d="M3 7.5h6.5a4 4 0 0 1 0 8H8"/>`),
-  redo: svg(`<path d="M10 4l3.5 3.5L10 11"/><path d="M13 7.5H6.5a4 4 0 0 0 0 8H8"/>`),
   cut: svg(`<circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L11 3M10.2 10L5 3"/>`),
   copy: svg(`<rect x="5.5" y="4.5" width="7.5" height="9" rx="1"/><path d="M3.5 11H3V2.5h7V4"/>`),
   paste: svg(`<rect x="3.5" y="3.5" width="9" height="10.5" rx="1"/><path d="M6 2h4v2.5H6z"/>`),

@@ -1,5 +1,38 @@
-export const MIN_GRID_ROWS = 100;
-export const MAX_HISTORY = 100;
+export const MIN_GRID_ROWS = 399;
+
+// Delphi FloatToStrF / Round uses Round-Half-to-Even (Banker's Rounding)
+export function roundHalfEven(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  const sign = n < 0 ? -1 : 1;
+  const ax = Math.abs(n);
+  const f = Math.floor(ax);
+  const rem = ax - f;
+  if (Math.abs(rem - 0.5) < 1e-9) return sign * (f % 2 === 0 ? f : f + 1);
+  return sign * Math.round(ax);
+}
+
+export function formatNative(v, dec = 1) {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const scale = 10 ** dec;
+  const r = roundHalfEven(Number(v) * scale) / scale;
+  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+}
+
+export function parseNativeFloat(s) {
+  return parseFloat(String(s ?? "").trim().replace(",", "."));
+}
+
+export const FOOD_GROUPS = [
+  ["B", "Bread and rolls"], ["C", "Cereals, milled products"], ["D", "Cakes, pastries, biscuits"],
+  ["E", "Eggs and egg products, noodles"], ["F", "Fruits and fruit products"], ["G", "Vegetables and vegetable products"],
+  ["H", "Legumes (mature), pulses, nuts, seeds"], ["J", "Vegetarian foods"], ["K", "Potatoes, starchy roots, mushrooms"],
+  ["L", "Foods for special needs"], ["M", "Milk, dairy products, cheese"], ["N", "Non-alcoholic beverages"],
+  ["P", "Alcoholic beverages"], ["Q", "Oils, fats, butter, lard"], ["R", "Spices, Food additives"],
+  ["S", "Sweets, candies, chocolate, icecream"], ["T", "Fish and fish products"], ["U", "Meat"],
+  ["V", "Venison, poultry, offals"], ["W", "Sausage and other meat products"], ["X", "Dishes mainly vegetarian"],
+  ["Y", "Dishes mainly animal"], ["Z", "Additional foods"], ["_", "Recipes"],
+];
 
 export const DEFAULT_DISPLAY_INDICES = [
   0, 1, 2, 3, 4, 5, 8, 126, 131, 9, 11, 13, 16, 17, 21, 24, 27, 28, 29, 30, 31, 32, 35, 36,
@@ -10,6 +43,8 @@ export const emptyRow = (meal = "BREAKFAST") => ({
   code: "",
   name: "",
   grams: 0,
+  portion: "",
+  gramsText: null,
   meal,
 });
 
@@ -49,30 +84,36 @@ export const state = {
   kcal: true,
   use123058: false,
   targetEnergyKcal: null,
+  ffqMode: false,
   showCodeCol: false,
   showPortionCol: false,
   displayIndices: [...DEFAULT_DISPLAY_INDICES],
   printNutrientIndices: [0, 4],
 
   energyProfile: {
+    name: "",
     sex: "w",
-    age: 22,
-    heightCm: 165,
-    weightKg: 58,
-    palIndex: 1,
+    age: 15,
+    heightCm: 120,
+    weightKg: 30,
+    palIndex: 99,
+    activityChoices: [-1, -1, -1, -1, -1, -1, -1],
     activityRates: [0, 2, 4, 8, 15, 25, 35, 45, 60],
-    activityMinutes: [480, 960, 0, 0, 0, 0, 0, 0, 0],
+    activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
   },
+  printoutPath: "noname.rtf",
+  printoutTemplate: "template.dot",
 
   meta: [],
+  nutrientStats: [],
   groups: [],
   recFiles: {},
   presets: [],
   headings: ["BREAKFAST", "1. BREAK", "LUNCH", "2. BREAK", "DINNER", "IN BETWEEN"],
   activities: [],
+  portionUnits: [],
+  retention: [],
   workspaceResult: null,
-
-  history: { past: [], future: [], maxSize: MAX_HISTORY },
 };
 
 let listeners = [];
@@ -88,14 +129,25 @@ export function loadPrefs() {
     if (Array.isArray(p.recentFiles)) state.recentFiles = p.recentFiles.slice(0, 4);
     if (typeof p.kcal === "boolean") state.kcal = p.kcal;
     if (typeof p.use123058 === "boolean") state.use123058 = p.use123058;
-    if (typeof p.showCodeCol === "boolean") state.showCodeCol = p.showCodeCol;
     if (typeof p.showPortionCol === "boolean") state.showPortionCol = p.showPortionCol;
     if (Array.isArray(p.displayIndices) && p.displayIndices.length) state.displayIndices = p.displayIndices;
     if (Array.isArray(p.printNutrientIndices) && p.printNutrientIndices.length === 2) {
       state.printNutrientIndices = p.printNutrientIndices;
     }
     if (p.colWidths && typeof p.colWidths === "object") state.colWidths = p.colWidths;
-    if (p.energyProfile) Object.assign(state.energyProfile, p.energyProfile);
+    if (p.printoutPath) state.printoutPath = p.printoutPath;
+    if (p.printoutTemplate) state.printoutTemplate = p.printoutTemplate;
+    if (p.energyProfile) {
+      Object.assign(state.energyProfile, p.energyProfile);
+      // Migrate earlier placeholder choices/zero minutes to native TEnergy defaults
+      if (JSON.stringify(p.energyProfile.activityChoices) === "[2,11,22,32,43,53,60]") {
+        state.energyProfile.activityChoices = [-1, -1, -1, -1, -1, -1, -1];
+        if ((p.energyProfile.activityMinutes || []).every((m) => !m)) {
+          state.energyProfile.activityMinutes = [420, 1020, 0, 0, 0, 0, 0, 0, 0];
+          state.energyProfile.palIndex = 99;
+        }
+      }
+    }
   } catch {}
 }
 
@@ -108,11 +160,12 @@ export function savePrefs() {
         recentFiles: state.recentFiles.slice(0, 4),
         kcal: state.kcal,
         use123058: state.use123058,
-        showCodeCol: state.showCodeCol,
         showPortionCol: state.showPortionCol,
         displayIndices: state.displayIndices,
         printNutrientIndices: state.printNutrientIndices,
         colWidths: state.colWidths,
+        printoutPath: state.printoutPath,
+        printoutTemplate: state.printoutTemplate,
         energyProfile: state.energyProfile,
       })
     );
@@ -125,53 +178,13 @@ export function addRecentFile(path) {
   savePrefs();
 }
 
-function snapshot() {
-  return {
-    rows: state.rows.map((r) => ({ ...r })),
-    activeCell: { ...state.activeCell },
-    days: state.days,
-  };
-}
-
-export function resetHistory() {
-  state.history.past = [];
-  state.history.future = [];
-}
-
 export function commitMutation(mutatorFn) {
-  const before = snapshot();
-  const prevSig = JSON.stringify({ rows: before.rows, days: before.days });
+  const prevSig = JSON.stringify({ rows: state.rows, days: state.days });
   mutatorFn(state);
   state.rows = padRows(state.rows);
+  if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
   const afterSig = JSON.stringify({ rows: state.rows, days: state.days });
-  if (prevSig !== afterSig) {
-    state.history.past.push(before);
-    if (state.history.past.length > state.history.maxSize) state.history.past.shift();
-    state.history.future = [];
-    state.dirty = true;
-  }
-  notify(true);
-}
-
-export function undo() {
-  const prev = state.history.past.pop();
-  if (!prev) return;
-  state.history.future.push(snapshot());
-  state.rows = padRows(prev.rows);
-  state.activeCell = { ...prev.activeCell };
-  state.days = prev.days;
-  state.dirty = true;
-  notify(true);
-}
-
-export function redo() {
-  const next = state.history.future.pop();
-  if (!next) return;
-  state.history.past.push(snapshot());
-  state.rows = padRows(next.rows);
-  state.activeCell = { ...next.activeCell };
-  state.days = next.days;
-  state.dirty = true;
+  if (prevSig !== afterSig) state.dirty = true;
   notify(true);
 }
 
@@ -205,7 +218,7 @@ export function cutSelectedRows() {
   copySelectedRows();
   const [a, b] = selectedRowRange();
   commitMutation(() => {
-    for (let i = a; i <= b; i++) state.rows[i] = emptyRow(state.rows[i].meal);
+    state.rows.splice(a, b - a + 1);
   });
 }
 
@@ -224,8 +237,7 @@ export function pasteAtActiveRow() {
   commitMutation(() => {
     state.clipboardRows.forEach((cr, off) => {
       const idx = r0 + off;
-      while (idx >= state.rows.length) state.rows.push(emptyRow());
-      state.rows[idx] = { ...cr };
+      if (idx < MIN_GRID_ROWS) state.rows[idx] = { ...cr };
     });
   });
 }
@@ -233,20 +245,17 @@ export function pasteAtActiveRow() {
 export function insertLineAtActiveRow() {
   const r0 = state.activeCell.row;
   commitMutation(() => {
-    state.rows.splice(r0, 0, emptyRow());
+    const meal = state.rows[r0]?.meal || "BREAKFAST";
+    state.rows.splice(r0, 0, emptyRow(meal));
+    if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
   });
 }
 
-export function deleteSelectedContents(amountColIdx = -1) {
-  const { r0, r1, c0, c1 } = getNormalizedRange();
-  const onlyAmountCol = amountColIdx >= 0 && c0 === amountColIdx && c1 === amountColIdx;
+export function deleteSelectedContents() {
+  const [a, b] = selectedRowRange();
   commitMutation(() => {
-    for (let i = r0; i <= r1; i++) {
-      if (onlyAmountCol && state.rows[i].kind === "food") {
-        state.rows[i].grams = 0;
-      } else {
-        state.rows[i] = emptyRow(state.rows[i].meal);
-      }
+    for (let i = a; i <= b; i++) {
+      state.rows[i] = emptyRow(state.rows[i].meal);
     }
   });
 }

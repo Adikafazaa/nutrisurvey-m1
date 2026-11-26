@@ -18,12 +18,14 @@
         <div id="toolbar" class="toolbar-row" role="toolbar" aria-label="Main toolbar"></div>
         <div class="control-row">
           <select id="rec-group" title="Comparison group" disabled></select>
-          <button id="rec-file-btn" class="rec-label-btn" title="Switch recommendation file (.rcd)" disabled>DGE2000</button>
+          <span id="rec-file-label" class="rec-static-label" title="Change via Extras > Read and change recommendations...">DGE2000</span>
           <button id="btn-portion" class="ctrl-btn" title="Select portion size for active food" disabled>Portion</button>
           <div class="days-stepper" title="Number of days for averaging">
-            <button id="btn-days-dec" type="button" class="step-btn" disabled>−</button>
-            <input id="days-input" type="number" min="1" max="365" value="1" disabled />
-            <button id="btn-days-inc" type="button" class="step-btn" disabled>+</button>
+            <input id="days-input" type="number" min="1" max="32767" value="1" disabled />
+            <div class="spin-arrows">
+              <button id="btn-days-inc" type="button" class="step-btn" tabindex="-1" disabled aria-label="Increase days">▲</button>
+              <button id="btn-days-dec" type="button" class="step-btn" tabindex="-1" disabled aria-label="Decrease days">▼</button>
+            </div>
             <span class="days-label">Days</span>
           </div>
         </div>
@@ -49,7 +51,6 @@
       <aside id="analysis-pane" class="analysis-pane">
         <div class="analysis-header">
           <span id="analysis-mode-title">Total analysis:</span>
-          <span id="macro-summary" class="macro-summary"></span>
         </div>
         <div id="analysis-scroll" class="analysis-scroll">
           <div id="analysis-list" class="analysis-list"></div>
