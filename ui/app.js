@@ -288,7 +288,8 @@ async function savePlan(saveAs = false) {
   let path = saveAs ? null : state.currentFilePath;
   if (!path) {
     const sep = state.dataDir?.includes("\\") ? "\\" : "/";
-    const defaultPath = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}noname.epl` : "noname.epl";
+    const fallbackPath = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}noname.epl` : "noname.epl";
+    const defaultPath = state.currentFilePath || fallbackPath;
     path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath });
     if (!path) return false;
   }
