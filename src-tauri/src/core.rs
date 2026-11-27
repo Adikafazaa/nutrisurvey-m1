@@ -616,7 +616,9 @@ pub fn parse_diet_epl_grid(
     let mut rows = Vec::new();
     let mut cur_meal = "BREAKFAST".to_string();
     for line in &all_lines[..body_end] {
-        let cols: Vec<&str> = line.split('\t').collect();
+        // Native strips leading '0' from legacy "0\t       \tHeading" rows so cols[0] is empty
+        let normalized = if line.starts_with("0\t       \t") { &line[1..] } else { line };
+        let cols: Vec<&str> = normalized.split('\t').collect();
         if cols.len() >= 3 && cols[0].trim().is_empty() && !cols[2].trim().is_empty() {
             cur_meal = cols[2].trim().to_string();
             rows.push(GridRow {

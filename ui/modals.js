@@ -504,7 +504,7 @@ export function openInputBoxModal({ title, prompt, value = "", type = "text", on
   });
 }
 
-export function openMessageModal({ title = "Information", message, buttons, hideCloseX = false }) {
+export function openMessageModal({ title = "Information", message, buttons, hideCloseX = false, onClose }) {
   const btns = (buttons || [{ label: "OK", primary: true }]).map((b) => ({
     label: b.label,
     primary: b.primary,
@@ -518,6 +518,7 @@ export function openMessageModal({ title = "Information", message, buttons, hide
     bodyHtml: `<div style="line-height:1.5;white-space:pre-line">${esc(message)}</div>`,
     buttons: btns,
     onMount: (bd) => bd.querySelector(".modal-footer .btn-primary, .modal-footer button")?.focus(),
+    onClose,
   });
 }
 

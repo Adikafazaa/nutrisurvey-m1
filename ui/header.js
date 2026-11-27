@@ -366,7 +366,7 @@ function wireControlBar() {
 }
 
 export function updateHeaderUI() {
-  const fullTitle = "NutriSurvey for Windows";
+  const fullTitle = state.currentFilePath ? `NutriSurvey - ${state.currentFilePath}` : "NutriSurvey";
   document.title = fullTitle;
   window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.(fullTitle)?.catch(() => {});
 

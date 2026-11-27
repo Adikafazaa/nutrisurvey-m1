@@ -1,6 +1,7 @@
 import {
   state,
   padRows,
+  emptyRow,
   onStateChange,
   loadPrefs,
   savePrefs,
@@ -130,20 +131,63 @@ async function syncWorkspace() {
   renderAnalysisPanel();
 }
 
+function promptMissingFoodContinue(line) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => {
+      if (!settled) {
+        settled = true;
+        resolve(v);
+      }
+    };
+    openMessageModal({
+      title: "Warning",
+      message: `${line} is not available in the food table!`,
+      buttons: [
+        { label: "OK", primary: true, onClick: () => done(true) },
+        { label: "Cancel", onClick: () => done(false) },
+      ],
+      onClose: () => done(false),
+    });
+  });
+}
+
 async function openEplPath(path) {
   if (!state.loaded || !path) return;
-  const loaded = await invoke("import_epl_grid", { path });
-  state.ffqMode = false;
-  state.currentFilePath = path;
-  state.footerLines = loaded.footerLines || [];
-  const f0 = state.footerLines[0] || "";
+  let loaded;
+  try {
+    loaded = await invoke("import_epl_grid", { path });
+  } catch (err) {
+    openMessageModal({ title: "Open Error", message: String(err) });
+    return;
+  }
+  const rows = [...(loaded.rows || [])];
+  for (const mf of loaded.missingFoods || []) {
+    const ok = await promptMissingFoodContinue(mf.line);
+    if (!ok) return;
+    if (mf.rowIndex >= 0 && mf.rowIndex < rows.length) rows[mf.rowIndex] = emptyRow(rows[mf.rowIndex]?.meal);
+  }
+
+  const footerLines = loaded.footerLines || [];
+  let days = 1;
+  let recGroupIndex = 0;
+  let targetEnergyKcal = null;
+  let epName = "";
+  let epHeight = state.energyProfile.heightCm;
+  let epWeight = state.energyProfile.weightKg;
+  let epAge = state.energyProfile.age;
+  let epSex = state.energyProfile.sex;
+  let epMinutes = [...state.energyProfile.activityMinutes];
+  let epRates = [...state.energyProfile.activityRates];
+  let epPal = state.energyProfile.palIndex;
+
+  const f0 = footerLines[0] || "";
   if (/^a[ \d]{2}/.test(f0)) {
-    state.days = Math.max(1, parseInt(f0.slice(1, 3).trim(), 10) || 1);
+    days = Math.max(1, parseInt(f0.slice(1, 3).trim(), 10) || 1);
     const rgRaw = parseInt(f0.slice(3, 5).trim(), 10);
     if (rgRaw >= 1) {
       const list = state.recFiles[state.recFile] || [];
-      state.recGroupIndex = list.length ? Math.min(rgRaw - 1, list.length - 1) : rgRaw - 1;
-      populateRecGroups();
+      recGroupIndex = list.length ? Math.min(rgRaw - 1, list.length - 1) : rgRaw - 1;
     }
     const hashIdx = f0.indexOf("#");
     const head = (hashIdx >= 0 ? f0.slice(0, hashIdx) : f0).trimEnd();
@@ -154,10 +198,10 @@ async function openEplPath(path) {
       const age = parseInt(head.slice(11, 13).trim(), 10);
       const sx = head[13].toLowerCase();
       if (h > 40 && w > 5 && age >= 0 && (sx === "w" || sx === "m")) {
-        state.energyProfile.heightCm = h;
-        state.energyProfile.weightKg = w;
-        state.energyProfile.age = age;
-        state.energyProfile.sex = sx;
+        epHeight = h;
+        epWeight = w;
+        epAge = age;
+        epSex = sx;
         if (hashIdx >= 0) {
           const allSegs = f0.slice(hashIdx + 1).split("#");
           const segs = allSegs.slice(0, 9);
@@ -165,31 +209,51 @@ async function openEplPath(path) {
           const mins = segs.map((s) => Math.max(0, parseInt(s.slice(0, 4).trim(), 10) || 0));
           const rates = segs.map((s, i) => {
             const parsed = parseInt(s.slice(4, 6).trim(), 10);
-            return Number.isFinite(parsed) && parsed >= 0 ? parsed : (state.energyProfile.activityRates[i] ?? 0);
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : (epRates[i] ?? 0);
           });
           while (mins.length < 9) mins.push(0);
-          while (rates.length < 9) rates.push(state.energyProfile.activityRates[rates.length] ?? 0);
-          state.energyProfile.activityMinutes = mins;
-          state.energyProfile.activityRates = rates;
+          while (rates.length < 9) rates.push(epRates[rates.length] ?? 0);
+          epMinutes = mins;
+          epRates = rates;
           if (mins.reduce((a, b) => a + b, 0) > 0) {
-            state.energyProfile.palIndex = 99;
+            epPal = 99;
           } else {
             const palPct = parseInt((allSegs[9] || "").trim(), 10);
             const palMap = { 120: 0, 145: 1, 165: 2, 185: 3, 220: 4 };
-            state.energyProfile.palIndex = palMap[palPct] ?? 99;
+            epPal = palMap[palPct] ?? 99;
           }
-          if (allSegs[10] != null) state.energyProfile.name = allSegs[10].trim();
+          if (allSegs[10] != null) epName = allSegs[10].trim();
         }
         try {
-          const ep = state.energyProfile;
-          const req = await invoke("compute_energy_req", { input: ep });
-          if (req?.recommendedKj > 0) state.targetEnergyKcal = req.recommendedKj / 4.184;
-          else if (req?.recommendedKcal > 0) state.targetEnergyKcal = req.recommendedKcal;
+          const req = await invoke("compute_energy_req", {
+            input: { ...state.energyProfile, name: epName, sex: epSex, age: epAge, heightCm: epHeight, weightKg: epWeight, palIndex: epPal, activityMinutes: epMinutes, activityRates: epRates },
+          });
+          if (req?.recommendedKj > 0) targetEnergyKcal = req.recommendedKj / 4.184;
+          else if (req?.recommendedKcal > 0) targetEnergyKcal = req.recommendedKcal;
         } catch {}
       }
     }
   }
-  state.rows = padRows(loaded.rows || []);
+
+  state.ffqMode = false;
+  state.currentFilePath = path;
+  state.footerLines = footerLines;
+  state.days = days;
+  state.recGroupIndex = recGroupIndex;
+  state.targetEnergyKcal = targetEnergyKcal;
+  state.energyProfile = {
+    ...state.energyProfile,
+    name: epName,
+    sex: epSex,
+    age: epAge,
+    heightCm: epHeight,
+    weightKg: epWeight,
+    palIndex: epPal,
+    activityMinutes: epMinutes,
+    activityRates: epRates,
+  };
+  populateRecGroups();
+  state.rows = padRows(rows);
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
   state.selectionRange = null;
   state.dirty = false;
@@ -230,36 +294,51 @@ function doNewPlanReset() {
   if (state.energyProfile) state.energyProfile.name = "";
   state.dirty = false;
   populateRecGroups();
-  document.title = "NutriSurvey for Windows";
-  window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.("NutriSurvey for Windows")?.catch(() => {});
+  document.title = "NutriSurvey";
+  window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.("NutriSurvey")?.catch(() => {});
   syncWorkspace();
+}
+
+function confirmDiscardOrSaveAs(onProceed) {
+  if (!state.dirty) {
+    onProceed();
+    return;
+  }
+  openMessageModal({
+    title: "Confirm",
+    message: "Your food record is not saved. Do you want to save it?",
+    hideCloseX: true,
+    buttons: [
+      {
+        label: "Yes",
+        primary: true,
+        onClick: async () => {
+          try {
+            if (await savePlan(true)) onProceed();
+          } catch (err) {
+            openMessageModal({ title: "Save Error", message: String(err) });
+          }
+        },
+      },
+      { label: "No", onClick: () => onProceed() },
+    ],
+  });
 }
 
 function newPlan() {
   if (!state.loaded) return;
-  if (state.dirty) {
-    openMessageModal({
-      title: "Confirm",
-      message: "Your food record is not saved. Do you want to save it?",
-      hideCloseX: true,
-      buttons: [
-        {
-          label: "Yes",
-          primary: true,
-          onClick: async () => {
-            try {
-              if (await savePlan(true)) doNewPlanReset();
-            } catch (err) {
-              openMessageModal({ title: "Save Error", message: String(err) });
-            }
-          },
-        },
-        { label: "No", onClick: doNewPlanReset },
-      ],
+  confirmDiscardOrSaveAs(doNewPlanReset);
+}
+
+function openPlan() {
+  if (!state.loaded) return;
+  confirmDiscardOrSaveAs(async () => {
+    const path = await open({
+      filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }],
+      defaultPath: state.currentFilePath || state.dataDir || undefined,
     });
-    return;
-  }
-  doNewPlanReset();
+    if (path) await openEplPath(path);
+  });
 }
 
 let liveRecomputeSeq = 0;
@@ -344,10 +423,7 @@ setHeaderHandlers({
     if (dir) await loadFolder(dir);
   },
   newPlan,
-  openPlan: async () => {
-    const path = await open({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
-    if (path) await openEplPath(path);
-  },
+  openPlan,
   openRecent: openEplPath,
   savePlan,
   setDisplayMode: (mode) => {
@@ -417,7 +493,7 @@ window.addEventListener("keydown", (e) => {
 
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); newPlan(); return; }
-  if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); open({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] }).then((p) => p && openEplPath(p)); return; }
+  if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); openPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); savePlan(false); return; }
   if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); cutSelectedRows(); return; }
   if (ctrl && e.key.toLowerCase() === "c") { e.preventDefault(); copySelectedRows(); return; }

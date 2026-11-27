@@ -13,8 +13,8 @@ use crate::core::{
     parse_sprache_main_groups, rows_to_diet_items, save_anthro_children, save_bls, save_rcd,
     save_rezepte, save_sprache_full, search_foods_advanced, simulate_weight_curve,
     unroll_recipe_items, AnthroChild, AnthroCurvePoint, AnthroResult, DietItem, EnergyInput,
-    EnergyOutput, FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, InterviewNode, LmsRow,
-    MacroPct, NutrientCriterion, NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption,
+    EnergyOutput, FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, GridRowKind, InterviewNode,
+    LmsRow, MacroPct, NutrientCriterion, NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption,
     RecGroup, RecipeEntry, RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput,
     WhoLmsRow, KCAL_FACTOR,
 };
@@ -69,9 +69,17 @@ struct LoadedDatasetInfo {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MissingFoodLine {
+    row_index: usize,
+    line: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct LoadedGridPlan {
     rows: Vec<GridRow>,
     footer_lines: Vec<String>,
+    missing_foods: Vec<MissingFoodLine>,
 }
 
 #[derive(serde::Serialize)]
@@ -255,7 +263,29 @@ fn search_foods_advanced_cmd(
 fn import_epl_grid(path: String, state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let (rows, footer_lines) = parse_diet_epl_grid(&PathBuf::from(path), &st.by_code, &st.foods)?;
-    Ok(LoadedGridPlan { rows, footer_lines })
+    let missing_foods = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == GridRowKind::Food && !st.by_code.contains_key(&r.code))
+        .map(|(row_index, r)| {
+            let g_str = if (r.grams - r.grams.round()).abs() < 1e-4 {
+                format!("{}", r.grams.round() as i64)
+            } else {
+                format!("{}", r.grams)
+            };
+            MissingFoodLine {
+                row_index,
+                line: format!("{g_str}\t{}\t{}\t{}", r.code, r.name, r.portion)
+                    .trim_end()
+                    .to_string(),
+            }
+        })
+        .collect();
+    Ok(LoadedGridPlan {
+        rows,
+        footer_lines,
+        missing_foods,
+    })
 }
 
 #[tauri::command]
@@ -1010,7 +1040,11 @@ fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, St
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let (rows, footer_lines) = parse_diet_epl_grid(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
-    Ok(LoadedGridPlan { rows, footer_lines })
+    Ok(LoadedGridPlan {
+        rows,
+        footer_lines,
+        missing_foods: Vec::new(),
+    })
 }
 
 #[tauri::command]

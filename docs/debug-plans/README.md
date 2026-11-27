@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `2` (`1.1.1_new_ctrl_n.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `3` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `100` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `99` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -54,7 +54,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
 | `1.1.1` | New (`Ctrl+N`) | [1.1.1_new_ctrl_n.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.1_new_ctrl_n.md) | `[DONE]` | Pilot 1 lolos uji manual 100%: dialog `Confirm`, blokir `Escape`, `Yes`/`No`, `Save As` -> reset |
-| `1.1.2` | Open... (`Ctrl+O`) | `01-menu-file/1.1.2_open_ctrl_o.md` | `[PENDING]` | — |
+| `1.1.2` | Open... (`Ctrl+O`) | [1.1.2_open_ctrl_o.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.2_open_ctrl_o.md) | `[DONE]` | Lolos uji manual 100%: dirty guard `confirmDiscardOrSaveAs`, title `"NutriSurvey"`, `OK \| Cancel` missing food |
 | `1.1.3` | Save (`Ctrl+S`) | `01-menu-file/1.1.3_save_ctrl_s.md` | `[PENDING]` | — |
 | `1.1.4` | Save as... | `01-menu-file/1.1.4_save_as.md` | `[PENDING]` | — |
 | `1.1.5` | Exit (`Alt+F4`) | `01-menu-file/1.1.5_exit_alt_f4.md` | `[PENDING]` | — |
