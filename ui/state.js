@@ -283,13 +283,12 @@ export function copySelectedRows() {
 }
 
 export function pasteAtActiveRow() {
-  if (!state.clipboardRows.length) return;
-  const r0 = state.activeCell.row;
+  if (!state.loaded || !state.clipboardRows.length) return;
+  const [r0] = selectedRowRange();
   commitMutation(() => {
-    state.clipboardRows.forEach((cr, off) => {
-      const idx = r0 + off;
-      if (idx < MIN_GRID_ROWS) state.rows[idx] = { ...cr };
-    });
+    state.rows.splice(r0, 0, ...state.clipboardRows.map((cr) => ({ ...cr })));
+    state.activeCell.row = Math.max(0, Math.min(r0, MIN_GRID_ROWS - 1));
+    state.selectionRange = null;
   });
 }
 
