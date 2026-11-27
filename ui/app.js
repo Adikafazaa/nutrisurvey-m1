@@ -62,17 +62,31 @@ async function loadFolder(dir) {
   state.nutrientStats = info.nutrientStats || [];
   state.groups = info.groups;
   state.recFiles = info.recFiles;
-  state.presets = info.presets;
+  state.defaultPresets = (info.presets || []).map((p) => ({ name: p.name, indices: [...p.indices] }));
+  state.presets = (info.presets || []).map((p, i) => {
+    const saved = state.savedPresets?.[i];
+    return saved && Array.isArray(saved.indices) && saved.indices.length
+      ? { name: saved.name || p.name, indices: [...saved.indices] }
+      : { name: p.name, indices: [...p.indices] };
+  });
   if (info.headings?.length) state.headings = info.headings;
   state.activities = info.activities || [];
   state.portionUnits = info.portionUnits || [];
   state.retention = info.retention || [];
-  savePrefs();
-
   const rcdNames = Object.keys(info.recFiles).sort();
-  if (!rcdNames.includes(state.recFile)) {
-    state.recFile = rcdNames.includes("dge2000.rcd") ? "dge2000.rcd" : (rcdNames[0] || "");
+  if (!state.userTouchedPrefs) {
+    if (info.defaultRecFile && rcdNames.includes(info.defaultRecFile)) state.recFile = info.defaultRecFile;
+    if (typeof info.defaultUse123058 === "boolean") state.use123058 = info.defaultUse123058;
+    if (Array.isArray(info.defaultPrintIndices) && info.defaultPrintIndices.length === 2) {
+      state.printNutrientIndices = info.defaultPrintIndices;
+    }
   }
+  if (!rcdNames.includes(state.recFile)) {
+    state.recFile = (info.defaultRecFile && rcdNames.includes(info.defaultRecFile))
+      ? info.defaultRecFile
+      : rcdNames.includes("dge.rcd") ? "dge.rcd" : rcdNames.includes("dge2000.rcd") ? "dge2000.rcd" : (rcdNames[0] || "");
+  }
+  savePrefs();
   populateRecGroups();
 
   document.getElementById("status-text").textContent = `${info.foodCount} foods · ${dir}`;
@@ -125,6 +139,55 @@ async function openEplPath(path) {
   const f0 = state.footerLines[0] || "";
   if (/^a[ \d]{2}/.test(f0)) {
     state.days = Math.max(1, parseInt(f0.slice(1, 3).trim(), 10) || 1);
+    const rgRaw = parseInt(f0.slice(3, 5).trim(), 10);
+    if (rgRaw >= 1) {
+      const list = state.recFiles[state.recFile] || [];
+      state.recGroupIndex = list.length ? Math.min(rgRaw - 1, list.length - 1) : rgRaw - 1;
+      populateRecGroups();
+    }
+    const hashIdx = f0.indexOf("#");
+    const head = (hashIdx >= 0 ? f0.slice(0, hashIdx) : f0).trimEnd();
+    // Parse native 'a <days><recGrp><h:3><w:3><age:2><sex>#...' energy profile so chart/report match opened .epl
+    if (head.length >= 14) {
+      const h = parseInt(head.slice(5, 8).trim(), 10);
+      const w = parseInt(head.slice(8, 11).trim(), 10);
+      const age = parseInt(head.slice(11, 13).trim(), 10);
+      const sx = head[13].toLowerCase();
+      if (h > 40 && w > 5 && age >= 0 && (sx === "w" || sx === "m")) {
+        state.energyProfile.heightCm = h;
+        state.energyProfile.weightKg = w;
+        state.energyProfile.age = age;
+        state.energyProfile.sex = sx;
+        if (hashIdx >= 0) {
+          const allSegs = f0.slice(hashIdx + 1).split("#");
+          const segs = allSegs.slice(0, 9);
+          // Native Delphi packs each '#<min:4><rate:2>[...] label' segment without spaces when rate >= 10
+          const mins = segs.map((s) => Math.max(0, parseInt(s.slice(0, 4).trim(), 10) || 0));
+          const rates = segs.map((s, i) => {
+            const parsed = parseInt(s.slice(4, 6).trim(), 10);
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : (state.energyProfile.activityRates[i] ?? 0);
+          });
+          while (mins.length < 9) mins.push(0);
+          while (rates.length < 9) rates.push(state.energyProfile.activityRates[rates.length] ?? 0);
+          state.energyProfile.activityMinutes = mins;
+          state.energyProfile.activityRates = rates;
+          if (mins.reduce((a, b) => a + b, 0) > 0) {
+            state.energyProfile.palIndex = 99;
+          } else {
+            const palPct = parseInt((allSegs[9] || "").trim(), 10);
+            const palMap = { 120: 0, 145: 1, 165: 2, 185: 3, 220: 4 };
+            state.energyProfile.palIndex = palMap[palPct] ?? 99;
+          }
+          if (allSegs[10] != null) state.energyProfile.name = allSegs[10].trim();
+        }
+        try {
+          const ep = state.energyProfile;
+          const req = await invoke("compute_energy_req", { input: ep });
+          if (req?.recommendedKj > 0) state.targetEnergyKcal = req.recommendedKj / 4.184;
+          else if (req?.recommendedKcal > 0) state.targetEnergyKcal = req.recommendedKcal;
+        } catch {}
+      }
+    }
   }
   state.rows = padRows(loaded.rows || []);
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
@@ -142,7 +205,9 @@ async function savePlan(saveAs = false) {
     if (!path) return;
   }
   if (state.footerLines[0] && /^a[ \d]{2}/.test(state.footerLines[0])) {
-    state.footerLines[0] = `a${String(Math.min(99, Math.max(1, state.days))).padStart(2, " ")}${state.footerLines[0].slice(3)}`;
+    const dStr = String(Math.min(99, Math.max(1, state.days))).padStart(2, " ");
+    const gStr = String(Math.min(99, Math.max(1, state.recGroupIndex + 1))).padStart(2, " ");
+    state.footerLines[0] = `a${dStr}${gStr}${state.footerLines[0].slice(5)}`;
   }
   await invoke("save_epl_grid", { path, rows: state.rows, footerLines: state.footerLines });
   state.currentFilePath = path;

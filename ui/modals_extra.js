@@ -1,13 +1,22 @@
-import { state, padRows, commitMutation, formatNative, parseNativeFloat } from "./state.js";
+import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, formatNative, parseNativeFloat } from "./state.js";
 import {
   showModal,
   closeModal,
   openMessageModal,
   openInputBoxModal,
-  openGeneratedRtfPublic,
   openFoodSelectModal,
+  openPortionsModal,
   openHelpModal,
   esc,
+  RTF_A4_PREAMBLE,
+  RTF_A4_TUR_PREAMBLE,
+  RTF_RULE_EQ69,
+  RTF_RULE_US78,
+  escRtf,
+  buildNutrientResultRtf,
+  copySvgToWhiteClipboard,
+  openRawRtf,
+  openGeneratedTsvPublic,
 } from "./modals.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -49,6 +58,7 @@ export function openMultiAnalysisModal() {
           </fieldset>
           <label class="dlg-radio"><input type="checkbox" id="ma-meal" /> Meal evaluation</label>
           <label class="dlg-radio"><input type="checkbox" id="ma-miss" /> % of Foods which couldn't be calculated</label>
+          <label class="dlg-radio"><input type="checkbox" id="ma-comment" /> Comment</label>
           <label class="dlg-radio"><input type="radio" name="ma-out" value="text" /> Text</label>
           <label class="dlg-radio" style="padding-left:18px"><input type="checkbox" id="ma-txt-rec" /> Food records</label>
           <label class="dlg-radio"><input type="radio" name="ma-out" value="diagram" /> Only diagram</label>
@@ -64,6 +74,12 @@ export function openMultiAnalysisModal() {
         }
         const outMode = bd.querySelector('input[name="ma-out"]:checked')?.value || "excel";
         const detailed = bd.querySelector('input[name="ma-det"]:checked')?.value === "detailed";
+        const incExcelRec = bd.querySelector("#ma-ex-rec").checked;
+        const incRecipeUnroll = bd.querySelector("#ma-ex-unr").checked;
+        const incMealEval = bd.querySelector("#ma-meal").checked;
+        const incMissing = bd.querySelector("#ma-miss").checked;
+        const incComment = bd.querySelector("#ma-comment").checked;
+        const incTextRec = bd.querySelector("#ma-txt-rec").checked;
         const res = await invoke("run_multi_analysis_cmd", {
           paths: selPaths,
           displayIndices: state.displayIndices,
@@ -77,23 +93,163 @@ export function openMultiAnalysisModal() {
           openMultiDiagramModal(res);
           return;
         }
-        const nutHeaders = res[0]?.[2]?.map((r) => r[0]) || [];
-        const headers = ["Record", "Days", ...nutHeaders];
-        const rows = res.map(([fname, d, vals]) => [
-          fname,
-          String(d),
-          ...vals.map(([, amt, pct]) => detailed || pct == null ? formatNative(amt, 1) : `${formatNative(amt, 1)} (${formatNative(pct, 0)}%)`),
-        ]);
-        if (res.length > 1 && nutHeaders.length) {
-          const avg = nutHeaders.map((_, j) => formatNative(res.reduce((acc, it) => acc + (it[2][j]?.[1] || 0), 0) / res.length, 1));
-          rows.push(["Mean", "-", ...avg]);
+
+        const firstRows = res[0]?.rows || [];
+        const nCount = Math.max(1, res.length);
+        const avgRows = firstRows.map((r, j) => {
+          const avgAmt = res.reduce((acc, rec) => acc + (rec.rows[j]?.amount || 0), 0) / nCount;
+          const validRecs = res.map((rec) => rec.rows[j]?.recommended).filter((x) => x != null && x > 0);
+          const avgRec = validRecs.length ? validRecs.reduce((a, b) => a + b, 0) / validRecs.length : r.recommended;
+          return {
+            ...r,
+            amount: avgAmt,
+            recommended: avgRec,
+            pctOfRec: avgRec != null && avgRec > 0 ? (100.0 / avgRec) * avgAmt : null,
+          };
+        });
+        const avgMacro = {
+          protein: res.reduce((a, r) => a + (r.macroPct?.protein || 0), 0) / nCount,
+          fat: res.reduce((a, r) => a + (r.macroPct?.fat || 0), 0) / nCount,
+          carb: res.reduce((a, r) => a + (r.macroPct?.carb || 0), 0) / nCount,
+          alcohol: res.reduce((a, r) => a + (r.macroPct?.alcohol || 0), 0) / nCount,
+        };
+
+        if (outMode === "excel") {
+          // Native TManalys 4-part Excel TSV (result.txt + meals.txt + lm.txt + group.txt) -> excel.txt
+          const nutHdr = firstRows.flatMap((r) => detailed ? [`${r.name} (${r.unit})`, `${r.name} (%)`] : [r.name]);
+          const tsv = [
+            "Tabulated evaluation of several food records",
+            ["Record", "Days", "Name", "Age", "Height (cm)", "Weight (kg)", "Sex", "Basal (kJ)", "Additional (kJ)", "Sum (kJ)", ...nutHdr].join("\t"),
+          ];
+          for (const rec of res) {
+            const p = rec.profile;
+            const pCols = p
+              ? [p.name, String(p.age), String(p.heightCm), String(p.weightKg), p.sex, formatNative(p.bmrKj, 0), formatNative(p.activityKj, 0), formatNative(p.totalKj, 0)]
+              : ["", "", "", "", "", "", "", ""];
+            const nCols = rec.rows.flatMap((nr) => {
+              const a = formatNative(nr.amount, 1);
+              const pct = nr.pctOfRec != null ? `${roundHalfEven(nr.pctOfRec)}%` : "-";
+              return detailed ? [a, pct] : [nr.pctOfRec != null ? `${a} (${pct})` : a];
+            });
+            tsv.push([rec.fileName, String(rec.days), ...pCols, ...nCols].join("\t"));
+          }
+          if (res.length > 1) {
+            const meanCols = avgRows.flatMap((nr) => {
+              const a = formatNative(nr.amount, 1);
+              const pct = nr.pctOfRec != null ? `${roundHalfEven(nr.pctOfRec)}%` : "-";
+              return detailed ? [a, pct] : [nr.pctOfRec != null ? `${a} (${pct})` : a];
+            });
+            tsv.push(["Mean", "-", "", "", "", "", "", "", "", "", ...meanCols].join("\t"));
+          }
+          if (incMissing) {
+            for (const rec of res) {
+              const mCols = rec.missingPcts.flatMap((p) => detailed ? [formatNative(p, 1), "-"] : [`${formatNative(p, 1)}%`]);
+              tsv.push([`${rec.fileName} (% not calculated)`, String(rec.days), "", "", "", "", "", "", "", "", ...mCols].join("\t"));
+            }
+          }
+          if (incMealEval) {
+            tsv.push("", "Meal evaluation", ["Record", "Meal", ...firstRows.map((r) => `${r.name} (${r.unit})`), "P%", "F%", "C%"].join("\t"));
+            for (const rec of res) {
+              for (const m of rec.meals || []) {
+                const mp = m.macroPct || {};
+                tsv.push([rec.fileName, m.meal, ...m.amounts.map((v) => formatNative(v, 1)), String(roundHalfEven(mp.protein || 0)), String(roundHalfEven(mp.fat || 0)), String(roundHalfEven(mp.carb || 0))].join("\t"));
+              }
+            }
+          }
+          if (incExcelRec) {
+            tsv.push("", "Food records");
+            if (detailed) {
+              tsv.push(["Record", "Code", "Food", "Amount (g)"].join("\t"));
+              for (const rec of res) {
+                const list = incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw;
+                for (const it of list || []) tsv.push([rec.fileName, it.code, it.name, formatNative(it.grams, 1)].join("\t"));
+              }
+            } else {
+              const agg = new Map();
+              for (const rec of res) {
+                for (const it of (incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw) || []) {
+                  const prev = agg.get(it.code) || { name: it.name, grams: 0 };
+                  prev.grams += it.grams;
+                  agg.set(it.code, prev);
+                }
+              }
+              tsv.push(["Code", "Food", "Total Amount (g)"].join("\t"));
+              for (const [c, v] of agg.entries()) tsv.push([c, v.name, formatNative(v.grams, 1)].join("\t"));
+            }
+          }
+          tsv.push("", "Distribution of the foods to the following food groups:", ["Record", "Food group", "Amount (g)", ...firstRows.map((r) => `${r.name}%`)].join("\t"));
+          for (const rec of res) {
+            for (const g of rec.groupRows || []) {
+              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
+            }
+          }
+          await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
+          return;
         }
-        await openGeneratedRtfPublic([{ title: "Analysis of several food records", headers, rows }]);
+
+        // Native TManalys Text RTF Mode
+        const rtf = [
+          `${RTF_A4_PREAMBLE}\\f0\\fs24 ${RTF_RULE_EQ69}\\par \\b\\fs30\\qc Total analysis of several food records\\fs24\\b0\\par\\ql ${RTF_RULE_EQ69}\\par `,
+        ];
+        if (incComment && state.footerLines?.[2]) {
+          rtf.push(`\\b Comment to the food record\\b0\\par ${escRtf(state.footerLines[2])}\\par\\par `);
+        }
+        if (incTextRec) {
+          for (const rec of res) {
+            rtf.push(`\\b ${escRtf(rec.fileName)} (${rec.days} day/s)\\b0\\par `);
+            rtf.push(`\\tqc\\tx5670\\tqc\\tx7938 Food\\tab Amount\\tab ${escRtf(firstRows[0]?.name || "energy")} \\par\\pard ${RTF_RULE_US78}\\par \\tqdec\\tx5670\\tqdec\\tx7938 `);
+            let lastMeal = "";
+            for (const it of rec.itemsRaw || []) {
+              if (it.meal && it.meal !== lastMeal) {
+                lastMeal = it.meal;
+                rtf.push(`\\par\\b ${escRtf(lastMeal)}\\b0\\par `);
+              }
+              rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab \\par `);
+            }
+            rtf.push("\\par\\pard ");
+          }
+        } else {
+          rtf.push(`Number of food records: ${res.length}\\par\\par `);
+        }
+        if (incMealEval) {
+          for (const rec of res) {
+            rtf.push(`\\b Meal evaluation: ${escRtf(rec.fileName)}\\b0\\par `);
+            for (const m of rec.meals || []) {
+              rtf.push(`${escRtf(m.meal)}\\tab ${formatNative(m.amounts?.[0] || 0, 1)} ${escRtf(firstRows[0]?.unit || "kcal")}\\par `);
+            }
+            rtf.push("\\par ");
+          }
+        }
+        if (incMissing) {
+          rtf.push(`\\b % of Foods which couldn't be calculated (by food energy)\\b0\\par `);
+          firstRows.forEach((nr, j) => {
+            const avgMiss = res.reduce((acc, rec) => acc + (rec.missingPcts?.[j] || 0), 0) / nCount;
+            if (avgMiss > 0.05) rtf.push(`${escRtf(nr.name)}\\tab ${formatNative(avgMiss, 1)} %\\par `);
+          });
+          rtf.push("\\par ");
+        }
+        rtf.push(buildNutrientResultRtf({ rows: avgRows, macroPct: avgMacro }, state.use123058));
+        rtf.push("}");
+        await openRawRtf(rtf.join(""));
       }},
     ],
     onMount: (bd) => {
       let cur = 0;
       const box = bd.querySelector("#ma-files");
+      const syncOutMode = () => {
+        const mode = bd.querySelector('input[name="ma-out"]:checked')?.value || "excel";
+        const isExcel = mode === "excel";
+        const isText = mode === "text";
+        bd.querySelector("#ma-ex-rec").disabled = !isExcel;
+        bd.querySelector("#ma-ex-unr").disabled = !isExcel;
+        bd.querySelectorAll('input[name="ma-det"]').forEach((r) => { r.disabled = !isExcel; });
+        bd.querySelector("#ma-txt-rec").disabled = !isText;
+        bd.querySelector("#ma-meal").disabled = mode === "diagram";
+        bd.querySelector("#ma-miss").disabled = mode === "diagram";
+        bd.querySelector("#ma-comment").disabled = mode === "diagram";
+      };
+      bd.querySelectorAll('input[name="ma-out"]').forEach((r) => { r.onchange = syncOutMode; });
+      syncOutMode();
       const render = () => {
         box.innerHTML = "";
         if (!selPaths.length) {
@@ -124,30 +280,42 @@ export function openMultiAnalysisModal() {
 }
 
 function openMultiDiagramModal(res) {
-  const firstCols = res[0]?.[2]?.filter(([, , p]) => p != null) || [];
-  const W = 620, H = 260, ML = 46, MR = 16, MT = 18, MB = 74;
-  const maxPct = Math.max(120, Math.ceil(Math.max(100, ...firstCols.map((c) => c[2] || 0)) / 50) * 50);
+  const firstCols = (res[0]?.rows || []).filter((r) => r.pctOfRec != null);
+  const W = 620, H = 260, ML = 46, MR = 16, MT = 24, MB = 74;
+  const maxPct = Math.max(120, Math.ceil(Math.max(100, ...firstCols.map((c) => c.pctOfRec || 0)) / 50) * 50);
   const step = firstCols.length ? (W - ML - MR) / firstCols.length : 40;
   const bw = Math.max(8, Math.min(26, step * 0.6));
   const sy = (pct) => MT + (H - MT - MB) * (1 - Math.min(maxPct, Math.max(0, pct)) / maxPct);
-  const bars = firstCols.map(([name], i) => {
-    const avgPct = res.reduce((acc, r) => acc + (r[2].find((x) => x[0] === name)?.[2] || 0), 0) / Math.max(1, res.length);
+  const bars = firstCols.map((col, i) => {
+    const avgPct = res.reduce((acc, r) => acc + (r.rows.find((x) => x.name === col.name)?.pctOfRec || 0), 0) / Math.max(1, res.length);
     const cx = ML + step * (i + 0.5);
     const yTop = sy(avgPct);
     const lblY = H - MB + 10;
     return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, H - MB - yTop).toFixed(1)}" rx="2" fill="var(--accent)"/>
-      <text x="${cx.toFixed(1)}" y="${lblY}" text-anchor="end" font-size="9.5" fill="currentColor" transform="rotate(-40 ${cx.toFixed(1)} ${lblY})">${esc(name)}</text>`;
+      <text x="${cx.toFixed(1)}" y="${lblY}" text-anchor="end" font-size="9.5" fill="var(--text)" transform="rotate(-40 ${cx.toFixed(1)} ${lblY})">${esc(col.name)}</text>`;
   }).join("");
   showModal({
     title: "Chart",
     width: "660px",
-    bodyHtml: `<svg class="svg-chart" viewBox="0 0 ${W} ${H}">
+    bodyHtml: `<svg id="ma-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      <text x="${ML}" y="15" font-size="11.5" font-weight="600" fill="var(--text)">% fulfillment (Mean of ${res.length} food record/s)</text>
       <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="currentColor" opacity="0.35"/>
       <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="currentColor" opacity="0.35"/>
-      <line x1="${ML}" y1="${sy(100).toFixed(1)}" x2="${W - MR}" y2="${sy(100).toFixed(1)}" stroke="var(--danger)" stroke-dasharray="4,3"/>
+      <line x1="${ML}" y1="${sy(100).toFixed(1)}" x2="${W - MR}" y2="${sy(100).toFixed(1)}" stroke="#ef4444" stroke-dasharray="4,3"/>
       ${bars}
     </svg>`,
-    buttons: [{ label: "Close", primary: true, onClick: closeModal }],
+    buttons: [
+      { label: "Clipboard", onClick: async (bd) => {
+        const txt = firstCols.map((col) => {
+          const avgPct = res.reduce((acc, r) => acc + (r.rows.find((x) => x.name === col.name)?.pctOfRec || 0), 0) / Math.max(1, res.length);
+          return `${col.name}\t(${roundHalfEven(avgPct)}%)`;
+        }).join("\n");
+        await copySvgToWhiteClipboard(bd.querySelector("#ma-svg-canvas"), txt);
+        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+      }},
+      { label: "Print", onClick: () => window.print() },
+      { label: "Close", primary: true, onClick: closeModal },
+    ],
   });
 }
 
@@ -165,7 +333,7 @@ export function openShoppingListModal() {
         <button type="button" id="sh-rm">Remove</button>
       </div>
       <div class="flex-row" style="justify-content:space-between;margin-top:8px">
-        <div class="flex-row" style="gap:6px"><input id="sh-factor" type="number" min="0.1" step="0.5" value="1" style="width:64px" /><span style="font-size:12px">Factor</span></div>
+        <div class="flex-row" style="gap:6px"><input id="sh-factor" type="number" min="0" max="10000" step="0.5" value="1" style="width:64px" /><span style="font-size:12px">Factor</span></div>
         <label class="dlg-radio"><input type="checkbox" id="sh-excel" /> Excel</label>
       </div>`,
     buttons: [
@@ -176,14 +344,49 @@ export function openShoppingListModal() {
           openMessageModal({ title: "Shopping list", message: "Please select at least one .epl file." });
           return;
         }
-        const factor = Math.max(0.01, parseNativeFloat(bd.querySelector("#sh-factor").value) || 1);
+        const rawF = parseNativeFloat(bd.querySelector("#sh-factor").value);
+        const factor = Number.isFinite(rawF) && rawF >= 0 && rawF <= 10000 ? rawF : 1;
+        const asExcel = bd.querySelector("#sh-excel").checked;
         const list = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
         closeModal();
-        await openGeneratedRtfPublic([{
-          title: `Shopping list (factor ${factor})`,
-          headers: ["Code", "Food", "Amount (g)"],
-          rows: list.map((it) => [it.code, it.name, formatNative(it.grams, 1)]),
-        }]);
+        const fileNames = selPaths.map(baseName).join(", ");
+        const titleTxt = factor === 1
+          ? "Your shopping list:"
+          : `Your shopping list (Factor ${factor}):`;
+        const mainGroups = FOOD_GROUPS.filter(([c]) => c !== "_");
+        const byGroup = new Map(mainGroups.map(([c, lbl]) => [c, { label: `(${c}) ${lbl}`, items: [] }]));
+        for (const it of list) {
+          const g = (it.code || "").charAt(0).toUpperCase();
+          if (!byGroup.has(g)) byGroup.set(g, { label: `(${g}) Other`, items: [] });
+          byGroup.get(g).items.push(it);
+        }
+
+        if (asExcel) {
+          const tsv = [titleTxt, `Food records: ${fileNames}`, ""];
+          for (const grp of byGroup.values()) {
+            if (!grp.items.length) continue;
+            tsv.push(grp.label);
+            for (const it of grp.items) tsv.push(`${Math.round(it.grams)} g\t${it.name}`);
+            tsv.push("");
+          }
+          await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
+          return;
+        }
+
+        const rtf = [
+          `${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(titleTxt)}\\b0\\fs24\\par\\par `,
+          `Food records: ${escRtf(fileNames)}\\par\\par `,
+        ];
+        for (const grp of byGroup.values()) {
+          if (!grp.items.length) continue;
+          rtf.push(`\\b ${escRtf(grp.label)}\\b0\\par `);
+          for (const it of grp.items) {
+            rtf.push(`${String(Math.round(it.grams)).padStart(5, " ")} g \\tab ${escRtf(it.name)}\\par `);
+          }
+          rtf.push("\\par ");
+        }
+        rtf.push("}");
+        await openRawRtf(rtf.join(""));
       }},
     ],
     onMount: (bd) => {
@@ -224,12 +427,22 @@ export async function openFfqModal(mode, onLoadedPlan) {
     return;
   }
   if (mode === "print") {
-    const ffqRows = (loaded.rows || []).filter((r) => r.kind !== "empty").map((r) => [
-      r.kind === "heading" ? `[${r.name}]` : r.name,
-      r.kind === "food" ? `${r.grams.toFixed(1)} g` : "",
-      "[ ] Daily  [ ] Weekly  [ ] Monthly",
-    ]);
-    await openGeneratedRtfPublic([{ title: "Food Frequency Questionnaire", headers: ["Food / Section", "Std portion", "Frequency"], rows: ffqRows }]);
+    const rtf = [
+      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b Food Frequency Questionnaire\\b0\\par\\par \\pard \\qc How often do you eat the following foods? (per week / per month)\\par `,
+    ];
+    for (const r of (loaded.rows || [])) {
+      if (r.kind === "empty") {
+        rtf.push("\\par ");
+      } else if (r.kind === "heading") {
+        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.name)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Date / Name: \\tab\\par `);
+      } else if (r.kind === "food") {
+        const nm = escRtf(r.name);
+        const por = r.grams > 0 ? ` (${Math.round(r.grams)} g)` : "";
+        rtf.push(`\\tqr\\tx9500\\ ${nm}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
+      }
+    }
+    rtf.push(" \\par }\\pard \\par \\pard\\par \\pard\\par ");
+    await openRawRtf(rtf.join(""));
     return;
   }
   const ffqRows = (loaded.rows || []).filter((r) => r.kind !== "empty");
@@ -310,8 +523,45 @@ export async function openDietHistoryModal(onTransferPlan) {
           const d = document.createElement("div");
           d.className = "cn-item" + (idx === selIdx ? " selected" : "");
           d.style.paddingLeft = `${8 + n.level * 16}px`;
-          d.innerHTML = `<span>${n.code ? "" : "<b>"}${esc(n.name)}${n.code ? "" : "</b>"}</span>${n.code && n.freqPerWeek > 0 ? `<span style="flex-shrink:0;color:var(--accent)">${n.freqPerWeek}/wk</span>` : ""}`;
+          const pTag = n.portionG ? `${Math.round(n.portionG)}g` : "";
+          d.innerHTML = `<span>${n.code ? "" : "<b>"}${esc(n.name)}${n.code ? "" : "</b>"}</span>${n.code && (n.freqPerWeek > 0 || pTag) ? `<span style="flex-shrink:0;color:var(--accent)">${n.freqPerWeek}/wk${pTag ? ` · ${pTag}` : ""}</span>` : ""}`;
           d.onclick = () => { selIdx = idx; render(); };
+          d.ondblclick = () => {
+            if (!n.code) return;
+            selIdx = idx;
+            openPortionsModal(0, {
+              hideFrequency: true,
+              foodCode: n.code,
+              onApplyGrams: (g) => { n.portionG = g; render(); },
+            });
+          };
+          d.oncontextmenu = (e) => {
+            e.preventDefault();
+            selIdx = idx;
+            render();
+            const cm = document.getElementById("context-menu");
+            if (!cm) return;
+            cm.innerHTML = "";
+            cm.style.zIndex = "500";
+            const acts = [
+              ...(n.code ? [0, 0.25, 1, 2, 3, 4, 5, 6, 7].map((fv) => ({ label: `Freq ${fv}/wk`, fn: () => { n.freqPerWeek = fv; render(); } })) : []),
+              { label: "Add", fn: () => bd.querySelector("#int-add").click() },
+              { label: "Replace", fn: () => bd.querySelector("#int-rep").click() },
+              { label: "Contents", fn: () => bd.querySelector("#int-cnt").click() },
+              { label: "Recipe", fn: () => bd.querySelector("#int-rec").click() },
+              { label: "Transfer", fn: () => bd.querySelector("#int-xfer").click() },
+            ];
+            for (const it of acts) {
+              const b = document.createElement("button");
+              b.className = "popup-item";
+              b.textContent = it.label;
+              b.onclick = () => { cm.classList.add("hidden"); it.fn(); };
+              cm.appendChild(b);
+            }
+            cm.classList.remove("hidden");
+            cm.style.left = `${Math.min(e.clientX, window.innerWidth - 180)}px`;
+            cm.style.top = `${Math.min(e.clientY, window.innerHeight - 280)}px`;
+          };
           treeEl.appendChild(d);
         });
       };
@@ -371,7 +621,8 @@ export async function openDietHistoryModal(onTransferPlan) {
             meal = n.name.toUpperCase();
             newRows.push({ kind: "heading", code: "", name: n.name, grams: 0, portion: "", gramsText: null, meal });
           } else if (n.code && n.freqPerWeek > 0) {
-            newRows.push({ kind: "food", code: n.code, name: n.name, grams: Math.round(n.freqPerWeek * 100), portion: `${n.freqPerWeek}/wk`, gramsText: null, meal });
+            const perDayG = Math.round((n.freqPerWeek * (n.portionG || 100)) / 7);
+            newRows.push({ kind: "food", code: n.code, name: n.name, grams: perDayG, portion: `${n.freqPerWeek}/wk`, gramsText: null, meal });
           }
         }
         if (!newRows.length) {
@@ -407,7 +658,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
     width: "900px",
     bodyHtml: `
       <div class="empf-toolbar">
-        <div class="field" style="flex:1;min-width:180px"><label>Additional Information</label><input id="lf-memo" type="text" readonly value="" /></div>
+        <div class="field" style="flex:1;min-width:180px"><label>Additional Information</label><textarea id="lf-memo" rows="2" readonly style="resize:vertical"></textarea></div>
         <div style="display:grid;grid-template-columns:repeat(4,auto);gap:4px">
           <button type="button" id="lf-view">Change view</button>
           <button type="button" id="lf-add">Add food</button>
@@ -443,9 +694,18 @@ export async function openModifyFoodDbModal(onDbChanged) {
         const cur = filtered[selPos]?.f;
         memo.value = cur ? `${cur.code} · Std: ${cur.default_portion_g} g · Waste: ${cur.kitchen_waste}% · Portions: ${cur.portions?.length || 0}` : "";
         if (verticalView && cur) {
-          wrap.innerHTML = `<table class="modal-table"><thead><tr><th>Nutrient</th><th>Unit</th><th class="num">Value / 100g</th></tr></thead><tbody>
+          const pRows = (cur.portions || []).map((p, pi) => `<tr><td>Portion ${pi + 1}</td><td>g</td><td class="num"><input class="lf-vp" data-pi="${pi}" type="number" step="1" value="${Math.round(p.grams || 0)}" style="width:90px;text-align:right"/></td></tr>`).join("");
+          wrap.innerHTML = `<table class="modal-table"><thead><tr><th>Property / Nutrient</th><th>Unit</th><th class="num">Value</th></tr></thead><tbody>
+            <tr><td>Standard portion</td><td>g</td><td class="num"><input id="lf-v-std" type="number" step="1" value="${cur.default_portion_g || 0}" style="width:90px;text-align:right"/></td></tr>
+            <tr><td>Kitchen waste</td><td>%</td><td class="num"><input id="lf-v-waste" type="number" min="0" max="100" step="0.1" value="${Number((cur.kitchen_waste || 0).toFixed(1))}" style="width:90px;text-align:right"/></td></tr>
+            ${pRows}
             ${colsIdx.map((ni) => `<tr><td>${esc(state.meta[ni]?.name)}</td><td>${esc(state.meta[ni]?.unit)}</td><td class="num"><input class="lf-vn" data-ni="${ni}" type="number" step="0.1" value="${cur.nutrients[ni] >= 0 ? cur.nutrients[ni].toFixed(1) : ""}" style="width:90px;text-align:right"/></td></tr>`).join("")}
           </tbody></table>`;
+          wrap.querySelector("#lf-v-std").onchange = (e) => { cur.default_portion_g = parseFloat(e.target.value) || 0; render(); };
+          wrap.querySelector("#lf-v-waste").onchange = (e) => { cur.kitchen_waste = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)); render(); };
+          wrap.querySelectorAll(".lf-vp").forEach((inp) => {
+            inp.onchange = () => { const pi = parseInt(inp.dataset.pi, 10); if (cur.portions[pi]) cur.portions[pi].grams = parseFloat(inp.value) || 0; };
+          });
           wrap.querySelectorAll(".lf-vn").forEach((inp) => {
             inp.onchange = () => {
               const ni = parseInt(inp.dataset.ni, 10);
@@ -458,7 +718,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
         const winStart = Math.max(0, selPos - 10);
         const slice = filtered.slice(winStart, winStart + 120);
         wrap.innerHTML = `<table class="modal-table"><thead><tr>
-          <th class="${fixedCol ? "sticky-col" : ""}">Code</th><th class="${fixedCol ? "sticky-col" : ""}">Food</th><th class="num">Std g</th>
+          <th class="${fixedCol ? "sticky-col" : ""}">Code</th><th class="${fixedCol ? "sticky-col" : ""}">Food</th><th class="num">Std g</th><th class="num">Waste %</th>
           ${colsIdx.map((ni) => `<th class="num">${esc(state.meta[ni]?.short_name || "")}</th>`).join("")}
         </tr></thead><tbody id="lf-tb"></tbody></table>`;
         const tb = wrap.querySelector("#lf-tb");
@@ -466,16 +726,18 @@ export async function openModifyFoodDbModal(onDbChanged) {
           const gi = winStart + offset;
           const tr = document.createElement("tr");
           if (gi === selPos) tr.classList.add("selected");
-          tr.innerHTML = `<td><input type="text" maxlength="7" value="${esc(f.code)}" style="width:74px"/></td>
+          tr.innerHTML = `<td><input type="text" value="${esc(f.code)}" style="width:74px"/></td>
             <td><input type="text" value="${esc(f.name)}" style="width:210px"/></td>
             <td class="num"><input type="number" step="1" value="${f.default_portion_g}" style="width:54px;text-align:right"/></td>
+            <td class="num"><input type="number" min="0" max="100" step="0.1" value="${Number((f.kitchen_waste || 0).toFixed(1))}" style="width:48px;text-align:right"/></td>
             ${colsIdx.map((ni) => `<td class="num"><input data-ni="${ni}" type="number" step="0.1" value="${f.nutrients[ni] >= 0 ? f.nutrients[ni].toFixed(1) : ""}" style="width:60px;text-align:right"/></td>`).join("")}`;
           tr.onclick = () => { if (selPos !== gi) { selPos = gi; render(); } };
           const inputs = tr.querySelectorAll("input");
           inputs[0].onchange = () => { f.code = inputs[0].value.trim(); };
           inputs[1].onchange = () => { f.name = inputs[1].value; };
           inputs[2].onchange = () => { f.default_portion_g = parseFloat(inputs[2].value) || 0; };
-          for (let j = 3; j < inputs.length; j++) {
+          inputs[3].onchange = () => { f.kitchen_waste = Math.max(0, Math.min(100, parseFloat(inputs[3].value) || 0)); };
+          for (let j = 4; j < inputs.length; j++) {
             inputs[j].onchange = () => {
               const ni = parseInt(inputs[j].dataset.ni, 10);
               const v = parseFloat(inputs[j].value);
@@ -764,6 +1026,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
   let selIngIdx = 0;
   let activeScheme = state.retention[0] || null;
   let yieldPct = activeScheme ? Math.round(activeScheme.yieldRatio * 100) : 100;
+  let retentionFactors = [...(activeScheme?.factors || new Array(state.meta.length || 225).fill(1))];
 
   showModal({
     title: "Reading and changing of recipes",
@@ -795,6 +1058,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
               <legend>Food</legend>
               <button type="button" id="rz-add">Add</button>
               <button type="button" id="rz-del">Delete</button>
+              <button type="button" id="rz-portion">Portion</button>
               <hr style="width:100%;border:none;border-top:1px solid var(--border);margin:2px 0"/>
               <button type="button" id="rz-help">Help</button>
               <button type="button" id="rz-cancel">Cancel</button>
@@ -805,14 +1069,14 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
           <div class="dlg-split" style="align-items:flex-start">
             <div class="dlg-col" style="width:170px;flex-shrink:0">
               <div class="flex-row" style="gap:6px;flex-wrap:nowrap"><label style="white-space:nowrap">Yield (%)</label><input id="rz-yield" type="number" min="1" max="500" value="${yieldPct}" style="width:68px" /></div>
-              <div class="modal-scroll" style="height:140px"><table class="modal-table">
+              <div class="modal-scroll" style="height:155px"><table class="modal-table">
                 <thead><tr><th>Nutrient</th><th class="num">Yield</th></tr></thead>
                 <tbody id="rz-ret-tb"></tbody>
               </table></div>
             </div>
             <fieldset class="dlg-groupbox" style="flex:1">
               <legend>Retention-schemes</legend>
-              <div class="retention-grid" id="rz-schemes"></div>
+              <div class="dlg-col" id="rz-schemes" style="gap:5px"></div>
             </fieldset>
           </div>
         </div>
@@ -825,33 +1089,68 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
       const yieldInp = bd.querySelector("#rz-yield");
       const schEl = bd.querySelector("#rz-schemes");
 
+      const makeSchemeBtn = (s) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = `${s.name}`;
+        if (activeScheme?.id === s.id) btn.className = "btn-primary";
+        btn.title = s.groupLabel;
+        btn.onclick = () => {
+          activeScheme = s;
+          yieldPct = Math.round(s.yieldRatio * 100);
+          yieldInp.value = String(yieldPct);
+          retentionFactors = [...(s.factors || new Array(state.meta.length || 225).fill(1))];
+          renderSchemes();
+          renderRetention();
+        };
+        return btn;
+      };
+
       const renderSchemes = () => {
         schEl.innerHTML = "";
-        (state.retention || []).forEach((s) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.textContent = `${s.name}`;
-          if (activeScheme?.id === s.id) btn.className = "btn-primary";
-          btn.title = s.groupLabel;
-          btn.onclick = () => {
-            activeScheme = s;
-            yieldPct = Math.round(s.yieldRatio * 100);
-            yieldInp.value = String(yieldPct);
-            renderSchemes();
-            renderRetention();
-          };
-          schEl.appendChild(btn);
+        const all = state.retention || [];
+        const groups = [
+          { title: "With cooking liquid", items: all.slice(0, 6) },
+          { title: "Without cooking liquid", items: all.slice(6, 11) },
+          { title: "Breaded heated in", items: all.slice(11, 14) },
+          { title: "", items: all.slice(14) },
+        ];
+        groups.forEach((grp) => {
+          if (!grp.items.length) return;
+          if (grp.title) {
+            const box = document.createElement("fieldset");
+            box.className = "dlg-groupbox";
+            box.style.padding = "4px 6px";
+            box.innerHTML = `<legend>${esc(grp.title)}</legend><div class="retention-grid"></div>`;
+            const grid = box.querySelector(".retention-grid");
+            grp.items.forEach((s) => grid.appendChild(makeSchemeBtn(s)));
+            schEl.appendChild(box);
+          } else {
+            const row = document.createElement("div");
+            row.className = "retention-grid";
+            grp.items.forEach((s) => row.appendChild(makeSchemeBtn(s)));
+            schEl.appendChild(row);
+          }
         });
       };
 
       const renderRetention = () => {
         retTb.innerHTML = "";
-        state.displayIndices.slice(0, 12).forEach((ni) => {
+        const seenNi = new Set();
+        const order = [...state.displayIndices, ...state.meta.map((_, i) => i)].filter((ni) => {
+          if (seenNi.has(ni)) return false;
+          seenNi.add(ni);
+          return Boolean(state.meta[ni]?.name?.trim());
+        });
+        order.forEach((ni) => {
           const m = state.meta[ni];
-          if (!m?.name?.trim()) return;
-          const rf = activeScheme?.factors?.[ni] ?? 1;
+          const pct = Math.round((retentionFactors[ni] ?? 1) * 100);
           const tr = document.createElement("tr");
-          tr.innerHTML = `<td>${esc(m.short_name || m.name)}</td><td class="num">${Math.round(rf * 100)}%</td>`;
+          tr.innerHTML = `<td>${esc(m.short_name || m.name)}</td><td class="num"><input type="number" min="0" max="500" step="1" value="${pct}" style="width:46px;padding:1px 3px;text-align:right"/>%</td>`;
+          tr.querySelector("input").onchange = (e) => {
+            const v = parseNativeFloat(e.target.value);
+            retentionFactors[ni] = Number.isNaN(v) ? 1 : Math.max(0, Math.min(500, v) / 100);
+          };
           retTb.appendChild(tr);
         });
       };
@@ -903,7 +1202,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
               openMessageModal({ title: "Recipe", message: "A recipe cannot contain another recipe." });
               return;
             }
-            rec.ingredients.push({ grams: h.defaultPortionG > 0 ? h.defaultPortionG : 100, code: h.code, name: h.name });
+            rec.ingredients.push({ grams: h.defaultPortionG > 0 ? h.defaultPortionG : 100, code: h.code, name: h.name, notes: "" });
             render();
           },
         });
@@ -912,7 +1211,27 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         const rec = recipes[selRecIdx];
         if (rec?.ingredients[selIngIdx]) { rec.ingredients.splice(selIngIdx, 1); selIngIdx = Math.max(0, selIngIdx - 1); render(); }
       };
-      bd.querySelector("#rz-recalc").onclick = renderRetention;
+      bd.querySelector("#rz-portion").onclick = () => {
+        const rec = recipes[selRecIdx];
+        const ing = rec?.ingredients?.[selIngIdx];
+        if (!ing) return;
+        openPortionsModal(0, {
+          hideFrequency: true,
+          foodCode: ing.code,
+          onApplyGrams: (g) => {
+            ing.grams = g;
+            render();
+          },
+        });
+      };
+      bd.querySelector("#rz-recalc").onclick = () => {
+        const rec = recipes[selRecIdx];
+        if (rec) {
+          const rawSum = (rec.ingredients || []).reduce((a, b) => a + (b.grams || 0), 0);
+          rec.yieldGrams = Math.max(1, Math.round(rawSum * (yieldPct / 100)));
+        }
+        renderRetention();
+      };
       bd.querySelector("#rz-copy").onclick = () => {
         const rec = recipes[selRecIdx];
         if (!rec) return;
@@ -923,7 +1242,21 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
       };
       bd.querySelector("#rz-print").onclick = async () => {
         const rec = recipes[selRecIdx];
-        if (rec) await openGeneratedRtfPublic([{ title: `Recipe: ${rec.name}`, headers: ["Amount (g)", "Code", "Ingredient"], rows: rec.ingredients.map((i) => [i.grams.toFixed(1), i.code, i.name]) }]);
+        if (!rec) return;
+        // Native TRezepte__Button2Click (0x50c9b8): recipe title, ingredients + col4 annotations, and Memo1 notes only
+        const rtf = [`${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(rec.name)}\\fs24\\b0\\par\\par `];
+        for (const i of rec.ingredients || []) {
+          const noteSuffix = i.notes && i.notes.trim() ? ` (${escRtf(i.notes.trim())})` : "";
+          rtf.push(`${Math.round(i.grams)} g \\tab ${escRtf(i.name)}${noteSuffix}\\par `);
+        }
+        rtf.push("\\par ");
+        if (rec.notes && rec.notes.trim()) {
+          for (const nl of rec.notes.split(/\r?\n/)) {
+            if (nl.trim()) rtf.push(`${escRtf(nl.trim())}\\par `);
+          }
+        }
+        rtf.push("}");
+        await openRawRtf(rtf.join(""));
       };
       bd.querySelector("#rz-help").onclick = () => openHelpModal("contents", 18);
       bd.querySelector("#rz-cancel").onclick = closeModal;
@@ -938,7 +1271,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         await invoke("save_recipe_cmd", {
           recipe: rec,
           yieldRatio: Math.max(0.01, yieldPct / 100),
-          retentionFactors: activeScheme?.factors || new Array(225).fill(1),
+          retentionFactors,
         });
         closeModal();
         onDbChanged?.();
@@ -1005,18 +1338,39 @@ export function openDescriptionsModal(onDbChanged) {
   let activities = state.activities.map((a) => [...a]);
   let tab = 0;
 
+  let commentState = {
+    groupIdx: 0,
+    memo: "",
+    targetIdx: 0,
+    mode: "pct",
+    rows: Array.from({ length: 7 }, (_, i) => ({ op: i === 6 ? ">" : "<", threshold: "", text: "" })),
+  };
+  try {
+    const savedC = JSON.parse(localStorage.getItem("nsm1_comment_rules") || "null");
+    if (savedC?.rows?.length === 7) commentState = savedC;
+  } catch {}
+
+  let deficitMap = {};
+  try {
+    deficitMap = JSON.parse(localStorage.getItem("nsm1_deficit_foods") || "{}");
+  } catch {}
+  const validNutrients = meta.filter((m) => m.name.trim());
+  let deficitNutIdx = validNutrients[0]?.index ?? 0;
+  let deficitSelRow = 0;
+
   showModal({
     title: "Modification of nutrient description, headings and groups for energy values",
-    width: "700px",
+    width: "740px",
     footerAlign: "between",
     bodyHtml: `
       <div class="tab-bar" id="be-tabs">
         <button type="button" class="active" data-t="0">Nutrients</button>
         <button type="button" data-t="1">Headings</button>
         <button type="button" data-t="2">Activities for energy requirement</button>
-        <button type="button" data-t="3">Foods for deficit supply</button>
+        <button type="button" data-t="3">Text for comments</button>
+        <button type="button" data-t="4">Foods for deficit supply</button>
       </div>
-      <div class="modal-scroll" id="be-body" style="max-height:360px"></div>`,
+      <div class="modal-scroll" id="be-body" style="max-height:380px"></div>`,
     buttons: [
       { label: "Reset", left: true, onClick: (bd) => {
         meta = JSON.parse(JSON.stringify(state.meta));
@@ -1027,6 +1381,8 @@ export function openDescriptionsModal(onDbChanged) {
       { label: "Help", onClick: () => openHelpModal("contents", 23) },
       { label: "Cancel", onClick: closeModal },
       { label: "OK", primary: true, onClick: async () => {
+        localStorage.setItem("nsm1_comment_rules", JSON.stringify(commentState));
+        localStorage.setItem("nsm1_deficit_foods", JSON.stringify(deficitMap));
         await invoke("save_sprache_cmd", { meta, headings, activities });
         closeModal();
         onDbChanged?.();
@@ -1034,16 +1390,18 @@ export function openDescriptionsModal(onDbChanged) {
     ],
     onMount: (bd) => {
       const body = bd.querySelector("#be-body");
+      const recGroups = state.recFiles[state.recFile] || ["Standard group"];
       const render = () => {
         bd.querySelectorAll("#be-tabs button").forEach((b) => b.classList.toggle("active", parseInt(b.dataset.t, 10) === tab));
         if (tab === 0) {
-          body.innerHTML = `<table class="modal-table"><thead><tr><th class="num">No.</th><th>Name long</th><th>Name short</th><th>Unit</th><th class="num">Decimals</th></tr></thead><tbody>
+          body.innerHTML = `<table class="modal-table"><thead><tr><th class="num">No.</th><th>Name long</th><th>Name short</th><th>Unit</th><th>Abbr.</th><th class="num">Decimals</th></tr></thead><tbody>
             ${meta.filter((m) => m.name.trim()).map((m) => `<tr>
               <td class="num">${m.index + 1}</td>
-              <td><input data-i="${m.index}" data-k="name" value="${esc(m.name)}" style="width:180px"/></td>
-              <td><input data-i="${m.index}" data-k="short_name" value="${esc(m.short_name)}" style="width:100px"/></td>
-              <td><input data-i="${m.index}" data-k="unit" value="${esc(m.unit)}" style="width:65px"/></td>
-              <td class="num"><input data-i="${m.index}" data-k="decimals" type="number" min="0" max="4" value="${m.decimals}" style="width:52px;text-align:right"/></td>
+              <td><input data-i="${m.index}" data-k="name" value="${esc(m.name)}" style="width:170px"/></td>
+              <td><input data-i="${m.index}" data-k="short_name" value="${esc(m.short_name)}" style="width:96px"/></td>
+              <td><input data-i="${m.index}" data-k="unit" value="${esc(m.unit)}" style="width:58px"/></td>
+              <td><input data-i="${m.index}" data-k="code" value="${esc(m.code || "")}" style="width:68px"/></td>
+              <td class="num"><input data-i="${m.index}" data-k="decimals" type="number" min="0" max="4" value="${m.decimals}" style="width:50px;text-align:right"/></td>
             </tr>`).join("")}</tbody></table>`;
           body.querySelectorAll("input").forEach((inp) => {
             inp.onchange = () => {
@@ -1068,8 +1426,95 @@ export function openDescriptionsModal(onDbChanged) {
               activities[idx][parseInt(inp.dataset.k, 10)] = inp.dataset.k === "0" ? (parseInt(inp.value, 10) || 0) : inp.value;
             };
           });
+        } else if (tab === 3) {
+          const targetOpts = `<option value="-1">Body weight</option>${validNutrients.map((m) => `<option value="${m.index}">${esc(m.name)}</option>`).join("")}`;
+          body.innerHTML = `
+            <div style="padding:8px;display:flex;flex-direction:column;gap:8px">
+              <div class="dlg-split" style="align-items:flex-start">
+                <div class="field" style="width:180px;flex-shrink:0">
+                  <label>Nutrient comparison group</label>
+                  <select id="tc-grp">${recGroups.map((g, i) => `<option value="${i}" ${i === commentState.groupIdx ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
+                </div>
+                <textarea id="tc-memo" rows="2" placeholder="Comment summary note..." style="flex:1">${esc(commentState.memo || "")}</textarea>
+              </div>
+              <div class="flex-row" style="gap:16px;align-items:flex-end">
+                <div class="field" style="width:180px">
+                  <label>Weight/Nutrients</label>
+                  <select id="tc-target">${targetOpts}</select>
+                </div>
+                <div class="field">
+                  <label>Comparison with recommendations</label>
+                  <div class="flex-row" style="gap:14px;padding:3px 0">
+                    <label class="dlg-radio"><input type="radio" name="tc-mode" value="pct" ${commentState.mode !== "abs" ? "checked" : ""} /> %</label>
+                    <label class="dlg-radio"><input type="radio" name="tc-mode" value="abs" ${commentState.mode === "abs" ? "checked" : ""} /> absolut</label>
+                  </div>
+                </div>
+              </div>
+              <div class="dlg-col" style="gap:5px">
+                ${commentState.rows.map((r, ri) => `
+                  <div class="flex-row" style="gap:6px;flex-wrap:nowrap;align-items:flex-start">
+                    <select class="tc-op" data-r="${ri}" style="width:44px">
+                      <option value="<" ${r.op === "<" ? "selected" : ""}>&lt;</option>
+                      <option value=">" ${r.op === ">" ? "selected" : ""}>&gt;</option>
+                    </select>
+                    <input class="tc-k" data-r="${ri}" type="text" value="${esc(r.threshold)}" style="width:48px;text-align:right" />
+                    <textarea class="tc-m" data-r="${ri}" rows="1" style="flex:1;min-width:0">${esc(r.text)}</textarea>
+                  </div>`).join("")}
+              </div>
+            </div>`;
+          body.querySelector("#tc-grp").onchange = (e) => { commentState.groupIdx = parseInt(e.target.value, 10) || 0; };
+          body.querySelector("#tc-memo").onchange = (e) => { commentState.memo = e.target.value; };
+          const tgtEl = body.querySelector("#tc-target");
+          tgtEl.value = String(commentState.targetIdx ?? -1);
+          tgtEl.onchange = (e) => { commentState.targetIdx = parseInt(e.target.value, 10); };
+          body.querySelectorAll('input[name="tc-mode"]').forEach((r) => { r.onchange = () => { commentState.mode = r.value; }; });
+          body.querySelectorAll(".tc-op").forEach((s) => { s.onchange = () => { commentState.rows[parseInt(s.dataset.r, 10)].op = s.value; }; });
+          body.querySelectorAll(".tc-k").forEach((inp) => { inp.onchange = () => { commentState.rows[parseInt(inp.dataset.r, 10)].threshold = inp.value; }; });
+          body.querySelectorAll(".tc-m").forEach((ta) => { ta.onchange = () => { commentState.rows[parseInt(ta.dataset.r, 10)].text = ta.value; }; });
         } else {
-          body.innerHTML = `<div style="padding:12px;font-size:12px;color:var(--muted)">Deficit supply lists map nutrient shortfalls in <code>deckung.dat</code>. Edit via <code>deckung.dat</code> in ${esc(state.dataDir)}.</div>`;
+          const list = deficitMap[String(deficitNutIdx)] || [];
+          body.innerHTML = `
+            <div style="padding:8px">
+              <div style="font-size:12px;font-weight:600;margin-bottom:6px">Foods for compensation of nutrient deficits</div>
+              <div class="dlg-split" style="align-items:flex-start">
+                <div class="field" style="width:160px;flex-shrink:0">
+                  <label>Nutrient</label>
+                  <select id="df-nut">${validNutrients.map((m) => `<option value="${m.index}" ${m.index === deficitNutIdx ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+                </div>
+                <div class="modal-scroll" style="flex:1;height:270px"><table class="modal-table">
+                  <thead><tr><th>Code</th><th>Food</th><th class="num">Per 100g</th></tr></thead>
+                  <tbody id="df-tb">${list.length ? list.map((it, i) => `<tr class="${i === deficitSelRow ? "selected" : ""}" data-i="${i}"><td><code>${esc(it.code)}</code></td><td>${esc(it.name)}</td><td class="num">${esc(it.val ?? "-")}</td></tr>`).join("") : `<tr><td colspan="3" style="text-align:center;color:var(--muted)">No custom foods configured for this nutrient</td></tr>`}</tbody>
+                </table></div>
+                <fieldset class="dlg-groupbox" style="width:100px;flex-shrink:0">
+                  <legend>Food</legend>
+                  <button type="button" id="df-add">Add</button>
+                  <button type="button" id="df-del">Delete</button>
+                </fieldset>
+              </div>
+            </div>`;
+          body.querySelector("#df-nut").onchange = (e) => { deficitNutIdx = parseInt(e.target.value, 10) || 0; deficitSelRow = 0; render(); };
+          body.querySelectorAll("#df-tb tr[data-i]").forEach((tr) => {
+            tr.onclick = () => { deficitSelRow = parseInt(tr.dataset.i, 10); render(); };
+          });
+          body.querySelector("#df-add").onclick = () => {
+            openFoodSelectModal({
+              onPickFood: (h) => {
+                const k = String(deficitNutIdx);
+                if (!deficitMap[k]) deficitMap[k] = [];
+                deficitMap[k].push({ code: h.code, name: h.name, val: h.energyKcal?.toFixed?.(1) || "-" });
+                deficitSelRow = deficitMap[k].length - 1;
+                render();
+              },
+            });
+          };
+          body.querySelector("#df-del").onclick = () => {
+            const k = String(deficitNutIdx);
+            if (deficitMap[k]?.[deficitSelRow]) {
+              deficitMap[k].splice(deficitSelRow, 1);
+              deficitSelRow = Math.max(0, deficitSelRow - 1);
+              render();
+            }
+          };
         }
       };
       bd.addEventListener("be-render", render);
@@ -1143,9 +1588,11 @@ export async function openAnthroModal() {
   let vIdx = 0;
 
   const parseDmy = (s) => {
-    const [d, m, y] = String(s || "").split(".").map((n) => parseInt(n, 10));
-    if (!d || !m || !y) return null;
-    return Date.UTC(y, m - 1, d);
+    const parts = String(s || "").trim().split(/[./-]/).map((n) => parseInt(n, 10));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    const [d, m, y] = parts;
+    if (d < 1 || d > 31 || m < 1 || m > 12 || !y) return null;
+    return Date.UTC(y < 100 ? 2000 + y : y, m - 1, d);
   };
   const calcAgeDays = (dob, exam) => {
     const a = parseDmy(dob), b = parseDmy(exam);
@@ -1185,7 +1632,10 @@ export async function openAnthroModal() {
         <div class="dlg-col" style="flex:1">
           <div class="dlg-split" style="align-items:flex-start">
             <div class="dlg-col" style="flex:1">
-              <div class="field"><label>Name</label><input id="an-name" type="text" /></div>
+              <div class="dlg-split" style="gap:8px">
+                <div class="field" style="flex:1"><label>Family name</label><input id="an-family" type="text" /></div>
+                <div class="field" style="flex:1"><label>First name</label><input id="an-first" type="text" /></div>
+              </div>
               <div class="field"><label>Additional Information</label><textarea id="an-info" rows="2"></textarea></div>
             </div>
             <div class="dlg-col" style="width:170px;flex-shrink:0">
@@ -1242,7 +1692,10 @@ export async function openAnthroModal() {
         const ch = children[cIdx];
         if (!ch) return;
         bd.querySelector("#an-dob").value = ch.birthdate || "";
-        bd.querySelector("#an-name").value = ch.name || "";
+        const rawNm = String(ch.name || "");
+        const parts = rawNm.includes(",") ? rawNm.split(",", 2) : rawNm.trim().split(/\s+/, 2);
+        bd.querySelector("#an-family").value = (parts[0] || "").trim();
+        bd.querySelector("#an-first").value = (parts[1] || "").trim();
         bd.querySelector("#an-info").value = ch.info || "";
         const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
         bd.querySelector(`input[name="an-sex"][value="${isBoy ? "boy" : "girl"}"]`).checked = true;
@@ -1281,7 +1734,15 @@ export async function openAnthroModal() {
       };
 
       bd.querySelector("#an-dob").onchange = (e) => { children[cIdx].birthdate = e.target.value; markDirty(); render(); };
-      bd.querySelector("#an-name").onchange = (e) => { children[cIdx].name = e.target.value; markDirty(); render(); };
+      const syncChildName = () => {
+        const fam = bd.querySelector("#an-family").value.trim();
+        const fst = bd.querySelector("#an-first").value.trim();
+        children[cIdx].name = fst ? `${fam}, ${fst}` : fam;
+        markDirty();
+        render();
+      };
+      bd.querySelector("#an-family").onchange = syncChildName;
+      bd.querySelector("#an-first").onchange = syncChildName;
       bd.querySelector("#an-info").onchange = (e) => { children[cIdx].info = e.target.value; markDirty(); };
       bd.querySelectorAll('input[name="an-sex"]').forEach((r) => {
         r.onchange = () => { children[cIdx].sex = r.value; markDirty(); render(); };
@@ -1306,22 +1767,53 @@ export async function openAnthroModal() {
       };
       bd.querySelector("#an-print").onclick = async () => {
         const ch = children[cIdx];
-        await openGeneratedRtfPublic([{ title: `Anthropometry: ${ch.name} (${ch.sex}, DOB ${ch.birthdate})`, headers: ["Date", "Weight (kg)", "Height (cm)"], rows: ch.visits.map((v) => [v.date, String(v.weightKg), String(v.heightCm)]) }]);
+        if (!ch) return;
+        const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
+        const sexTxt = isBoy ? "Boy" : "Girl";
+        const rawNm = String(ch.name || "");
+        const parts = rawNm.includes(",") ? rawNm.split(",", 2) : [rawNm, ""];
+        const dispName = `${(parts[0] || "").trim()} ${(parts[1] || "").trim()}`.trim();
+        const latestVis = ch.visits?.[ch.visits.length - 1];
+        const ageRes = latestVis ? await computeVisitMetrics(ch, latestVis) : null;
+        const ageStr = ageRes ? `${(ageRes.ageMonths / 12).toFixed(1)} years` : "";
+        const results = await Promise.all((ch.visits || []).map((v) => computeVisitMetrics(ch, v)));
+        const fmtZ = (z) => (z != null ? formatNative(z, 2) : "-");
+        const rtf = [
+          `${RTF_A4_TUR_PREAMBLE}\\pard\\f0\\fs30\\b Individual anthropometric assessment\\b0\\fs24\\par \\par \\tql\\tx3000 `,
+          `Name: \\tab ${escRtf(dispName)}\\par `,
+          `Date of Birth: \\tab ${escRtf(ch.birthdate || "")}${ageStr ? ` (${escRtf(ageStr)})` : ""}\\par `,
+          `Additional Information: \\tab ${escRtf((ch.info || "").replace(/\r?\n/g, " "))}\\par `,
+          `Sex: \\tab ${sexTxt}\\par\\par\\pard `,
+          `\\f0\\fs26\\b Result:\\b0\\fs24\\par\\par `,
+          `\\tqc\\tx2300\\tqc\\tx3700\\tqc\\tx4800\\tqc\\tx5800\\tqc\\tx6800\\tqc\\tx7800\\tqc\\tx8800 `,
+          `Exam. date\\tab Weight (kg)\\tab Height (cm)\\tab WAZ\\tab HAZ\\tab WHZ\\tab\\par `,
+        ];
+        (ch.visits || []).forEach((v, idx) => {
+          const r = results[idx];
+          rtf.push(`${escRtf(v.date)}\\tab ${formatNative(v.weightKg, 1)}\\tab ${formatNative(v.heightCm, 1)}\\tab ${fmtZ(r?.waz)}\\tab ${fmtZ(r?.haz)}\\tab ${fmtZ(r?.whz)}\\tab\\par `);
+        });
+        rtf.push("\\par\\pard\\par }");
+        await openRawRtf(rtf.join(""));
       };
       const openAnthroChart = async (multi) => {
         const ch = children[cIdx];
+        const sexCode = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m" ? "m" : "w";
         const pts = [];
         for (const v of (multi ? ch.visits : [ch.visits[vIdx]].filter(Boolean))) {
           const m = await computeVisitMetrics(ch, v);
-          if (m) pts.push({ label: v.date, waz: m.waz ?? 0, haz: m.haz ?? 0, whz: m.whz ?? 0 });
+          if (m) pts.push({ label: v.date, ageMonths: m.ageMonths, weightKg: v.weightKg, heightCm: v.heightCm, waz: m.waz ?? 0, haz: m.haz ?? 0, whz: m.whz ?? 0 });
         }
         let metric = "waz";
+        const curvesByMetric = {};
+        for (const mk of ["waz", "haz", "whz"]) {
+          try { curvesByMetric[mk] = await invoke("get_anthro_curves_cmd", { sex: sexCode, metric: mk }); } catch { curvesByMetric[mk] = []; }
+        }
         showModal({
           title: "Chart",
           width: "685px",
           bodyHtml: `
             <div id="ga-svg"></div>
-            <div class="flex-row" style="justify-content:space-between;margin-top:8px">
+            <div class="flex-row no-print" style="justify-content:space-between;margin-top:8px">
               <div class="flex-row" style="gap:12px">
                 <label class="dlg-radio"><input type="radio" name="ga-m" value="waz" checked /> Weight-for-Age</label>
                 <label class="dlg-radio"><input type="radio" name="ga-m" value="haz" /> Height-for-Age</label>
@@ -1329,28 +1821,58 @@ export async function openAnthroModal() {
               </div>
             </div>`,
           buttons: [
-            { label: "Clipboard", onClick: () => openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." }) },
+            { label: "Clipboard", onClick: async (cbd) => {
+              const txt = pts.map((p) => `${p.label}\tWt:${p.weightKg}\tHt:${p.heightCm}\t${metric.toUpperCase()}:${p[metric].toFixed(2)}`).join("\n");
+              await copySvgToWhiteClipboard(cbd.querySelector("#ga-svg-canvas"), txt);
+              openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+            }},
             { label: "Print", onClick: () => window.print() },
             { label: "Close", primary: true, onClick: closeModal },
           ],
           onMount: (cbd) => {
             const draw = () => {
-              const W = 620, H = 260, ML = 46, MR = 20, MT = 18, MB = 36;
-              const sy = (z) => MT + ((3 - Math.max(-3, Math.min(3, z))) / 6) * (H - MT - MB);
-              const poly = pts.map((p, i) => {
-                const x = ML + (pts.length > 1 ? (i / (pts.length - 1)) * (W - ML - MR) : (W - ML - MR) / 2);
-                return `${x.toFixed(1)},${sy(p[metric]).toFixed(1)}`;
-              }).join(" ");
-              cbd.querySelector("#ga-svg").innerHTML = `<svg class="svg-chart" viewBox="0 0 ${W} ${H}">
-                <line x1="${ML}" y1="${sy(0)}" x2="${W - MR}" y2="${sy(0)}" stroke="var(--ok)" stroke-dasharray="4,3"/>
-                <line x1="${ML}" y1="${sy(-2)}" x2="${W - MR}" y2="${sy(-2)}" stroke="var(--danger)" stroke-dasharray="4,3"/>
-                <line x1="${ML}" y1="${sy(2)}" x2="${W - MR}" y2="${sy(2)}" stroke="var(--warn)" stroke-dasharray="4,3"/>
-                ${pts.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2.2" points="${poly}"/>` : ""}
-                ${pts.map((p, i) => {
-                  const x = ML + (pts.length > 1 ? (i / (pts.length - 1)) * (W - ML - MR) : (W - ML - MR) / 2);
-                  return `<circle cx="${x.toFixed(1)}" cy="${sy(p[metric]).toFixed(1)}" r="4" fill="var(--accent)"/>
-                    <text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="10" fill="currentColor">${esc(p.label)} (${p[metric].toFixed(2)})</text>`;
-                }).join("")}
+              const W = 620, H = 280, ML = 50, MR = 58, MT = 28, MB = 36;
+              const curve = curvesByMetric[metric] || [];
+              const xOfPt = (p) => (metric === "whz" ? p.heightCm : p.ageMonths);
+              const yOfPt = (p) => (metric === "haz" ? p.heightCm : p.weightKg);
+              const xVals = [...curve.map((c) => c.x), ...pts.map(xOfPt)];
+              const yVals = [...curve.flatMap((c) => [c.sd[0], c.sd[6]]), ...pts.map(yOfPt)];
+              const minX = xVals.length ? Math.floor(Math.min(...xVals)) : 0;
+              const maxX = xVals.length ? Math.ceil(Math.max(...xVals)) : 60;
+              const minY = yVals.length ? Math.floor(Math.min(...yVals) - 1) : 0;
+              const maxY = yVals.length ? Math.ceil(Math.max(...yVals) + 1) : 25;
+              const sx = (x) => ML + ((x - minX) / Math.max(1e-6, maxX - minX)) * (W - ML - MR);
+              const sy = (y) => H - MB - ((y - minY) / Math.max(1e-6, maxY - minY)) * (H - MT - MB);
+              const sdStyles = [
+                { k: 0, lbl: "-3 SD", col: "#ef4444", dash: "2,2" },
+                { k: 1, lbl: "-2 SD", col: "#f97316", dash: "4,3" },
+                { k: 2, lbl: "-1 SD", col: "#eab308", dash: "4,3" },
+                { k: 3, lbl: "Median", col: "#16a34a", dash: "" },
+                { k: 4, lbl: "+1 SD", col: "#eab308", dash: "4,3" },
+                { k: 5, lbl: "+2 SD", col: "#f97316", dash: "4,3" },
+                { k: 6, lbl: "+3 SD", col: "#ef4444", dash: "2,2" },
+              ];
+              const sdLines = sdStyles.map((st) => {
+                if (!curve.length) return "";
+                const pStr = curve.map((c) => `${sx(c.x).toFixed(1)},${sy(c.sd[st.k]).toFixed(1)}`).join(" ");
+                const lastC = curve[curve.length - 1];
+                return `<polyline fill="none" stroke="${st.col}" stroke-width="${st.k === 3 ? "1.7" : "1.1"}" ${st.dash ? `stroke-dasharray="${st.dash}"` : ""} points="${pStr}"/>
+                  <text x="${(sx(lastC.x) + 4).toFixed(1)}" y="${(sy(lastC.sd[st.k]) + 3).toFixed(1)}" font-size="9" fill="${st.col}">${st.lbl}</text>`;
+              }).join("");
+              const ptPoly = pts.map((p) => `${sx(xOfPt(p)).toFixed(1)},${sy(yOfPt(p)).toFixed(1)}`).join(" ");
+              const titleMap = { waz: "Weight-for-Age", haz: "Height-for-Age", whz: "Weight-for-Height" };
+              const xLbl = metric === "whz" ? "Length / Height (cm)" : "Age (Months)";
+              const yLbl = metric === "haz" ? "cm" : "kg";
+              cbd.querySelector("#ga-svg").innerHTML = `<svg id="ga-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+                <text x="${W / 2}" y="16" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text)">${titleMap[metric]} (${esc(ch.name || "")})</text>
+                <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
+                <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
+                <text x="${ML - 6}" y="${MT + 8}" text-anchor="end" font-size="10" fill="var(--text)">${maxY} ${yLbl}</text>
+                <text x="${ML - 6}" y="${H - MB}" text-anchor="end" font-size="10" fill="var(--text)">${minY} ${yLbl}</text>
+                <text x="${(ML + W - MR) / 2}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="var(--text)">${xLbl}</text>
+                ${sdLines}
+                ${pts.length > 1 ? `<polyline fill="none" stroke="#15803d" stroke-width="2.2" points="${ptPoly}"/>` : ""}
+                ${pts.map((p) => `<circle cx="${sx(xOfPt(p)).toFixed(1)}" cy="${sy(yOfPt(p)).toFixed(1)}" r="4.2" fill="#15803d" stroke="#ffffff" stroke-width="1"/>`).join("")}
               </svg>`;
             };
             cbd.querySelectorAll('input[name="ga-m"]').forEach((r) => { r.onchange = () => { metric = r.value; draw(); }; });

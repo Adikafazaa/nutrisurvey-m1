@@ -1,0 +1,182 @@
+NUTRISURVEY FOR WINDOWS (NATIVE) — DAFTAR FITUR, BAR, MENU & MODAL DIALOG
+Sumber: nutrisurvey.exe / forms_inventory.md / NUTRISURVEY_1TO1_RECREATION_SPEC.md
+
+================================================================================
+1. TOP MENU BAR (MainMenu1)
+================================================================================
+- File:
+  - New (Ctrl+N)
+  - Open... (Ctrl+O)
+  - Save (Ctrl+S)
+  - Save as...
+  - Exit (Alt+F4)
+  - 1..4 <recent .epl>
+
+- Edit:
+  - Cut (Ctrl+X)
+  - Copy (Ctrl+C)
+  - Paste (Ctrl+V)
+  - Delete contents (Ctrl+Del)
+  - Insert line (Ins)
+  - Delete empty lines
+  - Headings... (Ctrl+U)
+  - Information for the food record
+
+- Calculations:
+  - Energy requirement... (Ctrl+E)
+  - Printout of the current food record (Ctrl+P)
+  - Analysis of several food records...
+  - Diagram (Ctrl+G)
+  - Foods for deficit supply (Ctrl+D)
+  - Food group distribution
+  - Sorting the food record for nutrient content
+  - Adjusting the energy of the current food record
+  - Shopping list...
+  - Food Frequency -> Change structure | Print | Enter data
+  - Diet history...
+  - [Hidden] Individual printout of current food record (Ctrl+K)
+  - [Hidden] Choose a diet (M1..M9)
+  - [Hidden] Automatic diet creation...
+  - [Hidden] Linear programming of the food record
+
+- Food:
+  - Search foods for nutrients... (Ctrl+F)
+  - Modify food database...
+  - Include more foods from other databases...
+  - Change portion sizes...
+  - Save food record as recipe
+  - Change a recipe...
+  - Save foods in a file
+  - Import foods from file
+
+- Extras:
+  - Options...
+  - Choose nutrients... (F3)
+  - Read and change recommendations...
+  - Modification of nutrient description, headings and groups for energy values
+  - Import of data from a previous version of NutriSurvey
+  - Individual anthropometric assessment
+  - [Hidden] Client database (F4)
+  - [Hidden] Anthropometric Survey
+  - [Hidden] Nutrition Baseline Survey
+
+- Help:
+  - Contents... (F1)
+  - Info
+  - [Hidden] Nutrition information...
+  - [Hidden] Interaction between drugs and nutrition...
+
+================================================================================
+2. ICON TOOLBAR (Panel1 Baris Atas)
+================================================================================
+1.  New food record
+2.  Open food record
+3.  Save food record
+4.  Cut lines
+5.  Copy lines
+6.  Insert lines (Paste)
+7.  Insert empty line
+8.  Delete content of line
+9.  Headings
+10. Calculation of energy requirement
+11. Report
+12. Chart
+13. Food Search
+14. Nutrient selection
+15. Anthropometry child
+16. Help
+- [Hidden / Tertutup di DFM]: Client database, Anthropometric Survey, Nutrition Baseline Survey
+
+================================================================================
+3. SUB-HEADER BAR & DISPLAY OPTIONS (Panel1 Baris Bawah)
+================================================================================
+- Dropdown profil rekomendasi + label file .rcd aktif (mis. DGE2000)
+- Tombol Portion
+- Spin-box Days
+- Display options (kanan):
+  - Print
+  - TA (Total analysis)
+  - A% (% of recommendation)
+  - FA (Food analysis)
+  - MA (Meal analysis)
+  - NC (Display of nutrient content)
+
+================================================================================
+4. RIGHT-CLICK CONTEXT MENU (PopupMenu1)
+================================================================================
+- Portion sizes
+- Recipe composition (khusus baris resep diawali '_')
+- Picture for food/recipe
+- 24 Grup Pangan BLS / Resep:
+  (&B) Bread and rolls
+  (&C) Cereals, milled products
+  (&D) Cakes, pastries, biscuits
+  (&E) Eggs and egg products, noodles
+  (&F) Fruits and fruit products
+  (&G) Vegetables and vegetable products
+  (&H) Legumes (mature), nuts, oilseeds
+  (&J) Vegetarian foods
+  (&K) Potatoes, starchy roots, mushrooms
+  (&L) Foods for special needs
+  (&M) Milk, dairy products, cheese
+  (&N) Non-alcoholic beverages
+  (&P) Alcoholic beverages
+  (&Q) Oils, fats, butter, lard
+  (&R) Spices, Food additives
+  (&S) Sweets, candy, chocolate, ice-cream
+  (&T) Fish and fish products
+  (&U) Meat
+  (&V) Venison, poultry, offals
+  (&W) Sausage and other meat products
+  (&X) Dishes mainly vegetarian
+  (&Y) Dishes mainly animal
+  (&Z) Additional food
+  (&_) Recipes
+
+================================================================================
+5. MODAL DIALOG, SUB-FORM & OVERLAY (44 DFM + DIALOG SISTEM)
+================================================================================
+- Utama & Bersama:
+  - NutriSurvey for Windows (TMain)
+  - <nama file / Untitled> - Editor (TMainForm — RTF Viewer & Editor)
+  - About (TIntro)
+  - Inline Overlay: Recipe composition (TMain.ListBox2)
+
+- 25 Modal Aktif:
+  1.  Headings (TUberschriften)
+  2.  Food selection (TLebensmittelwahl)
+  3.  LM_bild / Picture (TLM_bild)
+  4.  Selection of portions (TPortionen)
+  5.  Portionsbilder (TPortionSize)
+  6.  Energiebedarf und Anthropometrie (TEnergy)
+  7.  Chart — Weight reduction / gain diagram (TGrafikFormG)
+  8.  Analysis of several food records (TManalys)
+  9.  Chart — Diagram perbandingan rekomendasi (TGrafikForm)
+  10. Chart — Sorting food record per nutrient content (TGrafikFormN)
+  11. Shopping list (TEinkauf)
+  12. Diet History (TInterview)
+  13. Food search (TSearch)
+  14. Food (TLebensmittel)
+  15. Food database selection (TFoodselform)
+  16. Include more foods (TGesamtBls)
+  17. Portion sizes (TPortionsgroessen)
+  18. Reading and changing of recipes (TRezepte)
+  19. Options (TOptionen)
+  20. Nutrient selection (TNaehrstoffwahl)
+  21. Reading and changing of recommendations (TEmpfehlungen)
+  22. Modification of nutrient description, headings and groups for energy values (TBeschreibungen)
+  23. FKonvert (TFKonvert)
+  24. Anthropometry (Tanth_cf)
+  25. Chart — Anthropometry (TGrafikanthro)
+
+- Dialog Sistem & Help:
+  - TOpenDialog / TSaveDialog (*.epl)
+  - InputBox (Amount, Searching, Information for the food record, Adjusting energy)
+  - MessageDlg
+  - HTML Help Viewer (help.chm)
+
+- 16 Form Hidden / Legacy:
+  Tausdruck, TClientform (Patienten/Klientenverwaltung), TDietauswahl,
+  TDietautomatisch, Tdie_zuordnung, TAnthro_f (Emergency Nutrition Assessment),
+  Tdoublef, Tepif, Teplaene_form, TFilter_Form, TGrafik_dbform,
+  TLP_form (Linear Programming), TMerge_Form, TSB_form, TSerienbrief, TSort_Form

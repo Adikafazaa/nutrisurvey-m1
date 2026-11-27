@@ -3,18 +3,20 @@
 pub mod core;
 
 use crate::core::{
-    analyze_meal, analyze_plan_with_indices, analyze_single_food, compute_anthro_metrics,
-    compute_energy_requirement, compute_food_group_distribution, compute_nutrient_stats,
-    compute_recipe_nutrients, compute_row_values, encode_cp1252, export_diet_epl_grid,
-    export_foods_txt, import_foods_txt, nutrient_presets, parse_ant_new, parse_anthro_children,
-    parse_bls, parse_deckung, parse_diet_epl, parse_diet_epl_grid, parse_epl_days, parse_gruppen,
-    parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte, parse_sprache,
-    parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items, save_anthro_children,
-    save_bls, save_rcd, save_rezepte, save_sprache_full, search_foods_advanced,
-    simulate_weight_curve, AnthroChild, AnthroResult, DietItem, EnergyInput, EnergyOutput,
-    FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, InterviewNode, LmsRow,
-    NutrientCriterion, NutrientMeta, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
-    RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, KCAL_FACTOR,
+    analyze_meal, analyze_plan_with_indices, analyze_single_food, compute_anthro_curve_series,
+    compute_anthro_metrics_with_opts, compute_energy_requirement, compute_food_group_distribution,
+    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values, decode_cp1252, encode_cp1252,
+    export_diet_epl_grid, export_foods_txt, import_foods_txt, nutrient_presets, parse_ant_new,
+    parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
+    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_gruppen, parse_interview,
+    parse_rcd, parse_retention_schemes, parse_rezepte, parse_sprache, parse_sprache_extras,
+    parse_sprache_main_groups, rows_to_diet_items, save_anthro_children, save_bls, save_rcd,
+    save_rezepte, save_sprache_full, search_foods_advanced, simulate_weight_curve,
+    unroll_recipe_items, AnthroChild, AnthroCurvePoint, AnthroResult, DietItem, EnergyInput,
+    EnergyOutput, FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, InterviewNode, LmsRow,
+    MacroPct, NutrientCriterion, NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption,
+    RecGroup, RecipeEntry, RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput,
+    WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -36,6 +38,7 @@ struct AppState {
     recipes: HashMap<String, RecipeEntry>,
     retention: Vec<RetentionScheme>,
     lms: Vec<LmsRow>,
+    who2005: Vec<WhoLmsRow>,
 }
 
 #[derive(serde::Serialize)]
@@ -59,6 +62,9 @@ struct LoadedDatasetInfo {
     activities: Vec<(u32, String)>,
     portion_units: Vec<String>,
     retention: Vec<RetentionScheme>,
+    default_rec_file: Option<String>,
+    default_use_12_30_58: Option<bool>,
+    default_print_indices: Option<[usize; 2]>,
 }
 
 #[derive(serde::Serialize)]
@@ -76,7 +82,7 @@ struct SelectedFoodMeta {
     name: String,
     default_portion_g: f32,
     portions: Vec<PortionOption>,
-    kitchen_waste: u8,
+    kitchen_waste: f32,
 }
 
 #[derive(serde::Serialize)]
@@ -125,6 +131,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     let recipes = parse_rezepte(&path.join("rezepte.dat")).unwrap_or_default();
     let retention = parse_retention_schemes(&path.join("Naehrstoff_Erhaltung.dat")).unwrap_or_default();
     let lms = parse_ant_new(&path.join("ant_new.dat")).unwrap_or_default();
+    let who2005 = parse_anthro_who2005(&path.join("anthro_who2005.dat")).unwrap_or_default();
     let nutrient_stats = compute_nutrient_stats(&foods);
     let mut unit_pairs: Vec<(u8, String)> = units.iter().map(|(&k, v)| (k, v.clone())).collect();
     unit_pairs.sort_by_key(|x| x.0);
@@ -158,6 +165,26 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         })
         .collect();
 
+    let (default_rec_file, default_use_12_30_58, default_print_indices) =
+        if let Ok(wb) = fs::read(path.join("winebis.ini")) {
+            let rcd = if wb.len() > 0x0DA0 {
+                let ln = (wb[0x0D9F] as usize).min(wb.len().saturating_sub(0x0DA0)).min(50);
+                let s = decode_cp1252(&wb[0x0DA0..0x0DA0 + ln]).trim().to_string();
+                rec_labels.keys().find(|k| k.eq_ignore_ascii_case(&s)).cloned()
+            } else {
+                None
+            };
+            let calc = (wb.len() > 0x0C92).then_some(wb[0x0C92] == b'B');
+            let pcols = if wb.len() > 0x0E35 && wb[0x0E34] > 0 && wb[0x0E35] > 0 {
+                Some([(wb[0x0E34] - 1) as usize, (wb[0x0E35] - 1) as usize])
+            } else {
+                None
+            };
+            (rcd, calc, pcols)
+        } else {
+            (None, None, None)
+        };
+
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     st.data_dir = Some(path);
     st.meta = meta.clone();
@@ -172,6 +199,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     st.recipes = recipes;
     st.retention = retention.clone();
     st.lms = lms;
+    st.who2005 = who2005;
 
     Ok(LoadedDatasetInfo {
         data_dir: dir,
@@ -185,6 +213,9 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         activities,
         portion_units,
         retention,
+        default_rec_file,
+        default_use_12_30_58,
+        default_print_indices,
     })
 }
 
@@ -231,30 +262,6 @@ fn import_epl_grid(path: String, state: State<Mutex<AppState>>) -> Result<Loaded
 fn save_epl_grid(path: String, rows: Vec<GridRow>, footer_lines: Vec<String>) -> Result<(), String> {
     let content = export_diet_epl_grid(&rows, &footer_lines);
     fs::write(path, encode_cp1252(&content)).map_err(|e| format!("Failed saving .epl: {e}"))
-}
-
-#[tauri::command]
-fn save_csv(path: String, items: Vec<DietItem>, analysis: PlanAnalysis) -> Result<(), String> {
-    let mut csv = String::from("Meal,Code,Food,Grams\n");
-    for it in &items {
-        csv.push_str(&format!(
-            "\"{}\",\"{}\",\"{}\",{}\n",
-            it.meal,
-            it.code,
-            it.name.replace('"', "\"\""),
-            it.grams
-        ));
-    }
-    csv.push_str("\nNutrient,Amount,Unit,Recommended,%Rec\n");
-    for r in &analysis.rows {
-        let rec = r.recommended.map(|v| format!("{v:.1}")).unwrap_or_default();
-        let pct = r.pct_of_rec.map(|v| format!("{v:.0}%")).unwrap_or_default();
-        csv.push_str(&format!(
-            "\"{}\",{:.1},\"{}\",{},{}\n",
-            r.name, r.amount, r.unit, rec, pct
-        ));
-    }
-    fs::write(path, csv.as_bytes()).map_err(|e| format!("Failed saving .csv: {e}"))
 }
 
 #[tauri::command]
@@ -408,7 +415,8 @@ fn compute_nutrient_sorting_cmd(
             let pb = PathBuf::from(p);
             if let Ok((_, footers)) = parse_diet_epl_grid(&pb, &st.by_code, &st.foods) {
                 let ext_days = parse_epl_days(&footers) as f32;
-                if let Ok(items) = parse_diet_epl(&pb, &st.by_code, &st.foods) {
+                if let Ok(raw_items) = parse_diet_epl(&pb, &st.by_code, &st.foods) {
+                    let items = unroll_recipe_items(&raw_items, &st.recipes);
                     let sum: f32 = items.iter().map(|it| item_val(&it.code, it.grams) * d / ext_days).sum();
                     let fname = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
                     out.push(NutrientSortBar { label: fname, sublabel: String::new(), amount: sum, pct_of_total: 0.0 });
@@ -417,8 +425,9 @@ fn compute_nutrient_sorting_cmd(
         }
         out
     } else if by_group {
+        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
         let mut map: HashMap<String, f32> = HashMap::new();
-        for it in rows_to_diet_items(&rows) {
+        for it in unrolled {
             let pfx: String = it.code.chars().take(1).collect::<String>().to_uppercase();
             if !pfx.is_empty() {
                 *map.entry(pfx).or_insert(0.0) += item_val(&it.code, it.grams);
@@ -432,8 +441,9 @@ fn compute_nutrient_sorting_cmd(
             })
             .collect()
     } else {
+        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
         let mut map: HashMap<String, (String, f32)> = HashMap::new();
-        for it in rows_to_diet_items(&rows) {
+        for it in unrolled {
             let v = item_val(&it.code, it.grams);
             let e = map.entry(it.code.clone()).or_insert_with(|| (it.name.clone(), 0.0));
             e.1 += v;
@@ -454,11 +464,12 @@ fn compute_nutrient_sorting_cmd(
     Ok((bars, name, unit))
 }
 
-#[tauri::command]
-fn write_and_open_rtf(
+fn write_cp1252_and_open(
     path: Option<String>,
-    content: String,
-    state: State<Mutex<AppState>>,
+    default_name: &str,
+    default_ext: &str,
+    content: &str,
+    state: &State<Mutex<AppState>>,
 ) -> Result<String, String> {
     let base_dir = {
         let st = state.lock().map_err(|_| "State lock failed")?;
@@ -467,20 +478,19 @@ fn write_and_open_rtf(
     let raw_name = path
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "noname.rtf".to_string());
+        .unwrap_or_else(|| default_name.to_string());
     let req_path = PathBuf::from(&raw_name);
     let mut target = if req_path.is_absolute() { req_path } else { base_dir.join(&req_path) };
     if target.extension().is_none() {
-        target.set_extension("rtf");
+        target.set_extension(default_ext);
     }
-    let bytes = encode_cp1252(&content);
+    let bytes = encode_cp1252(content);
     if fs::write(&target, &bytes).is_err() {
         let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("noname");
-        target = std::env::temp_dir().join(format!("{stem}_{}.rtf", std::process::id()));
-        fs::write(&target, &bytes).map_err(|e| format!("Failed saving RTF: {e}"))?;
+        target = std::env::temp_dir().join(format!("{stem}_{}.{default_ext}", std::process::id()));
+        fs::write(&target, &bytes).map_err(|e| format!("Failed saving output: {e}"))?;
     }
     let out_str = target.to_string_lossy().to_string();
-    // Avoid cmd.exe shell parsing of user-supplied filenames; explorer/open launch directly.
     #[cfg(target_os = "windows")]
     {
         let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
@@ -494,6 +504,30 @@ fn write_and_open_rtf(
         let _ = std::process::Command::new("xdg-open").arg(&out_str).spawn();
     }
     Ok(out_str)
+}
+
+#[tauri::command]
+fn write_and_open_rtf(
+    path: Option<String>,
+    content: String,
+    state: State<Mutex<AppState>>,
+) -> Result<String, String> {
+    write_cp1252_and_open(path, "noname.rtf", "rtf", &content, &state)
+}
+
+#[tauri::command]
+fn write_and_open_tsv(
+    path: Option<String>,
+    content: String,
+    state: State<Mutex<AppState>>,
+) -> Result<String, String> {
+    write_cp1252_and_open(path, "excel.txt", "txt", &content, &state)
+}
+
+#[tauri::command]
+fn save_cp1252_file(path: String, content: String) -> Result<String, String> {
+    fs::write(&path, encode_cp1252(&content)).map_err(|e| format!("Failed saving file: {e}"))?;
+    Ok(path)
 }
 
 #[tauri::command]
@@ -609,7 +643,7 @@ fn get_food_group_distribution(
     state: State<Mutex<AppState>>,
 ) -> Result<Vec<FoodGroupDistRow>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    let items = rows_to_diet_items(&rows);
+    let items = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
     Ok(compute_food_group_distribution(
         &items,
         &st.by_code,
@@ -677,7 +711,7 @@ fn export_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> 
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let target = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dir.join("lebensmittel.txt"));
-    export_foods_txt(&target, &st.foods)?;
+    export_foods_txt(&target, &st.foods, &st.meta)?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -753,7 +787,7 @@ fn save_recipe_cmd(
         nutrients,
         default_portion_g: if total_raw > 0.0 { total_raw * yield_ratio.max(0.01) } else { 100.0 },
         portions: Vec::new(),
-        kitchen_waste: 0,
+        kitchen_waste: 0.0,
     };
     st.recipes.insert(recipe.code.clone(), recipe);
     let all_recipes: Vec<RecipeEntry> = st.recipes.values().cloned().collect();
@@ -785,6 +819,42 @@ fn save_sprache_cmd(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MultiRecordMeal {
+    meal: String,
+    amounts: Vec<f32>,
+    macro_pct: MacroPct,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MultiRecordProfile {
+    name: String,
+    age: u32,
+    height_cm: f32,
+    weight_kg: f32,
+    sex: String,
+    bmr_kj: f32,
+    activity_kj: f32,
+    total_kj: f32,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MultiAnalysisRecord {
+    file_name: String,
+    days: u32,
+    rows: Vec<NutrientSummaryRow>,
+    macro_pct: MacroPct,
+    missing_pcts: Vec<f32>,
+    meals: Vec<MultiRecordMeal>,
+    items_raw: Vec<DietItem>,
+    items_unrolled: Vec<DietItem>,
+    group_rows: Vec<FoodGroupDistRow>,
+    profile: Option<MultiRecordProfile>,
+}
+
 #[tauri::command]
 fn run_multi_analysis_cmd(
     paths: Vec<String>,
@@ -794,19 +864,112 @@ fn run_multi_analysis_cmd(
     kcal: bool,
     use_12_30_58: bool,
     state: State<Mutex<AppState>>,
-) -> Result<Vec<(String, u32, Vec<(String, f32, Option<f32>)>)>, String> {
+) -> Result<Vec<MultiAnalysisRecord>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    let rec_group = st.rec_files.get(&rec_file).and_then(|v| v.get(rec_group_index));
+    let rec_list = st.rec_files.get(&rec_file);
     let mut out = Vec::new();
     for p in &paths {
         let pb = PathBuf::from(p);
-        let (rows, footers) = parse_diet_epl_grid(&pb, &st.by_code, &st.foods)?;
+        let (grid_rows, footers) = parse_diet_epl_grid(&pb, &st.by_code, &st.foods)?;
         let days = parse_epl_days(&footers);
-        let items = rows_to_diet_items(&rows);
-        let plan = analyze_plan_with_indices(&items, &st.by_code, &st.foods, &st.meta, rec_group, &display_indices, kcal, days, use_12_30_58, None);
-        let fname = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
-        let vals = plan.rows.into_iter().map(|r| (r.name, r.amount, r.pct_of_rec)).collect();
-        out.push((fname, days, vals));
+        let prof = parse_epl_rec_and_profile(&footers);
+        let eff_rg_idx = prof.rec_group_index.unwrap_or(rec_group_index);
+        let rec_group = rec_list.and_then(|v| v.get(eff_rg_idx).or_else(|| v.get(rec_group_index)));
+        let (target_energy_kcal, profile) = if let Some(ref ei) = prof.energy_input {
+            let eo = compute_energy_requirement(ei);
+            let tk = (eo.recommended_kj > 0.0).then_some(eo.recommended_kj / KCAL_FACTOR);
+            let pmeta = MultiRecordProfile {
+                name: prof.name.clone(),
+                age: ei.age,
+                height_cm: ei.height_cm,
+                weight_kg: ei.weight_kg,
+                sex: ei.sex.clone(),
+                bmr_kj: eo.bmr_kj,
+                activity_kj: eo.activity_kj,
+                total_kj: eo.total_kj,
+            };
+            (tk, Some(pmeta))
+        } else {
+            (None, None)
+        };
+
+        let items_raw = rows_to_diet_items(&grid_rows);
+        let items_unrolled = unroll_recipe_items(&items_raw, &st.recipes);
+        let plan = analyze_plan_with_indices(
+            &items_raw,
+            &st.by_code,
+            &st.foods,
+            &st.meta,
+            rec_group,
+            &display_indices,
+            kcal,
+            days,
+            use_12_30_58,
+            target_energy_kcal,
+        );
+
+        // Native TManalys Nicht_Berechenbar: sum((100/total_kj) * food_kj * grams / 100) where food[u] < 0
+        let total_kj: f32 = items_raw
+            .iter()
+            .filter_map(|it| st.by_code.get(&it.code).map(|&i| st.foods[i].nutrients[0].max(0.0) * it.grams / 100.0))
+            .sum();
+        let missing_pcts: Vec<f32> = plan
+            .rows
+            .iter()
+            .map(|r| {
+                let ni = r.index;
+                if total_kj <= 0.0 {
+                    return 0.0;
+                }
+                items_raw
+                    .iter()
+                    .filter_map(|it| st.by_code.get(&it.code).map(|&i| (it, &st.foods[i])))
+                    .filter(|(_, f)| *f.nutrients.get(ni).unwrap_or(&-1.0) < 0.0)
+                    .map(|(it, f)| (100.0 / total_kj) * f.nutrients[0].max(0.0) * it.grams / 100.0)
+                    .sum()
+            })
+            .collect();
+
+        // Per-meal blocks (preserving heading order, normalized per day like TManalys meals.txt)
+        let mut meal_order: Vec<String> = Vec::new();
+        let mut by_meal: HashMap<String, Vec<DietItem>> = HashMap::new();
+        for it in &items_raw {
+            if !by_meal.contains_key(&it.meal) {
+                meal_order.push(it.meal.clone());
+            }
+            by_meal.entry(it.meal.clone()).or_default().push(it.clone());
+        }
+        let meals: Vec<MultiRecordMeal> = meal_order
+            .into_iter()
+            .map(|m| {
+                let mitems = by_meal.remove(&m).unwrap_or_default();
+                let ma = analyze_plan_with_indices(
+                    &mitems, &st.by_code, &st.foods, &st.meta, rec_group, &display_indices, kcal, days, use_12_30_58, target_energy_kcal,
+                );
+                MultiRecordMeal {
+                    meal: m,
+                    amounts: ma.rows.into_iter().map(|r| r.amount).collect(),
+                    macro_pct: ma.macro_pct,
+                }
+            })
+            .collect();
+
+        let group_rows = compute_food_group_distribution(
+            &items_unrolled, &st.by_code, &st.foods, &st.groups, &display_indices, kcal,
+        );
+        let file_name = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
+        out.push(MultiAnalysisRecord {
+            file_name,
+            days,
+            rows: plan.rows,
+            macro_pct: plan.macro_pct,
+            missing_pcts,
+            meals,
+            items_raw,
+            items_unrolled,
+            group_rows,
+            profile,
+        });
     }
     Ok(out)
 }
@@ -815,15 +978,30 @@ fn run_multi_analysis_cmd(
 fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<AppState>>) -> Result<Vec<DietItem>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let mut sums: HashMap<String, (String, f32)> = HashMap::new();
-    let mul = if factor > 0.0 { factor } else { 1.0 };
+    // Native TEinkauf clamps Factor to [0, 10000] (falling back to 1.0) and unrolls recipes _/X/Y
+    let mul = if factor.is_finite() && factor >= 0.0 && factor <= 10000.0 { factor } else { 1.0 };
     for p in &paths {
-        for it in parse_diet_epl(&PathBuf::from(p), &st.by_code, &st.foods)? {
-            let e = sums.entry(it.code).or_insert_with(|| (it.name, 0.0));
+        let raw_items = parse_diet_epl(&PathBuf::from(p), &st.by_code, &st.foods)?;
+        for it in unroll_recipe_items(&raw_items, &st.recipes) {
+            let entry_name = st
+                .by_code
+                .get(&it.code)
+                .map(|&i| st.foods[i].name.clone())
+                .unwrap_or(it.name);
+            let e = sums.entry(it.code).or_insert_with(|| (entry_name, 0.0));
             e.1 += it.grams * mul;
         }
     }
-    let mut out: Vec<DietItem> = sums.into_iter().map(|(code, (name, grams))| DietItem { meal: String::new(), grams, code, name }).collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    let mut out: Vec<DietItem> = sums
+        .into_iter()
+        .map(|(code, (name, grams))| DietItem {
+            meal: code.chars().take(1).collect::<String>().to_ascii_uppercase(),
+            grams: grams.round(),
+            code,
+            name,
+        })
+        .collect();
+    out.sort_by(|a, b| a.meal.cmp(&b.meal).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
@@ -894,12 +1072,43 @@ fn save_anthro_children_cmd(children: Vec<AnthroChild>, state: State<Mutex<AppSt
 }
 
 #[tauri::command]
-fn compute_anthro_cmd(sex: String, age_days: f32, weight_kg: f32, height_cm: f32, state: State<Mutex<AppState>>) -> Result<AnthroResult, String> {
+fn compute_anthro_cmd(
+    sex: String,
+    age_days: f32,
+    weight_kg: f32,
+    height_cm: f32,
+    edema: Option<bool>,
+    measured_as: Option<String>,
+    use_nchs: Option<bool>,
+    state: State<Mutex<AppState>>,
+) -> Result<AnthroResult, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    if st.lms.len() < 1604 {
+    if st.lms.len() < 1604 && st.who2005.len() < 13546 && !use_nchs.unwrap_or(false) {
         return Err("ant_new.dat LMS reference table not loaded".into());
     }
-    Ok(compute_anthro_metrics(&st.lms, &sex, age_days, weight_kg, height_cm))
+    let who = if st.who2005.len() >= 13546 { Some(st.who2005.as_slice()) } else { None };
+    Ok(compute_anthro_metrics_with_opts(
+        &st.lms,
+        who,
+        &sex,
+        age_days,
+        weight_kg,
+        height_cm,
+        edema.unwrap_or(false),
+        measured_as.as_deref(),
+        use_nchs.unwrap_or(false),
+    ))
+}
+
+#[tauri::command]
+fn get_anthro_curves_cmd(
+    sex: String,
+    metric: String,
+    state: State<Mutex<AppState>>,
+) -> Result<Vec<AnthroCurvePoint>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let who = if st.who2005.len() >= 13546 { Some(st.who2005.as_slice()) } else { None };
+    Ok(compute_anthro_curve_series(&st.lms, who, &sex, &metric))
 }
 
 fn main() {
@@ -919,14 +1128,16 @@ fn main() {
             recipes: HashMap::new(),
             retention: Vec::new(),
             lms: Vec::new(),
+            who2005: Vec::new(),
         }))
         .invoke_handler(tauri::generate_handler![
             load_dataset,
             search_foods_advanced_cmd,
             import_epl_grid,
             save_epl_grid,
-            save_csv,
             write_and_open_rtf,
+            write_and_open_tsv,
+            save_cp1252_file,
             list_template_dots,
             compute_workspace,
             compute_energy_req,
@@ -954,7 +1165,8 @@ fn main() {
             import_previous_version_cmd,
             load_anthro_children_cmd,
             save_anthro_children_cmd,
-            compute_anthro_cmd
+            compute_anthro_cmd,
+            get_anthro_curves_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

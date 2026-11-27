@@ -429,7 +429,7 @@ export function renderAnalysisPanel() {
     const div = document.createElement("div");
     div.className = "analysis-item";
     if (state.displayMode === "AN") {
-      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "   -";
+      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "      - %";
       div.innerHTML = `<span>${escHtml(r.name)}</span><span>${escHtml(valTxt)}</span>`;
     } else {
       const extra = hasMacroEnergy && macroPctTag[r.index] != null ? ` (${roundHalfEven(macroPctTag[r.index])}%)` : "";

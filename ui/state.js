@@ -78,11 +78,12 @@ export const state = {
   clipboardRows: [],
 
   displayMode: "TA",
-  recFile: "dge2000.rcd",
+  recFile: "dge.rcd",
   recGroupIndex: 0,
   days: 1,
   kcal: true,
-  use123058: false,
+  use123058: true,
+  userTouchedPrefs: false,
   targetEnergyKcal: null,
   ffqMode: false,
   showCodeCol: false,
@@ -103,12 +104,15 @@ export const state = {
   },
   printoutPath: "noname.rtf",
   printoutTemplate: "template.dot",
+  printWithDiagram: false,
 
   meta: [],
   nutrientStats: [],
   groups: [],
   recFiles: {},
   presets: [],
+  defaultPresets: [],
+  savedPresets: null,
   headings: ["BREAKFAST", "1. BREAK", "LUNCH", "2. BREAK", "DINNER", "IN BETWEEN"],
   activities: [],
   portionUnits: [],
@@ -126,17 +130,28 @@ export function loadPrefs() {
     if (!raw) return;
     const p = JSON.parse(raw);
     if (p.dataDir) state.dataDir = p.dataDir;
+    if (p.recFile) state.recFile = p.recFile;
     if (Array.isArray(p.recentFiles)) state.recentFiles = p.recentFiles.slice(0, 4);
     if (typeof p.kcal === "boolean") state.kcal = p.kcal;
     if (typeof p.use123058 === "boolean") state.use123058 = p.use123058;
+    if (typeof p.userTouchedPrefs === "boolean") state.userTouchedPrefs = p.userTouchedPrefs;
     if (typeof p.showPortionCol === "boolean") state.showPortionCol = p.showPortionCol;
-    if (Array.isArray(p.displayIndices) && p.displayIndices.length) state.displayIndices = p.displayIndices;
+    if (Array.isArray(p.displayIndices) && p.displayIndices.length) {
+      const uniq = [];
+      for (const x of p.displayIndices) if (Number.isInteger(x) && !uniq.includes(x)) uniq.push(x);
+      state.displayIndices = uniq.includes(0) ? [0, ...uniq.filter((x) => x !== 0)] : [0, ...uniq];
+    }
+    if (Array.isArray(p.presets) && p.presets.length) {
+      state.savedPresets = p.presets;
+      if (!state.presets.length) state.presets = p.presets.map((x) => ({ name: x.name, indices: [...(x.indices || [])] }));
+    }
     if (Array.isArray(p.printNutrientIndices) && p.printNutrientIndices.length === 2) {
       state.printNutrientIndices = p.printNutrientIndices;
     }
     if (p.colWidths && typeof p.colWidths === "object") state.colWidths = p.colWidths;
     if (p.printoutPath) state.printoutPath = p.printoutPath;
     if (p.printoutTemplate) state.printoutTemplate = p.printoutTemplate;
+    if (typeof p.printWithDiagram === "boolean") state.printWithDiagram = p.printWithDiagram;
     if (p.energyProfile) {
       Object.assign(state.energyProfile, p.energyProfile);
       // Migrate earlier placeholder choices/zero minutes to native TEnergy defaults
@@ -157,15 +172,19 @@ export function savePrefs() {
       "nsm1_prefs",
       JSON.stringify({
         dataDir: state.dataDir,
+        recFile: state.recFile,
         recentFiles: state.recentFiles.slice(0, 4),
         kcal: state.kcal,
         use123058: state.use123058,
+        userTouchedPrefs: state.userTouchedPrefs,
         showPortionCol: state.showPortionCol,
         displayIndices: state.displayIndices,
+        presets: state.presets,
         printNutrientIndices: state.printNutrientIndices,
         colWidths: state.colWidths,
         printoutPath: state.printoutPath,
         printoutTemplate: state.printoutTemplate,
+        printWithDiagram: state.printWithDiagram,
         energyProfile: state.energyProfile,
       })
     );

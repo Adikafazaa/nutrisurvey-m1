@@ -78,7 +78,7 @@ pub struct FoodRecord {
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
     #[serde(default)]
-    pub kitchen_waste: u8,
+    pub kitchen_waste: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,7 +185,8 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
                 portions.push(PortionOption { label, grams: g });
             }
         }
-        let kitchen_waste = rec[0x483];
+        let raw_waste = read_f32_le(rec, 0x47E);
+        let kitchen_waste = if raw_waste.is_finite() && raw_waste > 0.0 { raw_waste } else { 0.0 };
         foods.push(FoodRecord {
             code,
             name,
@@ -778,7 +779,7 @@ pub fn analyze_meal(
     rec_group: Option<&RecGroup>,
     indices: &[usize],
     kcal: bool,
-    days: u32,
+    _days: u32,
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
 ) -> PlanAnalysis {
@@ -791,7 +792,7 @@ pub fn analyze_meal(
             rec_group,
             indices,
             kcal,
-            days,
+            1,
             use_12_30_58,
             target_energy_kcal,
         );
@@ -817,6 +818,7 @@ pub fn analyze_meal(
     } else {
         Vec::new()
     };
+    // Native TMain__Zwischenanalyse sums the selected meal block without dividing by days.
     analyze_plan_with_indices(
         &meal_items,
         foods_by_code,
@@ -825,7 +827,7 @@ pub fn analyze_meal(
         rec_group,
         indices,
         kcal,
-        days,
+        1,
         use_12_30_58,
         target_energy_kcal,
     )
@@ -843,13 +845,14 @@ pub fn analyze_single_food(
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
 ) -> PlanAnalysis {
+    // Native FormActivate (FA/EA, 0x55a8c0) displays raw bls.dat nutrient values per 100 g.
     let item = rows
         .get(active_row)
         .filter(|r| r.kind == GridRowKind::Food && !r.code.is_empty())
         .map(|r| {
             vec![DietItem {
                 meal: r.meal.clone(),
-                grams: r.grams,
+                grams: 100.0,
                 code: r.code.clone(),
                 name: r.name.clone(),
             }]
@@ -975,7 +978,7 @@ pub struct FoodSearchHit {
     pub extra_values: Vec<Option<f32>>,
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
-    pub kitchen_waste: u8,
+    pub kitchen_waste: f32,
     pub sort_score: f32,
 }
 
@@ -1148,6 +1151,8 @@ pub struct RecipeIngredient {
     pub grams: f32,
     pub code: String,
     pub name: String,
+    #[serde(default)]
+    pub notes: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1159,6 +1164,45 @@ pub struct RecipeEntry {
     pub ingredients: Vec<RecipeIngredient>,
     #[serde(default)]
     pub notes: String,
+}
+
+pub fn unroll_recipe_items(
+    items: &[DietItem],
+    recipes: &HashMap<String, RecipeEntry>,
+) -> Vec<DietItem> {
+    fn expand(
+        item: &DietItem,
+        recipes: &HashMap<String, RecipeEntry>,
+        depth: u8,
+        out: &mut Vec<DietItem>,
+    ) {
+        let pfx = item.code.chars().next().unwrap_or_default().to_ascii_uppercase();
+        if depth < 8 && matches!(pfx, '_' | 'X' | 'Y') {
+            if let Some(rec) = recipes.get(item.code.trim()) {
+                let raw_sum: f32 = rec.ingredients.iter().map(|i| i.grams.max(0.0)).sum();
+                let denom = if rec.yield_grams > 0.0 { rec.yield_grams } else { raw_sum };
+                if denom > 0.0 && !rec.ingredients.is_empty() {
+                    let scale = item.grams / denom;
+                    for ing in &rec.ingredients {
+                        let sub = DietItem {
+                            meal: item.meal.clone(),
+                            grams: ing.grams * scale,
+                            code: ing.code.clone(),
+                            name: ing.name.clone(),
+                        };
+                        expand(&sub, recipes, depth + 1, out);
+                    }
+                    return;
+                }
+            }
+        }
+        out.push(item.clone());
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for it in items {
+        expand(it, recipes, 0, &mut out);
+    }
+    out
 }
 
 pub fn parse_rezepte(path: &Path) -> Result<HashMap<String, RecipeEntry>, String> {
@@ -1188,6 +1232,7 @@ pub fn parse_rezepte(path: &Path) -> Result<HashMap<String, RecipeEntry>, String
             let grams = cols[0].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
             let code = cols[1].trim().to_string();
             let name = cols[2].trim().to_string();
+            let notes = cols.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
             if cur.is_none() {
                 cur = Some(RecipeEntry {
                     code,
@@ -1197,7 +1242,7 @@ pub fn parse_rezepte(path: &Path) -> Result<HashMap<String, RecipeEntry>, String
                     notes: String::new(),
                 });
             } else if let Some(entry) = cur.as_mut() {
-                entry.ingredients.push(RecipeIngredient { grams, code, name });
+                entry.ingredients.push(RecipeIngredient { grams, code, name, notes });
             }
         } else if let Some(entry) = cur.as_mut() {
             if t != "0" {
@@ -1472,8 +1517,9 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
             let ucode = rev_units.get(&opt.label.trim().to_lowercase()).copied().unwrap_or(102);
             rec[0x476 + p] = ucode;
         }
+        rec[0x47E..0x482].copy_from_slice(&f.kitchen_waste.to_le_bytes());
         rec[0x482] = if f.code.starts_with('_') { b'_' } else { b'B' };
-        rec[0x483] = f.kitchen_waste;
+        rec[0x483] = 0;
         buf.extend_from_slice(&rec);
     }
     fs::write(path, buf).map_err(|e| format!("Failed saving bls.dat: {e}"))
@@ -1557,6 +1603,9 @@ pub fn compute_recipe_nutrients(
         }
     }
     for k in 0..NUM_NUTRIENTS {
+        if k == 1 {
+            continue;
+        }
         if !seen[k] {
             out[k] = -1.16955e-7;
         } else {
@@ -1564,6 +1613,13 @@ pub fn compute_recipe_nutrients(
             out[k] = (out[k] * rf) / yr;
         }
     }
+    // Native TRezepte (0x50b8df..0x50b937): Water derived from mass balance over solid/volatile macronutrients + KPON
+    let dry_mass: f32 = [2, 3, 4, 5, 6, 7, 8, 54]
+        .iter()
+        .filter(|&&idx| seen[idx] && out[idx] > 0.0)
+        .map(|&idx| out[idx])
+        .sum();
+    out[1] = (100.0 - dry_mass).max(0.0);
     out
 }
 
@@ -1577,7 +1633,11 @@ pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> 
         let header_g = if rec.yield_grams > 0.0 { rec.yield_grams } else { raw_sum };
         out.push_str(&format!("{:.0}\t{}\t{}\r\nZusammensetzung:\r\n", header_g, rec.code, rec.name));
         for ing in &rec.ingredients {
-            out.push_str(&format!("{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name));
+            if ing.notes.trim().is_empty() {
+                out.push_str(&format!("{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name));
+            } else {
+                out.push_str(&format!("{}\t{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name, ing.notes.trim()));
+            }
         }
         out.push_str("0\r\n");
         if !rec.notes.trim().is_empty() {
@@ -1590,12 +1650,34 @@ pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> 
     fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving rezepte.dat: {e}"))
 }
 
-pub fn export_foods_txt(path: &Path, foods: &[FoodRecord]) -> Result<(), String> {
-    let mut out = String::new();
+pub fn export_foods_txt(path: &Path, foods: &[FoodRecord], meta: &[NutrientMeta]) -> Result<(), String> {
+    let mut out = String::from("Tabulated listing of all foods\r\n\r\n");
+    let nut_headers: Vec<String> = (0..NUM_NUTRIENTS)
+        .map(|k| {
+            if k == 0 {
+                "kJ".to_string()
+            } else {
+                meta.get(k).map(|m| m.short_name.clone()).unwrap_or_else(|| format!("N{k}"))
+            }
+        })
+        .collect();
+    out.push_str(&format!(
+        "Code\tFood\tStandard portion:\t{}\tKitchen waste\tSynonyms\r\n",
+        nut_headers.join("\t")
+    ));
     for f in foods {
         let n_str: Vec<String> = f.nutrients.iter().map(|v| if *v < 0.0 { String::new() } else { format!("{v}") }).collect();
         let p_str: Vec<String> = f.portions.iter().map(|p| format!("{}\t{}", p.label, p.grams)).collect();
-        out.push_str(&format!("{}\t{}\t{}\t{}\t{}\r\n", f.code, f.name, f.default_portion_g, n_str.join("\t"), p_str.join("\t")));
+        let p_suffix = if p_str.is_empty() { String::new() } else { format!("\t{}", p_str.join("\t")) };
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}{}\r\n",
+            f.code,
+            f.name,
+            f.default_portion_g,
+            n_str.join("\t"),
+            f.kitchen_waste,
+            p_suffix
+        ));
     }
     fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed exporting lebensmittel.txt: {e}"))
 }
@@ -1606,7 +1688,7 @@ pub fn import_foods_txt(path: &Path) -> Result<Vec<FoodRecord>, String> {
     let mut imported = Vec::new();
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() < 4 || cols[0].trim().is_empty() {
+        if cols.len() < 4 || cols[0].trim().is_empty() || cols[0].trim().eq_ignore_ascii_case("Code") {
             continue;
         }
         let code = cols[0].trim().to_string();
@@ -1618,13 +1700,18 @@ pub fn import_foods_txt(path: &Path) -> Result<Vec<FoodRecord>, String> {
                 nutrients[k] = v;
             }
         }
+        let kitchen_waste = cols
+            .get(3 + NUM_NUTRIENTS)
+            .and_then(|s| s.trim().replace(',', ".").parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0);
         imported.push(FoodRecord {
             code,
             name,
             nutrients,
             default_portion_g: def_g,
             portions: Vec::new(),
-            kitchen_waste: 0,
+            kitchen_waste,
         });
     }
     Ok(imported)
@@ -1733,6 +1820,19 @@ pub fn parse_anthro_children(path: &Path) -> Result<Vec<AnthroChild>, String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading anthro_data.dat: {e}"))?;
     let text = decode_cp1252(&raw);
     let blocks: Vec<&str> = text.split('¥').collect();
+    let is_mdy = blocks
+        .first()
+        .and_then(|hdr| hdr.lines().next())
+        .map(|l| l.trim().eq_ignore_ascii_case("mdy"))
+        .unwrap_or(false);
+    let norm_date = |s: &str| -> String {
+        if !is_mdy {
+            return s.to_string();
+        }
+        let sep = if s.contains('/') { '/' } else if s.contains('.') { '.' } else { return s.to_string(); };
+        let p: Vec<&str> = s.split(sep).collect();
+        if p.len() == 3 { format!("{}{}{}{}{}", p[1], sep, p[0], sep, p[2]) } else { s.to_string() }
+    };
     let mut out = Vec::new();
     for blk in blocks.iter().skip(1) {
         let ls: Vec<&str> = blk.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -1745,13 +1845,13 @@ pub fn parse_anthro_children(path: &Path) -> Result<Vec<AnthroChild>, String> {
             if cols.len() >= 3 {
                 let w = cols[1].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
                 let h = cols[2].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
-                visits.push(AnthroVisit { date: cols[0].trim().to_string(), weight_kg: w, height_cm: h });
+                visits.push(AnthroVisit { date: norm_date(cols[0].trim()), weight_kg: w, height_cm: h });
             }
         }
         out.push(AnthroChild {
             name: ls[0].to_string(),
             sex: ls[1].to_string(),
-            birthdate: ls[2].to_string(),
+            birthdate: norm_date(ls[2]),
             info: ls.get(3).map(|s| (*s).to_string()).unwrap_or_default(),
             visits,
         });
@@ -1779,6 +1879,13 @@ pub struct LmsRow {
     pub s: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct WhoLmsRow {
+    pub l: f64,
+    pub m: f64,
+    pub s: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnthroResult {
@@ -1794,6 +1901,7 @@ pub struct AnthroResult {
     pub w_pct: Option<f32>,
     pub h_pct: Option<f32>,
     pub wh_pct: Option<f32>,
+    pub bmiz_pct: Option<f32>,
 }
 
 pub fn parse_ant_new(path: &Path) -> Result<Vec<LmsRow>, String> {
@@ -1812,6 +1920,49 @@ pub fn parse_ant_new(path: &Path) -> Result<Vec<LmsRow>, String> {
         .collect())
 }
 
+pub fn parse_anthro_who2005(path: &Path) -> Result<Vec<WhoLmsRow>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let data = fs::read(path).map_err(|e| format!("Failed reading anthro_who2005.dat: {e}"))?;
+    if data.len() < 13546 * 24 {
+        return Err(format!("Unexpected anthro_who2005.dat size: {}", data.len()));
+    }
+    Ok(data[..13546 * 24]
+        .chunks_exact(24)
+        .map(|c| WhoLmsRow {
+            l: f64::from_le_bytes(c[0..8].try_into().unwrap()),
+            m: f64::from_le_bytes(c[8..16].try_into().unwrap()),
+            s: f64::from_le_bytes(c[16..24].try_into().unwrap()),
+        })
+        .collect())
+}
+
+fn lms_z_and_pct_med(l: f64, m: f64, s: f64, val: f64, sd23_extrap: bool) -> Option<(f32, f32)> {
+    if m <= 0.0 || s <= 0.0 || val <= 0.0 {
+        return None;
+    }
+    let sd_val = |z: f64| -> f64 {
+        if l.abs() < 1e-5 { m * (s * z).exp() } else { m * (1.0 + l * s * z).powf(1.0 / l) }
+    };
+    let mut z = if l.abs() < 1e-5 { (val / m).ln() / s } else { ((val / m).powf(l) - 1.0) / (l * s) };
+    // WHO 2006/2007 restricted SD23/SD3 linear extrapolation for |z| > 3 (0x492544..0x493361)
+    if sd23_extrap && z < -3.0 {
+        let sd3n = sd_val(-3.0);
+        let sd2n = sd_val(-2.0);
+        if (sd2n - sd3n).abs() > 1e-9 {
+            z = -3.0 - (sd3n - val) / (sd2n - sd3n);
+        }
+    } else if sd23_extrap && z > 3.0 {
+        let sd2p = sd_val(2.0);
+        let sd3p = sd_val(3.0);
+        if (sd3p - sd2p).abs() > 1e-9 {
+            z = 3.0 + (val - sd3p) / (sd3p - sd2p);
+        }
+    }
+    Some((z as f32, ((val / m) * 100.0) as f32))
+}
+
 fn lms_interp_z(slice: &[LmsRow], x: f32, val: f32) -> Option<(f32, f32)> {
     if slice.is_empty() || val <= 0.0 || x < slice[0].x || x > slice.last()?.x {
         return None;
@@ -1828,11 +1979,132 @@ fn lms_interp_z(slice: &[LmsRow], x: f32, val: f32) -> Option<(f32, f32)> {
         let t = if (b.x - a.x).abs() > 1e-6 { (x - a.x) / (b.x - a.x) } else { 0.0 };
         (a.l + (b.l - a.l) * t, a.m + (b.m - a.m) * t, a.s + (b.s - a.s) * t)
     };
-    if m <= 0.0 || s <= 0.0 {
+    lms_z_and_pct_med(l as f64, m as f64, s as f64, val as f64, true)
+}
+
+fn who2005_day(who: &[WhoLmsRow], base: usize, day: usize, val: f64) -> Option<(f32, f32)> {
+    let r = who.get(base + day)?;
+    lms_z_and_pct_med(r.l, r.m, r.s, val, true)
+}
+
+fn who2005_wh(who: &[WhoLmsRow], base: usize, h_min: f64, count: usize, h_cm: f64, wt_kg: f64) -> Option<(f32, f32)> {
+    let h_max = h_min + ((count - 1) as f64) * 0.1;
+    if h_cm < h_min || h_cm > h_max {
         return None;
     }
-    let z = if l.abs() < 1e-5 { (val / m).ln() / s } else { ((val / m).powf(l) - 1.0) / (l * s) };
-    Some((z, (val / m) * 100.0))
+    let pos_f = (h_cm - h_min) * 10.0;
+    let idx = (pos_f.floor() as usize).min(count - 1);
+    let a = who.get(base + idx)?;
+    let (l, m, s) = if idx + 1 < count {
+        let b = &who[base + idx + 1];
+        let t = pos_f - (idx as f64);
+        (a.l + (b.l - a.l) * t, a.m + (b.m - a.m) * t, a.s + (b.s - a.s) * t)
+    } else {
+        (a.l, a.m, a.s)
+    };
+    lms_z_and_pct_med(l, m, s, wt_kg, true)
+}
+
+const NCHS_WAZ_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (0.0, 6.0, 0.0, [2.4974, 0.4620560000000003, 0.048112500000000225, -0.004588900000000192], [3.26804, 1.0879500000000004, -0.06776569999999982, 0.0022656999999997782], [4.20915, 1.4591000000000005, -0.12421199999999999, 0.005466999999999815]),
+    (6.0, 18.0, 6.0, [6.01058, 0.5438, -0.034488500000000144, 0.0009736000000001669], [7.84554, 0.5194499999999987, -0.026984000000000563, 0.0007380000000004235], [9.67299, 0.5589890000000004, -0.025806700000000404, 0.0006444999999999368]),
+    (18.0, 24.0, 18.0, [9.25227, 0.1366840000000004, 0.0005620999999997878, -2.360000000016053e-05], [11.4685, 0.1906549999999987, -0.00041550000000079024, -1.3399999999386125e-05], [13.7784, 0.21804299999999888, -0.002605400000000202, 0.00010680000000018453]),
+    (24.0, 96.0, 24.0, [10.2271, 0.11060500000000051, 0.0005027000000001891, -3.600000000325565e-06], [12.3424, 0.20244499999999999, -0.0011641000000004453, 1.1800000000228295e-05], [15.4874, 0.21998600000000104, -0.0008412999999993787, 1.8999999999399126e-05]),
+    (96.0, 156.0, 96.0, [19.4677, 0.12761899999999868, -0.00026640000000099917, 2.3400000000487847e-05], [25.2964, 0.21867599999999854, 0.0013895000000019309, 7.09999999948252e-06], [34.0501, 0.39404799999999557, 0.0032587999999975636, -1.6399999997436982e-05]),
+    (156.0, 204.0, 156.0, [31.2284, 0.3487800000000014, 0.003952399999999301, -6.750000000010914e-05], [44.9515, 0.4620320000000054, 0.002666400000002511, -6.300000000199664e-05], [65.8807, 0.6079040000000072, 0.0003054000000020096, -3.780000000356646e-05]),
+    (204.0, 216.0, 204.0, [49.6166, 0.2619859999999979, -0.005760600000002114, 3.340000000188562e-05], [66.3061, 0.28261000000001246, -0.0064043999999938706, 6.199999999267902e-05], [91.5854, 0.3760780000000139, -0.005135100000003945, -1.780000000195514e-05]),
+];
+const NCHS_WAZ_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (0.0, 6.0, 0.0, [2.30235, 0.5457150000000001, 0.013116099999999964, -0.0022140000000000124], [3.22751, 0.7688169999999998, -0.012413000000000007, -0.0008574999999998815], [3.91945, 1.1542600000000007, -0.06357329999999939, 0.0017657999999995215]),
+    (6.0, 18.0, 6.0, [5.57059, 0.46399400000000046, -0.026736299999999602, 0.0007729999999996906], [7.20834, 0.5272559999999995, -0.02784709999999979, 0.0007521999999999807], [8.93781, 0.582091999999999, -0.0317886000000005, 0.0009303000000005687]),
+    (18.0, 24.0, 18.0, [8.62425, 0.15626100000000184, 0.0010919000000004786, -8.980000000076889e-05], [10.8252, 0.18387499999999957, -0.0007680000000007681, 7.100000000370699e-06], [12.9529, 0.2210490000000019, 0.0017016999999999172, -9.070000000062824e-05]),
+    (24.0, 84.0, 24.0, [9.58878, 0.16216799999999973, -0.0015879000000005306, 1.4200000000445337e-05], [11.7963, 0.2196619999999987, -0.0026279000000002384, 2.9300000000453963e-05], [14.4385, 0.3228349999999998, -0.00438369999999999, 5.400000000014652e-05]),
+    (84.0, 144.0, 84.0, [16.6639, 0.12469099999999973, 0.0009632000000010521, 3.099999999515527e-06], [21.8409, 0.2205780000000009, 0.0026431000000002314, -1.4200000000149279e-05], [29.6945, 0.3801520000000007, 0.005338900000001701, -4.490000000068051e-05]),
+    (144.0, 192.0, 144.0, [28.2771, 0.27348500000000264, 0.0015166999999998154, -3.700000000073089e-05], [41.5319, 0.3848079999999925, 9.399999999715192e-05, -3.919999999624224e-05], [62.0215, 0.5357089999999983, -0.002746299999998314, -2.0600000000333314e-05]),
+    (192.0, 216.0, 192.0, [40.8042, 0.16317300000000046, -0.003814800000000673, 3.1599999999798456e-05], [55.8876, 0.12310100000000428, -0.005546199999997725, 7.01999999973187e-05], [79.128, 0.12955800000000295, -0.005715199999997367, 6.4899999998147e-05]),
+];
+const NCHS_HAZ_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (0.0, 9.0, 0.0, [46.1824, 4.01257, -0.2554489999999987, 0.007899699999999399], [50.4849, 4.38154999999999, -0.3120880000000028, 0.010551400000004207], [54.7862, 4.752199999999999, -0.3688450000000003, 0.01320419999999937]),
+    (9.0, 24.0, 9.0, [67.363, 1.3341000000000183, -0.042158299999996984, 0.0010157999999928318], [72.3318, 1.3279700000000005, -0.027198999999995976, 0.0004484999999974093], [77.3055, 1.3216300000000014, -0.012330399999996189, -0.00011370000000236284]),
+    (24.0, 138.0, 24.0, [79.6017, 0.7250049999999936, -0.0039455999999944424, 1.4899999998855643e-05], [85.5931, 0.8377950000000046, -0.005337900000000673, 2.339999999871149e-05], [91.5767, 0.9508950000000004, -0.006733499999995729, 3.189999999856733e-05]),
+    (138.0, 168.0, 138.0, [133.056, 0.40648499999997983, 0.0011515999999858195, 2.720000001469695e-05], [146.374, 0.5324320000000095, 0.002659300000004805, -5.990000000603383e-05], [159.692, 0.6583320000000062, 0.004167099999989432, -0.00014709999999714304]),
+    (168.0, 204.0, 168.0, [147.022, 0.5490839999999745, 0.00360169999999016, -0.00016259999999116795], [163.122, 0.5301310000000257, -0.0027359999999987394, -5.230000000722157e-05], [179.222, 0.5113160000000031, -0.009067700000002787, 5.779999999807236e-05]),
+    (204.0, 216.0, 204.0, [163.87, 0.17616100000003124, -0.013960599999990109, 0.00025739999998582636], [176.222, 0.1299240000000026, -0.008380799999997635, 0.00014339999999890551], [188.574, 0.08311100000000238, -0.002826900000002297, 3.829999999993561e-05]),
+];
+const NCHS_HAZ_W_LO: &[(f32, f32, f32, [f64; 4])] = &[
+    (0.0, 9.0, 0.0, [45.7829, 3.6732300000000087, -0.23721199999999953, 0.007793299999998264]),
+    (9.0, 24.0, 9.0, [65.3091, 1.297190000000003, -0.02679220000000271, 0.00046600000000059555]),
+    (24.0, 60.0, 24.0, [78.4609, 0.7699690000000009, -0.0057907000000057, 2.990000000361685e-05]),
+    (60.0, 132.0, 60.0, [100.071, 0.46936999999998835, -0.0025593000000014854, 2.980000000244824e-05]),
+    (132.0, 156.0, 132.0, [131.726, 0.5644900000000254, 0.003880400000014106, -0.0002117000000131005]),
+    (156.0, 192.0, 156.0, [144.582, 0.3848790000000027, -0.011364200000002711, 0.000132299999999456]),
+    (192.0, 216.0, 192.0, [149.882, 0.0810577999999964, 0.002924699999994118, -7.379999999557185e-05]),
+];
+const NCHS_HAZ_W_MED: &[(f32, f32, f32, [f64; 4])] = &[
+    (0.0, 9.0, 0.0, [49.8644, 3.937459999999998, -0.26299900000000065, 0.008847800000001627]),
+    (9.0, 24.0, 9.0, [70.4487, 1.3534999999999993, -0.024108600000005254, 0.0003396000000014017]),
+    (23.99, 54.0, 24.0, [84.4872, 0.8773850000000133, -0.008541899999997327, 7.269999999455952e-05]),
+    (54.0, 132.0, 54.0, [105.083, 0.5610609999999786, -0.0020022000000068374, 1.7100000010354204e-05]),
+    (132.0, 156.0, 132.0, [144.783, 0.5609609999999966, 0.0020009000000129618, -0.00016420000000512877]),
+    (156.0, 192.0, 156.0, [157.128, 0.3731999999999971, -0.009824299999991126, 9.819999999649554e-05]),
+    (192.0, 216.0, 192.0, [162.413, 0.04771049999997009, 0.0007828999999901498, -2.1799999989487635e-05]),
+];
+const NCHS_HAZ_W_HI: &[(f32, f32, f32, [f64; 4])] = &[
+    (0.0, 9.0, 0.0, [53.9292, 4.2110199999999915, -0.2900550000000024, 0.009953700000002877]),
+    (9.0, 24.0, 9.0, [75.5903, 1.4088000000000065, -0.02130409999999472, 0.0002100999999967712]),
+    (23.99, 54.0, 24.0, [90.5784, 0.973526000000021, -0.010837199999997438, 0.00010999999999228294]),
+    (54.0, 132.0, 54.0, [112.999, 0.6201690000000065, -0.0009412999999938165, 4.599999994544153e-06]),
+    (132.0, 156.0, 132.0, [157.837, 0.5576000000000269, 0.00013920000000666732, -0.00011740000001244273]),
+    (156.0, 192.0, 156.0, [169.676, 0.36140100000001024, -0.008314100000006874, 6.490000000288394e-05]),
+    (192.0, 216.0, 192.0, [174.939, 0.015084999999980179, -0.001305800000011459, 2.6900000013559595e-05]),
+];
+const NCHS_WHZ_STAND_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (55.0, 85.0, 55.0, [3.03896, 0.2760980000000002, -0.0022693000000000296, 2.0099999999967366e-05], [4.30208, 0.36466699999999985, -0.006294500000000092, 8.359999999996148e-05], [6.58206, 0.36397000000000085, -0.006098599999999621, 8.84999999996398e-05]),
+    (85.0, 108.0, 85.0, [9.82301, 0.19428599999999996, -0.0004577999999995086, 5.379999999988172e-05], [11.8341, 0.21270200000000017, 0.0012290000000003687, 2.019999999980371e-05], [14.4026, 0.23707199999999862, 0.0018686999999992793, 2.690000000082904e-05]),
+    (108.0, 137.001, 108.0, [14.7037, 0.25857300000000044, 0.00325289999999967, 1.690000000002338e-05], [17.6216, 0.3012219999999992, 0.0026197000000003356, 0.00012129999999999086], [21.1715, 0.36577199999999915, 0.0037269999999978154, 0.000332200000001374]),
+];
+const NCHS_WHZ_STAND_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (55.0, 80.0, 55.0, [2.88221, 0.31175700000000034, -0.003399899999999789, 3.3299999999828835e-05], [4.3126, 0.3714469999999997, -0.006331199999999981, 8.770000000006088e-05], [6.58687, 0.35263699999999876, -0.0034583000000001363, 2.9300000000453963e-05]),
+    (80.0, 115.0, 80.0, [9.07104, 0.20414399999999885, -0.0009046000000001442, 4.6500000000430454e-05], [11.0122, 0.21933300000000125, 0.00024660000000054083, 3.1299999999253224e-05], [13.6997, 0.23472599999999932, -0.0012580999999993736, 8.900000000000574e-05]),
+    (115.0, 145.001, 115.0, [17.1038, 0.3118930000000007, 0.00398309999999924, -2.7699999999815834e-05], [20.3336, 0.3516850000000004, 0.003534900000001784, 0.0001043999999990793], [24.1885, 0.47361999999999976, 0.008083700000000249, 0.00010329999999984334]),
+];
+const NCHS_WHZ_LEN_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (49.0, 72.0, 49.0, [2.50836, 0.06817679999999975, 0.012687099999999951, -0.00025939999999994673], [3.14986, 0.14859199999999947, 0.009476799999999841, -0.00020559999999976894], [4.09354, 0.18896300000000021, 0.008739099999999667, -0.0001933999999998992]),
+    (72.0, 90.0, 72.0, [7.6316, 0.2400939999999999, -0.005212399999999562, 0.00014999999999979843], [9.07905, 0.2582229999999989, -0.004710199999999887, 0.0001330000000002348], [10.709, 0.2839629999999991, -0.004608700000000354, 0.00011320000000036856]),
+    (90.0, 103.001, 90.0, [11.1393, 0.1982519999999992, 0.002887899999999277, -2.0699999999429508e-05], [12.9763, 0.21788500000000077, 0.0024692000000001713, 0.00010439999999967142], [14.9874, 0.22809299999999913, 0.001504800000001083, 0.0001334999999998606]),
+];
+const NCHS_WHZ_LEN_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
+    (49.0, 72.0, 49.0, [2.60988, 0.06300369999999951, 0.011543099999999917, -0.00023159999999985045], [3.29545, 0.10365099999999994, 0.01196369999999991, -0.0002557999999999172], [3.93902, 0.20192600000000058, 0.0074638000000004645, -0.00017820000000042432]),
+    (72.0, 90.0, 72.0, [7.3479, 0.22650299999999968, -0.004434500000000341, 0.0001374000000002873], [8.89598, 0.2480360000000005, -0.005686100000000138, 0.00018129999999979182], [10.3641, 0.26253000000000054, -0.0048288000000002995, 0.0001548000000000845]),
+    (90.0, 101.001, 90.0, [10.7892, 0.20037300000000138, 0.002982799999999841, 8.909999999969405e-05], [12.5756, 0.21953899999999807, 0.004102899999999465, -2.0399999999180334e-05], [14.4278, 0.2391419999999993, 0.0035295000000008514, 0.00013929999999984233]),
+];
+
+fn eval_cubic(dx: f64, c: &[f64; 4]) -> f64 {
+    c[0] + dx * (c[1] + dx * (c[2] + dx * c[3]))
+}
+
+fn eval_nchs1(pieces: &[(f32, f32, f32, [f64; 4])], x: f32) -> Option<f64> {
+    pieces.iter().rfind(|p| x >= p.0 && x < p.1).map(|p| eval_cubic((x - p.2) as f64, &p.3))
+}
+
+fn eval_nchs_z(lo: f64, med: f64, hi: f64, val: f64) -> Option<(f32, f32)> {
+    if med <= 0.0 || val <= 0.0 {
+        return None;
+    }
+    let z = if val <= med {
+        if med <= lo { return None; }
+        (1.8807936 / (med - lo)) * (val - med)
+    } else {
+        if hi <= med { return None; }
+        (1.8807936 / (hi - med)) * (val - med)
+    };
+    Some((z as f32, ((val / med) * 100.0) as f32))
+}
+
+fn eval_nchs3(pieces: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])], x: f32, val: f64) -> Option<(f32, f32)> {
+    let p = pieces.iter().rfind(|p| x >= p.0 && x < p.1)?;
+    let dx = (x - p.2) as f64;
+    eval_nchs_z(eval_cubic(dx, &p.3), eval_cubic(dx, &p.4), eval_cubic(dx, &p.5), val)
 }
 
 fn norm_cdf_pct(z: f32) -> f32 {
@@ -1847,25 +2119,111 @@ fn norm_cdf_pct(z: f32) -> f32 {
 }
 
 pub fn compute_anthro_metrics(lms: &[LmsRow], sex: &str, age_days: f32, weight_kg: f32, height_cm: f32) -> AnthroResult {
-    let is_boy = sex.eq_ignore_ascii_case("m") || sex.eq_ignore_ascii_case("b") || sex.eq_ignore_ascii_case("boy");
-    let bmi = if height_cm > 0.0 { weight_kg / ((height_cm / 100.0).powi(2)) } else { 0.0 };
-    let wfa = if is_boy { &lms[0..241] } else { &lms[241..482] };
-    let hfa = if is_boy { &lms[482..723] } else { &lms[723..964] };
-    let wfl = if is_boy { &lms[964..1023] } else { &lms[1023..1082] };
-    let wfh = if is_boy { &lms[1082..1127] } else { &lms[1127..1172] };
-    let bfa = if is_boy { &lms[1172..1388] } else { &lms[1388..1604] };
+    compute_anthro_metrics_with_opts(lms, None, sex, age_days, weight_kg, height_cm, false, None, false)
+}
 
-    let w_res = lms_interp_z(wfa, age_days, weight_kg);
-    let h_res = lms_interp_z(hfa, age_days, height_cm);
-    let wh_res = if age_days < 730.5 {
-        lms_interp_z(wfl, height_cm, weight_kg).or_else(|| lms_interp_z(wfh, height_cm, weight_kg))
-    } else {
-        lms_interp_z(wfh, height_cm, weight_kg).or_else(|| lms_interp_z(wfl, height_cm, weight_kg))
+#[allow(clippy::too_many_arguments)]
+pub fn compute_anthro_metrics_with_opts(
+    lms: &[LmsRow],
+    who2005: Option<&[WhoLmsRow]>,
+    sex: &str,
+    age_days: f32,
+    weight_kg: f32,
+    height_cm: f32,
+    edema: bool,
+    measured_as: Option<&str>,
+    use_nchs: bool,
+) -> AnthroResult {
+    let is_boy = sex.eq_ignore_ascii_case("m") || sex.eq_ignore_ascii_case("b") || sex.eq_ignore_ascii_case("boy");
+    // Length vs standing height +-0.7 cm conversion around 730 days (0x2da) / 87 cm (0x49212a..0x492258)
+    let mut eff_mode = match measured_as.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("l") => 'l',
+        Some("h") => 'h',
+        _ => if age_days < 0.0 {
+            if height_cm >= 87.0 { 'h' } else { 'l' }
+        } else if age_days > 730.0 { 'h' } else { 'l' },
     };
-    let b_res = lms_interp_z(bfa, age_days, bmi);
+    let mut adj_h = height_cm;
+    if adj_h > 0.0 {
+        if eff_mode == 'l' && age_days > 730.0 {
+            adj_h -= 0.7;
+            eff_mode = 'h';
+        } else if eff_mode == 'h' && age_days >= 0.0 && age_days <= 730.0 {
+            adj_h += 0.7;
+            eff_mode = 'l';
+        }
+    }
+    let bmi = if adj_h > 0.0 { weight_kg / ((adj_h / 100.0).powi(2)) } else { 0.0 };
+    let age_months = age_days / 30.4375;
+
+    let (w_res, h_res, wh_res, b_res) = if use_nchs {
+        let valid_age = (0.0..6575.0).contains(&age_days);
+        let wr = if !edema && valid_age && weight_kg > 0.0 {
+            eval_nchs3(if is_boy { NCHS_WAZ_M } else { NCHS_WAZ_W }, age_months, weight_kg as f64)
+        } else { None };
+        let hr = if valid_age && adj_h > 0.0 {
+            if is_boy {
+                eval_nchs3(NCHS_HAZ_M, age_months, adj_h as f64)
+            } else {
+                match (eval_nchs1(NCHS_HAZ_W_LO, age_months), eval_nchs1(NCHS_HAZ_W_MED, age_months), eval_nchs1(NCHS_HAZ_W_HI, age_months)) {
+                    (Some(lo), Some(med), Some(hi)) => eval_nchs_z(lo, med, hi, adj_h as f64),
+                    _ => None,
+                }
+            }
+        } else { None };
+        let whr = if !edema && weight_kg > 0.0 && adj_h > 0.0 {
+            if age_days > 730.0 || (age_days < 0.0 && adj_h >= 85.0) {
+                if is_boy && age_months < 138.0 { eval_nchs3(NCHS_WHZ_STAND_M, adj_h, weight_kg as f64) }
+                else if !is_boy && age_months <= 120.0 { eval_nchs3(NCHS_WHZ_STAND_W, adj_h, weight_kg as f64) }
+                else { None }
+            } else {
+                eval_nchs3(if is_boy { NCHS_WHZ_LEN_M } else { NCHS_WHZ_LEN_W }, adj_h, weight_kg as f64)
+            }
+        } else { None };
+        (wr, hr, whr, None)
+    } else if let Some(who) = who2005.filter(|w| w.len() >= 13546 && (0.0..=1856.0).contains(&age_days)) {
+        let day = age_days.round() as usize;
+        let wr = if !edema && weight_kg > 0.0 {
+            who2005_day(who, if is_boy { 0 } else { 1857 }, day, weight_kg as f64)
+        } else { None };
+        let hr = if adj_h > 0.0 {
+            who2005_day(who, if is_boy { 3714 } else { 5571 }, day, adj_h as f64)
+        } else { None };
+        let whr = if !edema && weight_kg > 0.0 && adj_h > 0.0 {
+            if eff_mode == 'l' {
+                who2005_wh(who, if is_boy { 7428 } else { 8079 }, 45.0, 651, adj_h as f64, weight_kg as f64)
+            } else {
+                who2005_wh(who, if is_boy { 8730 } else { 9281 }, 65.0, 551, adj_h as f64, weight_kg as f64)
+            }
+        } else { None };
+        let br = if !edema && bmi > 0.0 {
+            who2005_day(who, if is_boy { 9832 } else { 11689 }, day, bmi as f64)
+        } else { None };
+        (wr, hr, whr, br)
+    } else if lms.len() >= 1604 {
+        let wfa = if is_boy { &lms[0..241] } else { &lms[241..482] };
+        let hfa = if is_boy { &lms[482..723] } else { &lms[723..964] };
+        let wfl = if is_boy { &lms[964..1023] } else { &lms[1023..1082] };
+        let wfh = if is_boy { &lms[1082..1127] } else { &lms[1127..1172] };
+        let bfa = if is_boy { &lms[1172..1388] } else { &lms[1388..1604] };
+
+        let wr = if !edema { lms_interp_z(wfa, age_days, weight_kg) } else { None };
+        let hr = lms_interp_z(hfa, age_days, adj_h);
+        let whr = if edema {
+            None
+        } else if eff_mode == 'l' {
+            lms_interp_z(wfl, adj_h, weight_kg).or_else(|| lms_interp_z(wfh, adj_h, weight_kg))
+        } else {
+            lms_interp_z(wfh, adj_h, weight_kg).or_else(|| lms_interp_z(wfl, adj_h, weight_kg))
+        };
+        let br = if !edema { lms_interp_z(bfa, age_days, bmi) } else { None };
+        (wr, hr, whr, br)
+    } else {
+        (None, None, None, None)
+    };
 
     AnthroResult {
-        age_months: age_days / 30.4375,
+        age_months,
         bmi,
         waz: w_res.map(|x| x.0),
         haz: h_res.map(|x| x.0),
@@ -1877,7 +2235,162 @@ pub fn compute_anthro_metrics(lms: &[LmsRow], sex: &str, age_days: f32, weight_k
         w_pct: w_res.map(|x| norm_cdf_pct(x.0)),
         h_pct: h_res.map(|x| norm_cdf_pct(x.0)),
         wh_pct: wh_res.map(|x| norm_cdf_pct(x.0)),
+        bmiz_pct: b_res.map(|x| norm_cdf_pct(x.0)),
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EplProfileMeta {
+    pub rec_group_index: Option<usize>,
+    pub name: String,
+    pub energy_input: Option<EnergyInput>,
+}
+
+pub fn parse_epl_rec_and_profile(footer_lines: &[String]) -> EplProfileMeta {
+    let f0 = footer_lines.first().map(String::as_str).unwrap_or("");
+    let bytes = f0.as_bytes();
+    if bytes.first() != Some(&b'a')
+        || !bytes.get(1..3).is_some_and(|s| s.iter().all(|b| *b == b' ' || b.is_ascii_digit()))
+    {
+        return EplProfileMeta { rec_group_index: None, name: String::new(), energy_input: None };
+    }
+    let rec_group_index = f0
+        .get(3..5)
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .and_then(|v| v.checked_sub(1));
+    let mut name = String::new();
+    let energy_input = (|| -> Option<EnergyInput> {
+        let head = f0.split('#').next()?.trim_end();
+        if head.len() < 14 {
+            return None;
+        }
+        let height_cm = head.get(5..8)?.trim().parse::<f32>().ok()?;
+        let weight_kg = head.get(8..11)?.trim().parse::<f32>().ok()?;
+        let age = head.get(11..13)?.trim().parse::<u32>().ok()?;
+        let sex_ch = head.as_bytes()[13].to_ascii_lowercase() as char;
+        if height_cm <= 40.0 || weight_kg <= 5.0 || (sex_ch != 'w' && sex_ch != 'm') {
+            return None;
+        }
+        let mut activity_minutes = vec![0.0_f32; 9];
+        let mut activity_rates = vec![0.0, 2.0, 4.0, 8.0, 15.0, 25.0, 35.0, 45.0, 60.0];
+        let segs: Vec<&str> = f0.split('#').skip(1).collect();
+        for (i, seg) in segs.iter().take(9).enumerate() {
+            if let Some(m) = seg.get(0..4).and_then(|s| s.trim().parse::<f32>().ok()) {
+                activity_minutes[i] = m.max(0.0);
+            }
+            if let Some(r) = seg.get(4..6).and_then(|s| s.trim().parse::<f32>().ok()) {
+                activity_rates[i] = r.max(0.0);
+            }
+        }
+        if let Some(nm) = segs.get(10) {
+            name = nm.trim().to_string();
+        }
+        let min_sum: f32 = activity_minutes.iter().sum();
+        let pal_pct = segs.get(9).and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(100);
+        let pal_index = if min_sum > 0.0 {
+            99
+        } else {
+            match pal_pct {
+                120 => 0,
+                145 => 1,
+                165 => 2,
+                185 => 3,
+                220 => 4,
+                _ => 99,
+            }
+        };
+        Some(EnergyInput {
+            sex: sex_ch.to_string(),
+            age,
+            height_cm,
+            weight_kg,
+            pal_index,
+            activity_rates,
+            activity_minutes,
+        })
+    })();
+    EplProfileMeta { rec_group_index, name, energy_input }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnthroCurvePoint {
+    pub x: f32,
+    pub sd: [f32; 7], // -3, -2, -1, 0(Median), +1, +2, +3 SD
+}
+
+pub fn compute_anthro_curve_series(
+    lms: &[LmsRow],
+    who2005: Option<&[WhoLmsRow]>,
+    sex: &str,
+    metric: &str,
+) -> Vec<AnthroCurvePoint> {
+    let is_boy = sex.eq_ignore_ascii_case("m") || sex.eq_ignore_ascii_case("b") || sex.eq_ignore_ascii_case("boy");
+    let val_from_lms = |l: f64, m: f64, s: f64, z: f64| -> f32 {
+        let v = if l.abs() < 1e-6 {
+            m * (s * z).exp()
+        } else {
+            m * (1.0 + l * s * z).max(1e-6).powf(1.0 / l)
+        };
+        v as f32
+    };
+    let z_levels = [-3.0_f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
+
+    if let Some(who) = who2005.filter(|w| w.len() >= 13546) {
+        if metric == "whz" {
+            let start = if is_boy { 7428 } else { 8079 };
+            let slice = &who[start..start + 651];
+            return (0..slice.len())
+                .step_by(20)
+                .map(|i| {
+                    let r = &slice[i];
+                    let mut sd = [0.0_f32; 7];
+                    for (k, &z) in z_levels.iter().enumerate() {
+                        sd[k] = val_from_lms(r.l, r.m, r.s, z);
+                    }
+                    AnthroCurvePoint { x: 45.0 + i as f32 * 0.1, sd }
+                })
+                .collect();
+        }
+        let start = match metric {
+            "haz" => if is_boy { 3714 } else { 5571 },
+            _ => if is_boy { 0 } else { 1857 },
+        };
+        let slice = &who[start..start + 1857];
+        return (0..slice.len())
+            .step_by(60)
+            .map(|d| {
+                let r = &slice[d];
+                let mut sd = [0.0_f32; 7];
+                for (k, &z) in z_levels.iter().enumerate() {
+                    sd[k] = val_from_lms(r.l, r.m, r.s, z);
+                }
+                AnthroCurvePoint { x: d as f32 / 30.4375, sd }
+            })
+            .collect();
+    }
+
+    if lms.len() < 1604 {
+        return Vec::new();
+    }
+    let (slice, is_height_x) = match metric {
+        "haz" => (if is_boy { &lms[482..723] } else { &lms[723..964] }, false),
+        "whz" => (if is_boy { &lms[964..1023] } else { &lms[1023..1082] }, true),
+        _ => (if is_boy { &lms[0..241] } else { &lms[241..482] }, false),
+    };
+    slice
+        .iter()
+        .step_by(if is_height_x { 2 } else { 6 })
+        .filter(|r| if is_height_x { r.x <= 120.0 } else { r.x <= 1856.0 })
+        .map(|r| {
+            let mut sd = [0.0_f32; 7];
+            for (k, &z) in z_levels.iter().enumerate() {
+                sd[k] = val_from_lms(r.l as f64, r.m as f64, r.s as f64, z);
+            }
+            AnthroCurvePoint { x: if is_height_x { r.x } else { r.x / 30.4375 }, sd }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2011,15 +2524,16 @@ mod tests {
         let expected_e = (f.nutrients[0] / KCAL_FACTOR) * (fr.grams / 100.0);
         assert!((row_vals[first_food_idx].energy.unwrap() - expected_e).abs() < 0.05);
 
-        // FA: active-row entered portion (r.grams), NOT 100 g
+        // FA: raw bls.dat nutrients per 100 g (FormActivate 0x55a8c0), regardless of row grams
         let fa = analyze_single_food(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
-        assert!((fa.rows[0].amount - expected_e).abs() < 0.05);
+        let expected_100 = f.nutrients[0] / KCAL_FACTOR;
+        assert!((fa.rows[0].amount - expected_100).abs() < 0.05);
 
-        // MA: meal block containing first food divided by days
+        // MA: meal block without dividing by days (TMain__Zwischenanalyse)
         let ma = analyze_meal(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, 1, false, None);
         assert!(ma.rows[0].amount > 0.0 && ma.rows[0].amount < 1257.5);
         let ma2 = analyze_meal(&rows, first_food_idx, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, 2, false, None);
-        assert!((ma2.rows[0].amount * 2.0 - ma.rows[0].amount).abs() < 0.05);
+        assert!((ma2.rows[0].amount - ma.rows[0].amount).abs() < 0.05);
 
         // Grid roundtrip preserves food items, portions, and 3-line footer comment
         let mut footer_with_comment = footer.clone();
@@ -2177,7 +2691,7 @@ mod tests {
         let schemes = parse_retention_schemes(&dir.join("Naehrstoff_Erhaltung.dat")).unwrap();
         assert_eq!(schemes.len(), 15);
         assert!((schemes[0].yield_ratio - 0.9).abs() < 0.01);
-        let ing = vec![RecipeIngredient { grams: 100.0, code: foods[0].code.clone(), name: foods[0].name.clone() }];
+        let ing = vec![RecipeIngredient { grams: 100.0, code: foods[0].code.clone(), name: foods[0].name.clone(), notes: String::new() }];
         let nuts = compute_recipe_nutrients(&ing, &by_code, &foods, schemes[0].yield_ratio, &schemes[0].factors);
         assert!(nuts[0] > 0.0);
 
@@ -2257,9 +2771,9 @@ mod tests {
         let a_d1 = analyze_plan(&rows_to_diet_items(&p_rows), &by_code, &foods, &meta, None, true, 1, false, None);
         let a_d3 = analyze_plan(&rows_to_diet_items(&p_rows), &by_code, &foods, &meta, None, true, 3, false, None);
         assert!((a_d3.rows[0].amount * 3.0 - a_d1.rows[0].amount).abs() < 0.05);
-        // FA mode ignores Days
+        // FA mode reports per 100 g regardless of Days or row grams
         let fa_d3 = analyze_single_food(&p_rows, 1, &by_code, &foods, &meta, None, &DEFAULT_DISPLAY_INDICES, true, false, None);
-        assert!((fa_d3.rows[0].amount - a_d1.rows[0].amount).abs() < 0.05);
+        assert!((fa_d3.rows[0].amount - (food.nutrients[0] / KCAL_FACTOR)).abs() < 0.05);
     }
 
     #[test]
@@ -2349,7 +2863,7 @@ mod tests {
         let apple_code = "F110121";
         let apple_e = foods[by_code[apple_code]].nutrients[0];
         let rec_nuts = compute_recipe_nutrients(
-            &[RecipeIngredient { grams: 100.0, code: apple_code.into(), name: "Apple".into() }],
+            &[RecipeIngredient { grams: 100.0, code: apple_code.into(), name: "Apple".into(), notes: String::new() }],
             &by_code, &foods, schemes[0].yield_ratio, &schemes[0].factors,
         );
         assert!((rec_nuts[0] - (apple_e * schemes[0].factors[0] / schemes[0].yield_ratio)).abs() < 0.05);
@@ -2442,5 +2956,46 @@ mod tests {
             activity_minutes: vec![600.0, 0.0, 1200.0], // 1800 min > 1440
         });
         assert!(eo_over.total_kcal.is_finite() && eo_over.activity_kj == (1200.0 / 60.0) * 8.0 * 75.0);
+    }
+
+    #[test]
+    fn scenario8_re_audit_parity_fixes() {
+        let dir = native_dir();
+        if !dir.exists() { return; }
+        let (_meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
+        let mut foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        // 1. Kitchen waste read as f32 LE at 0x47E (not padding byte 0x483)
+        assert!(foods.iter().all(|f| f.kitchen_waste == 0.0));
+        foods[0].kitchen_waste = 12.5;
+        let tmp_w = std::env::temp_dir().join("ns_sc8_waste.dat");
+        save_bls(&tmp_w, &units, &foods[..2]).unwrap();
+        let reloaded = parse_bls(&tmp_w, &units).unwrap();
+        let _ = fs::remove_file(&tmp_w);
+        assert!((reloaded[0].kitchen_waste - 12.5).abs() < 1e-4);
+
+        // 2. Recipe water mass balance: 100 - sum(prot, fat, carb, fiber, minerals, org.acids, alcohol, kpon)
+        let schemes = parse_retention_schemes(&dir.join("Naehrstoff_Erhaltung.dat")).unwrap();
+        let rec_nuts = compute_recipe_nutrients(
+            &[RecipeIngredient { grams: 100.0, code: "B601011".into(), name: "Roll".into(), notes: String::new() }],
+            &by_code, &foods, schemes[0].yield_ratio, &schemes[0].factors,
+        );
+        let dry: f32 = [2, 3, 4, 5, 6, 7, 8, 54].iter().filter(|&&k| rec_nuts[k] > 0.0).map(|&k| rec_nuts[k]).sum();
+        assert!((rec_nuts[1] - (100.0 - dry).max(0.0)).abs() < 1e-3);
+
+        // 3. Anthropometry parity: bmiz_pct, SD23/SD3 extrap, +-0.7 cm, edema suppression, NCHS 1977
+        let lms = parse_ant_new(&dir.join("ant_new.dat")).unwrap();
+        let norm = compute_anthro_metrics_with_opts(&lms, None, "m", 1460.0, 16.6, 100.0, false, None, false);
+        assert!(norm.bmiz_pct.is_some());
+        let extrap = compute_anthro_metrics_with_opts(&lms, None, "m", 1460.0, 45.0, 100.0, false, None, false);
+        assert!(extrap.waz.unwrap() > 3.0);
+        let ed = compute_anthro_metrics_with_opts(&lms, None, "m", 1460.0, 16.6, 100.0, true, None, false);
+        assert!(ed.waz.is_none() && ed.whz.is_none() && ed.bmiz.is_none() && ed.haz.is_some());
+        let len_gt2 = compute_anthro_metrics_with_opts(&lms, None, "m", 800.0, 12.0, 88.0, false, Some("l"), false);
+        let st_gt2 = compute_anthro_metrics_with_opts(&lms, None, "m", 800.0, 12.0, 87.3, false, Some("h"), false);
+        assert!((len_gt2.haz.unwrap() - st_gt2.haz.unwrap()).abs() < 1e-4);
+        let nchs = compute_anthro_metrics_with_opts(&lms, None, "m", 1460.0, 16.6, 100.0, false, None, true);
+        assert!(nchs.waz.is_some() && nchs.haz.is_some() && nchs.whz.is_some() && nchs.waz.unwrap().abs() < 2.0);
     }
 }

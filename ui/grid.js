@@ -130,13 +130,19 @@ export function renderGrid() {
   const lastFixedIdx = cols.reduce((acc, c, i) => (fixedKeys.has(c.key) ? i : acc), 0);
 
   const liveWidths = cols.map((c) => c.width);
+  const syncTableWidth = () => {
+    const tbl = document.getElementById("sheet-grid");
+    if (tbl) tbl.style.width = `${liveWidths.reduce((s, w) => s + w, 0)}px`;
+  };
   const updateStickyPositions = () => {
     let left = 0;
     for (let ci = 0; ci <= lastFixedIdx; ci++) {
       const px = `${left}px`;
+      const thEl = document.querySelector(`#grid-head th[data-col="${ci}"]`);
       document.querySelectorAll(`#grid-head th[data-col="${ci}"], #grid-body td[data-col="${ci}"]`)
         .forEach((el) => { el.style.left = px; });
-      left += liveWidths[ci];
+      // Measure rendered th width so sticky left offsets match even when min-width: 100% stretches columns
+      left += thEl?.getBoundingClientRect().width || liveWidths[ci];
     }
   };
 
@@ -170,6 +176,7 @@ export function renderGrid() {
           curW = Math.round(Math.max(48, Math.min(640, startW + (mv.clientX - startX))));
           colEl.style.width = `${curW}px`;
           liveWidths[ci] = curW;
+          syncTableWidth();
           if (ci < lastFixedIdx) updateStickyPositions();
         };
         const onUp = () => {
@@ -214,6 +221,7 @@ export function renderGrid() {
       if (editing && editing.row === ri && editing.key === c.key) {
         td.classList.add("cell-editing");
         const inp = document.createElement("input");
+        inp.size = 1;
         inp.className = `cell-editor${c.num ? " num" : ""}`;
         inp.value = editing.draft ?? (c.key === "food" ? r.name : r.kind === "food" ? String(r.grams || "") : "");
         td.appendChild(inp);
@@ -273,6 +281,7 @@ export function renderGrid() {
     tbody.appendChild(tr);
   });
 
+  syncTableWidth();
   updateStickyPositions();
   syncSelectionClasses();
   if (!editing) ensureActiveCellVisible();
