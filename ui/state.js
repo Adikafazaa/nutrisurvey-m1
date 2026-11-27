@@ -131,7 +131,16 @@ export function loadPrefs() {
     const p = JSON.parse(raw);
     if (p.dataDir) state.dataDir = p.dataDir;
     if (p.recFile) state.recFile = p.recFile;
-    if (Array.isArray(p.recentFiles)) state.recentFiles = p.recentFiles.slice(0, 4);
+    if (Array.isArray(p.recentFiles)) {
+      const seen = new Set();
+      state.recentFiles = p.recentFiles.filter((x) => {
+        if (!x) return false;
+        const k = recentKey(x);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      }).slice(0, 4);
+    }
     if (typeof p.kcal === "boolean") state.kcal = p.kcal;
     if (typeof p.use123058 === "boolean") state.use123058 = p.use123058;
     if (typeof p.userTouchedPrefs === "boolean") state.userTouchedPrefs = p.userTouchedPrefs;
@@ -191,10 +200,27 @@ export function savePrefs() {
   } catch {}
 }
 
+function recentKey(path) {
+  const norm = String(path || "").replace(/[\\/]+/g, "/");
+  // Windows drive/UNC paths are case-insensitive; keep POSIX case intact
+  return /^[a-z]:\//i.test(norm) || norm.startsWith("//") ? norm.toLowerCase() : norm;
+}
+
 export function addRecentFile(path) {
   if (!path) return;
-  state.recentFiles = [path, ...state.recentFiles.filter((p) => p !== path)].slice(0, 4);
+  const k = recentKey(path);
+  state.recentFiles = [path, ...state.recentFiles.filter((p) => recentKey(p) !== k)].slice(0, 4);
   savePrefs();
+}
+
+export function removeRecentFile(path) {
+  if (!path) return;
+  const k = recentKey(path);
+  const next = state.recentFiles.filter((p) => recentKey(p) !== k);
+  if (next.length !== state.recentFiles.length) {
+    state.recentFiles = next;
+    savePrefs();
+  }
 }
 
 export function commitMutation(mutatorFn) {

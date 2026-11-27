@@ -6,6 +6,7 @@ import {
   loadPrefs,
   savePrefs,
   addRecentFile,
+  removeRecentFile,
   commitMutation,
   cutSelectedRows,
   copySelectedRows,
@@ -158,6 +159,7 @@ async function openEplPath(path) {
   try {
     loaded = await invoke("import_epl_grid", { path });
   } catch (err) {
+    removeRecentFile(path);
     openMessageModal({ title: "Open Error", message: String(err) });
     return;
   }
@@ -368,6 +370,11 @@ function openPlan() {
   });
 }
 
+function openRecentPlan(path) {
+  if (!state.loaded || !path) return;
+  confirmDiscardOrSaveAs(() => openEplPath(path));
+}
+
 let exitPromptOpen = false;
 function forceCloseWindow() {
   savePrefs();
@@ -502,7 +509,7 @@ setHeaderHandlers({
   },
   newPlan,
   openPlan,
-  openRecent: openEplPath,
+  openRecent: openRecentPlan,
   savePlan,
   exitApp,
   setDisplayMode: (mode) => {

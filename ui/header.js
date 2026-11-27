@@ -86,6 +86,8 @@ function getMenuItems(key) {
   if (key === "file") {
     const recents = state.recentFiles.slice(0, 4).map((p, i) => ({
       label: `&${i + 1} ${p}`,
+      title: p,
+      disabled: dis,
       fn: () => handlers.openRecent?.(p),
     }));
     return [
