@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `8` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `9` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `94` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `93` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -64,7 +64,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
 | `1.2.1` | Cut (`Ctrl+X`) | [1.2.1_cut_ctrl_x.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.1_cut_ctrl_x.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, abai baris `empty`, reset `selectionRange` |
-| `1.2.2` | Copy (`Ctrl+C`) | `02-menu-edit/1.2.2_copy_ctrl_c.md` | `[PENDING]` | Hook state only |
+| `1.2.2` | Copy (`Ctrl+C`) | [1.2.2_copy_ctrl_c.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.2_copy_ctrl_c.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, `#tb-paste` via `notify(false)`, `getSelection()` |
 | `1.2.3` | Paste (`Ctrl+V`) | `02-menu-edit/1.2.3_paste_ctrl_v.md` | `[PENDING]` | Hook state only |
 | `1.2.4` | Delete contents (`Ctrl+Del`) | `02-menu-edit/1.2.4_delete_contents_ctrl_del.md` | `[PENDING]` | Hook state only |
 | `1.2.5` | Insert line (`Ins`) | `02-menu-edit/1.2.5_insert_line_ins.md` | `[PENDING]` | Hook state only |
@@ -213,3 +213,10 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
 | `5.4` | 16 Form Hidden / Legacy | `.../5.4-hidden-dan-legacy/5.4_16_form_hidden_legacy.md` | `[PENDING]` | `Tausdruck`, `TClientform`, `TDietauswahl`, `TDietautomatisch`, `Tdie_zuordnung`, `TAnthro_f`, `Tdoublef`, `Tepif`, `Teplaene_form`, `TFilter_Form`, `TGrafik_dbform`, `TLP_form`, `TMerge_Form`, `TSB_form`, `TSerienbrief`, `TSort_Form` |
+
+
+---
+
+## 5. Backlog / M1 UX Enhancement (Post-Freeze — `ui/grid.js` Surgical Edit)
+
+- `[DEFERRED] Double-click kolom Food`: ubah perilaku `dblclick` **HANYA** pada kolom `Food` agar masuk mode edit inline / select-all teks sel (tidak lagi membuka context menu kategori pangan; context menu tetap dipanggil via klik kanan). Kolom selain `Food` tidak diubah.

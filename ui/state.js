@@ -272,12 +272,14 @@ export function cutSelectedRows() {
 }
 
 export function copySelectedRows() {
+  if (!state.loaded) return;
   const { r0, r1, c0, c1 } = getNormalizedRange();
   state.clipboardRows = state.rows.slice(r0, r1 + 1).map((r) => ({ ...r }));
   if (tsvBuilder) {
     const tsv = tsvBuilder({ r0, r1, c0, c1 });
     if (tsv) navigator.clipboard?.writeText(tsv).catch(() => {});
   }
+  notify(false);
 }
 
 export function pasteAtActiveRow() {

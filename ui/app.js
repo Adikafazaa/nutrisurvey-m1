@@ -561,7 +561,7 @@ setHeaderHandlers({
   recompute: syncWorkspace,
 });
 
-onStateChange(() => syncWorkspace());
+onStateChange((recompute = true) => (recompute ? syncWorkspace() : updateHeaderUI()));
 
 window.addEventListener("mousedown", (e) => {
   if (!e.target.closest(".popup-menu") && !e.target.closest(".menu-trigger")) closeMenus();
@@ -587,7 +587,12 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); openPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); savePlan(false); return; }
   if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); if (state.loaded) cutSelectedRows(); return; }
-  if (ctrl && e.key.toLowerCase() === "c") { e.preventDefault(); copySelectedRows(); return; }
+  if (ctrl && e.key.toLowerCase() === "c") {
+    if (window.getSelection?.()?.toString()) return;
+    e.preventDefault();
+    if (state.loaded) copySelectedRows();
+    return;
+  }
   if (ctrl && e.key.toLowerCase() === "v") { e.preventDefault(); pasteAtActiveRow(); return; }
   if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }
   if (ctrl && e.key.toLowerCase() === "e") { e.preventDefault(); if (state.loaded) openEnergyModal(() => syncWorkspace()); return; }
