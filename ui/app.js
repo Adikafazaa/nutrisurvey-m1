@@ -198,11 +198,11 @@ async function openEplPath(path) {
 }
 
 async function savePlan(saveAs = false) {
-  if (!state.loaded) return;
+  if (!state.loaded) return false;
   let path = saveAs ? null : state.currentFilePath;
   if (!path) {
     path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath: "plan.epl" });
-    if (!path) return;
+    if (!path) return false;
   }
   if (state.footerLines[0] && /^a[ \d]{2}/.test(state.footerLines[0])) {
     const dStr = String(Math.min(99, Math.max(1, state.days))).padStart(2, " ");
@@ -214,6 +214,7 @@ async function savePlan(saveAs = false) {
   state.dirty = false;
   addRecentFile(path);
   updateHeaderUI();
+  return true;
 }
 
 function doNewPlanReset() {
@@ -224,7 +225,13 @@ function doNewPlanReset() {
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
   state.selectionRange = null;
   state.days = 1;
+  state.recGroupIndex = 0;
+  state.targetEnergyKcal = null;
+  if (state.energyProfile) state.energyProfile.name = "";
   state.dirty = false;
+  populateRecGroups();
+  document.title = "NutriSurvey for Windows";
+  window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.("NutriSurvey for Windows")?.catch(() => {});
   syncWorkspace();
 }
 
@@ -232,11 +239,22 @@ function newPlan() {
   if (!state.loaded) return;
   if (state.dirty) {
     openMessageModal({
-      title: "NutriSurvey",
-      message: "Your food record is not saved. Discard changes and create new?",
+      title: "Confirm",
+      message: "Your food record is not saved. Do you want to save it?",
+      hideCloseX: true,
       buttons: [
-        { label: "No" },
-        { label: "Yes", primary: true, onClick: doNewPlanReset },
+        {
+          label: "Yes",
+          primary: true,
+          onClick: async () => {
+            try {
+              if (await savePlan(true)) doNewPlanReset();
+            } catch (err) {
+              openMessageModal({ title: "Save Error", message: String(err) });
+            }
+          },
+        },
+        { label: "No", onClick: doNewPlanReset },
       ],
     });
     return;
@@ -390,7 +408,10 @@ window.addEventListener("mousedown", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeMenus();
-    if (isModalOpen()) { closeModal(); return; }
+    if (isModalOpen()) {
+      if (document.getElementById("modal-root")?.lastElementChild?.dataset.hideCloseX !== "1") closeModal();
+      return;
+    }
   }
   if (isModalOpen() || isEditingCell()) return;
 

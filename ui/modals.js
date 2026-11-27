@@ -21,6 +21,7 @@ export function showModal({ title, width = "640px", footerAlign = "end", hideClo
   const root = document.getElementById("modal-root");
   const bd = document.createElement("div");
   bd.className = "modal-backdrop";
+  if (hideCloseX) bd.dataset.hideCloseX = "1";
   bd.style.zIndex = String(300 + root.childElementCount * 10);
   const fCls = footerAlign === "center" ? " modal-footer-center" : footerAlign === "between" ? " modal-footer-between" : "";
   bd.innerHTML = `
@@ -503,7 +504,7 @@ export function openInputBoxModal({ title, prompt, value = "", type = "text", on
   });
 }
 
-export function openMessageModal({ title = "Information", message, buttons }) {
+export function openMessageModal({ title = "Information", message, buttons, hideCloseX = false }) {
   const btns = (buttons || [{ label: "OK", primary: true }]).map((b) => ({
     label: b.label,
     primary: b.primary,
@@ -513,8 +514,10 @@ export function openMessageModal({ title = "Information", message, buttons }) {
     title,
     width: "350px",
     footerAlign: "center",
+    hideCloseX,
     bodyHtml: `<div style="line-height:1.5;white-space:pre-line">${esc(message)}</div>`,
     buttons: btns,
+    onMount: (bd) => bd.querySelector(".modal-footer .btn-primary, .modal-footer button")?.focus(),
   });
 }
 

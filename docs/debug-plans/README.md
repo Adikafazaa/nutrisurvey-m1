@@ -1,0 +1,216 @@
+# NutriSurvey Native vs M1 — Master Index & Tracker Perencanaan Debug (`docs/debug-plans/`)
+
+**Checkpoint Baseline M1:** `45c78b6ea216feff544fa3df4304dd049b74ef15` (branch `testing-improvement-UI`)  
+**Sumber Ground Truth Native:** `D:\KULIAH-2\SAYANGG\NUTRISURVEY-RE` (`notes/decompiled_app_all.c`, `notes/disasm_app_all.asm`, `notes/all_dfms.txt`, `20-idr/forms/*.dfm`, `20-idr/pe_resources/rt_strings.json`, `00-original/sprache.dat`)  
+**Codebase Aktual M1:** `D:\KULIAH-2\SAYANGG\nutrisurvey-m1` (`src-tauri/src/` & `ui/`)  
+**Dokumen Kalibrasi:** `C:\Users\Adika\orca\workspaces\nutrisurvey-m1\main\docs\pelengkap\NutriSurvey Native vs M1 - Daftar Fitur & Catatan Debug.docx`, [CONTOH_FITUR_TPORTIONEN.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/CONTOH_FITUR_TPORTIONEN.md), dan bukti UI fiktif `= 180 g.jpeg`.
+
+---
+
+## 1. Aturan Batasan Mutlak (Strict Forensics Rules)
+
+1. **Strict Design-Only:** Fase perencanaan debug ini **TIDAK mengubah satu baris pun kode** di `src-tauri/` atau `ui/`, serta **TIDAK menjalankan compile, build binary, bundling, maupun `cargo test`**.
+2. **Strict 1-Fitur = 1-File Decomposition:** Setiap fitur/sub-fitur aktif berdiri dalam 1 file `.md` tersendiri sesuai pohon direktori di bawah.
+3. **Anti-Improvisation & Zero-Creep Law:** Untuk seluruh fitur non-paten, tidak boleh ada pembelaan terhadap kontrol UI, panel pembacaan, atau rumus kalkulasi fiktif yang tidak ada di `nutrisurvey.exe`. Semua elemen tambahan M1 wajib ditandai **`[INVENTION / REMOVE]`** (pengecualian hanya untuk adaptasi tema dark-mode & kompatibilitas OS x86/ARM64).
+4. **Evidence-First:** Setiap klaim perilaku Native wajib menunjuk prosedur/offset pada `NUTRISURVEY-RE`, dan setiap kondisi M1 wajib menunjuk file & nomor baris aktual pada `nutrisurvey-m1`.
+5. **Standar Struktur Tiap File Debug Plan:** Menggabungkan kedalaman forensik [CONTOH_FITUR_TPORTIONEN.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/CONTOH_FITUR_TPORTIONEN.md) (`Triggers`, `ASCII Layout`, `Mekanisme & Flow Internal`, `Flow Examples`) dengan **3 Aspek Evaluasi Baku** Master Doc (`Aspek Kemiripan (UI & Layout)`, `Aspek Fungsional & Bug`, `Aspek Target Fix`) serta **Bagian 5: Blueprint Perancangan Fix Teknis** + konfirmasi Guardrail Zona Terlarang.
+
+---
+
+## 2. Zona Terlarang — Daftar Entri `[FROZEN / PATENTED — DO NOT TOUCH]`
+
+Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/sub-fitur** berikut **DIKUNCI PERMANEN**, **DILARANG DISENTUH/DIUBAH**, dan **DI-SKIP** dari pembuatan file fix plan:
+
+| Kode | Nama Fitur | Alasan Penguncian | Target Kode yang Dikunci (Read-Only) |
+| :--- | :--- | :--- | :--- |
+| **`1.3.2`** | Printout of the current food record (`Ctrl+P`) | **Berbagi 100% handler identik** dgn `2.11 Report` (`TMain__GesamtanalyseganzClick` di native / `openPrintoutModal(false)` di `ui/header.js:117`, `ui/app.js:342,406`) | `openPrintoutModal(false)` di `ui/modals.js`, menu item `Ctrl+P` |
+| **`1.3.4`** | Diagram (`Ctrl+G`) | Dipatenkan (alur grafik utama `TGrafikForm`) | `openChartModal` & shortcut `Ctrl+G` |
+| **`2.11`** | Report (Icon Toolbar) | Dipatenkan oleh user (termasuk fitur tambahan `Copy` / output laporan) | `tb-print` & `openPrintoutModal(false)` |
+| **`2.12`** | Chart (Icon Toolbar) | Dipatenkan (alur grafik utama `TGrafikForm`) | `tb-chart` & `openChartModal` |
+| **`3.4`** | Display options — Print | Dipatenkan oleh user (termasuk pratinjau TNR, tab-stops `Copy Text`, & jalur `NC` -> `excel.txt`) | `btn-print-box` & `openPrintoutModal(true)` |
+| **`3.9`** | Display options — `NC` (Display of nutrient content) | Dipatenkan beserta seluruh keterkaitannya dgn Worksheet Main | Toggle `NC` di `ui/header.js`, handler di `ui/app.js`, kolom `NC` di `ui/grid.js` |
+| **`5.1.2`** | `<nama file / Untitled> - Editor` (`TMainForm` — RTF Viewer & Editor) | Membawahi `openRtfPreviewModal`, `renderRtfPreviewHtml`, `buildWordTabHtml`, dan tombol `Copy Text` milik fitur paten `Report` & `Print` | `openRtfPreviewModal` & helper RTF preview/copy di `ui/modals.js` |
+| **`5.2.9`** | Chart — Diagram perbandingan rekomendasi (`TGrafikForm`) | Dipatenkan oleh user | `openChartModal` di `ui/modals.js` |
+
+**Penguncian Parsial di dalam Entri Aktif `5.1.1`:**
+- Pada **`5.1.1 NutriSurvey for Windows (TMain)`**, komponen **Worksheet Main (Row, Column, & Cells)** di `ui/grid.js` dan stylesheet grid terkait di `ui/index.html` berstatus **`[FROZEN — DO NOT TOUCH]`**. Audit `5.1.1` hanya boleh mencakup rangka shell form non-grid, dan fitur lain (Edit/Headings/Portions) hanya boleh memanggil hook state/mutasi yang sudah ada (`commitMutation`, `syncWorkspace`) tanpa mengubah layout, z-index, cell clipping, scrolling, maupun mekanika dasar Row/Column/Cells.
+
+---
+
+## 3. Rekapitulasi Status 110 Entri
+
+- **Total Entri Master:** `110`
+- **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
+- **Total File `.md` Aktif:** `102`
+  - **`[DONE]`:** `1` (`1.1.1_new_ctrl_n.md`)
+  - **`[IN_PROGRESS]`:** `0`
+  - **`[REVIEWED_BY_GEMINI / READY_TO_CODE]`:** `1` (`5.2.4_selection_of_portions_tportionen.md`)
+  - **`[PENDING]`:** `100` (dikerjakan satu per satu secara bertahap)
+
+---
+
+## 4. Master Tracker Lengkap (110 Entri)
+
+### 01. Menu File (`01-menu-file/`) [6 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.1.1` | New (`Ctrl+N`) | [1.1.1_new_ctrl_n.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.1_new_ctrl_n.md) | `[DONE]` | Pilot 1 lolos uji manual 100%: dialog `Confirm`, blokir `Escape`, `Yes`/`No`, `Save As` -> reset |
+| `1.1.2` | Open... (`Ctrl+O`) | `01-menu-file/1.1.2_open_ctrl_o.md` | `[PENDING]` | — |
+| `1.1.3` | Save (`Ctrl+S`) | `01-menu-file/1.1.3_save_ctrl_s.md` | `[PENDING]` | — |
+| `1.1.4` | Save as... | `01-menu-file/1.1.4_save_as.md` | `[PENDING]` | — |
+| `1.1.5` | Exit (`Alt+F4`) | `01-menu-file/1.1.5_exit_alt_f4.md` | `[PENDING]` | — |
+| `1.1.6` | Recent Files (`1..4 <recent .epl>`) | `01-menu-file/1.1.6_recent_files.md` | `[PENDING]` | — |
+
+### 02. Menu Edit (`02-menu-edit/`) [8 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.2.1` | Cut (`Ctrl+X`) | `02-menu-edit/1.2.1_cut_ctrl_x.md` | `[PENDING]` | Hook state only; dilarang ubah mekanika sel Worksheet Main |
+| `1.2.2` | Copy (`Ctrl+C`) | `02-menu-edit/1.2.2_copy_ctrl_c.md` | `[PENDING]` | Hook state only |
+| `1.2.3` | Paste (`Ctrl+V`) | `02-menu-edit/1.2.3_paste_ctrl_v.md` | `[PENDING]` | Hook state only |
+| `1.2.4` | Delete contents (`Ctrl+Del`) | `02-menu-edit/1.2.4_delete_contents_ctrl_del.md` | `[PENDING]` | Hook state only |
+| `1.2.5` | Insert line (`Ins`) | `02-menu-edit/1.2.5_insert_line_ins.md` | `[PENDING]` | Hook state only |
+| `1.2.6` | Delete empty lines | `02-menu-edit/1.2.6_delete_empty_lines.md` | `[PENDING]` | Hook state only |
+| `1.2.7` | Headings... (`Ctrl+U`) | `02-menu-edit/1.2.7_headings_ctrl_u.md` | `[PENDING]` | — |
+| `1.2.8` | Information for the food record | `02-menu-edit/1.2.8_information_for_the_food_record.md` | `[PENDING]` | — |
+
+### 03. Menu Calculations (`03-menu-calculations/`) [12 Aktif + 2 FROZEN]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.3.1` | Energy requirement... (`Ctrl+E`) | `03-menu-calculations/1.3.1_energy_requirement_ctrl_e.md` | `[PENDING]` | — |
+| `1.3.2` | Printout of the current food record (`Ctrl+P`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Identik dgn `2.11 Report` (`openPrintoutModal(false)`) |
+| `1.3.3` | Analysis of several food records... | `03-menu-calculations/1.3.3_analysis_of_several_food_records.md` | `[PENDING]` | — |
+| `1.3.4` | Diagram (`Ctrl+G`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` |
+| `1.3.5` | Foods for deficit supply (`Ctrl+D`) | `03-menu-calculations/1.3.5_foods_for_deficit_supply_ctrl_d.md` | `[PENDING]` | — |
+| `1.3.6` | Food group distribution | `03-menu-calculations/1.3.6_food_group_distribution.md` | `[PENDING]` | — |
+| `1.3.7` | Sorting the food record for nutrient content | `03-menu-calculations/1.3.7_sorting_food_record_for_nutrient_content.md` | `[PENDING]` | — |
+| `1.3.8` | Adjusting the energy of the current food record | `03-menu-calculations/1.3.8_adjusting_energy_of_current_food_record.md` | `[PENDING]` | — |
+| `1.3.9` | Shopping list... | `03-menu-calculations/1.3.9_shopping_list.md` | `[PENDING]` | — |
+| `1.3.10` | Food Frequency — Change structure | `03-menu-calculations/1.3.10_food_frequency_change_structure.md` | `[PENDING]` | — |
+| `1.3.11` | Food Frequency — Print | `03-menu-calculations/1.3.11_food_frequency_print.md` | `[PENDING]` | Pastikan hanya output FFQ, tidak mengubah `5.1.2`/`2.11`/`3.4` |
+| `1.3.12` | Food Frequency — Enter data | `03-menu-calculations/1.3.12_food_frequency_enter_data.md` | `[PENDING]` | — |
+| `1.3.13` | Diet history... | `03-menu-calculations/1.3.13_diet_history.md` | `[PENDING]` | — |
+| `1.3.14` | Hidden Items — Menu Calculations | `03-menu-calculations/1.3.14_hidden_items_calculations.md` | `[PENDING]` | `Ctrl+K`, `M1..M9`, Automatic diet, LP |
+
+### 04. Menu Food (`04-menu-food/`) [8 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.4.1` | Search foods for nutrients... (`Ctrl+F`) | `04-menu-food/1.4.1_search_foods_for_nutrients_ctrl_f.md` | `[PENDING]` | — |
+| `1.4.2` | Modify food database... | `04-menu-food/1.4.2_modify_food_database.md` | `[PENDING]` | — |
+| `1.4.3` | Include more foods from other databases... | `04-menu-food/1.4.3_include_more_foods_from_other_databases.md` | `[PENDING]` | — |
+| `1.4.4` | Change portion sizes... | `04-menu-food/1.4.4_change_portion_sizes.md` | `[PENDING]` | — |
+| `1.4.5` | Save food record as recipe | `04-menu-food/1.4.5_save_food_record_as_recipe.md` | `[PENDING]` | — |
+| `1.4.6` | Change a recipe... | `04-menu-food/1.4.6_change_a_recipe.md` | `[PENDING]` | — |
+| `1.4.7` | Save foods in a file | `04-menu-food/1.4.7_save_foods_in_a_file.md` | `[PENDING]` | — |
+| `1.4.8` | Import foods from file | `04-menu-food/1.4.8_import_foods_from_file.md` | `[PENDING]` | — |
+
+### 05. Menu Extras (`05-menu-extras/`) [7 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.5.1` | Options... | `05-menu-extras/1.5.1_options.md` | `[PENDING]` | — |
+| `1.5.2` | Choose nutrients... (`F3`) | `05-menu-extras/1.5.2_choose_nutrients_f3.md` | `[PENDING]` | — |
+| `1.5.3` | Read and change recommendations... | `05-menu-extras/1.5.3_read_and_change_recommendations.md` | `[PENDING]` | — |
+| `1.5.4` | Modification of nutrient description, headings and groups | `05-menu-extras/1.5.4_modification_of_nutrient_description_headings_groups.md` | `[PENDING]` | — |
+| `1.5.5` | Import of data from a previous version of NutriSurvey | `05-menu-extras/1.5.5_import_data_from_previous_version.md` | `[PENDING]` | — |
+| `1.5.6` | Individual anthropometric assessment | `05-menu-extras/1.5.6_individual_anthropometric_assessment.md` | `[PENDING]` | — |
+| `1.5.7` | Hidden Items — Menu Extras | `05-menu-extras/1.5.7_hidden_items_extras.md` | `[PENDING]` | Client DB (`F4`), Anthropometric Survey, Baseline Survey |
+
+### 06. Menu Help (`06-menu-help/`) [3 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `1.6.1` | Contents... (`F1`) | `06-menu-help/1.6.1_contents_f1.md` | `[PENDING]` | — |
+| `1.6.2` | Info | `06-menu-help/1.6.2_info.md` | `[PENDING]` | — |
+| `1.6.3` | Hidden Items — Menu Help | `06-menu-help/1.6.3_hidden_items_help.md` | `[PENDING]` | Nutrition info, Drug interactions |
+
+### 07. Icon Toolbar (`07-icon-toolbar/`) [15 Aktif + 2 FROZEN]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `2.1` | New food record | `07-icon-toolbar/2.1_new_food_record.md` | `[PENDING]` | Memicu alur yang sama dgn `1.1.1` |
+| `2.2` | Open food record | `07-icon-toolbar/2.2_open_food_record.md` | `[PENDING]` | — |
+| `2.3` | Save food record | `07-icon-toolbar/2.3_save_food_record.md` | `[PENDING]` | — |
+| `2.4` | Cut lines | `07-icon-toolbar/2.4_cut_lines.md` | `[PENDING]` | — |
+| `2.5` | Copy lines | `07-icon-toolbar/2.5_copy_lines.md` | `[PENDING]` | — |
+| `2.6` | Insert lines (Paste) | `07-icon-toolbar/2.6_insert_lines_paste.md` | `[PENDING]` | — |
+| `2.7` | Insert empty line | `07-icon-toolbar/2.7_insert_empty_line.md` | `[PENDING]` | — |
+| `2.8` | Delete content of line | `07-icon-toolbar/2.8_delete_content_of_line.md` | `[PENDING]` | — |
+| `2.9` | Headings | `07-icon-toolbar/2.9_headings.md` | `[PENDING]` | — |
+| `2.10` | Calculation of energy requirement | `07-icon-toolbar/2.10_calculation_of_energy_requirement.md` | `[PENDING]` | — |
+| `2.11` | Report | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten fitur `Report` |
+| `2.12` | Chart | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten fitur Diagram `TGrafikForm` |
+| `2.13` | Food Search | `07-icon-toolbar/2.13_food_search.md` | `[PENDING]` | — |
+| `2.14` | Nutrient selection | `07-icon-toolbar/2.14_nutrient_selection.md` | `[PENDING]` | — |
+| `2.15` | Anthropometry child | `07-icon-toolbar/2.15_anthropometry_child.md` | `[PENDING]` | — |
+| `2.16` | Help | `07-icon-toolbar/2.16_help.md` | `[PENDING]` | — |
+| `2.17` | Hidden Toolbar Icons | `07-icon-toolbar/2.17_hidden_toolbar_icons.md` | `[PENDING]` | Client DB, Anthro Survey, Baseline Survey |
+
+### 08. Sub-Header & Display Options (`08-subheader-display-options/`) [7 Aktif + 2 FROZEN]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `3.1` | Dropdown profil rekomendasi + label `.rcd` | `08-subheader-display-options/3.1_dropdown_profil_rekomendasi_rcd.md` | `[PENDING]` | — |
+| `3.2` | Tombol Portion | `08-subheader-display-options/3.2_tombol_portion.md` | `[PENDING]` | Memicu `5.2.4` (`TPortionen`) |
+| `3.3` | Spin-box Days | `08-subheader-display-options/3.3_spinbox_days.md` | `[PENDING]` | — |
+| `3.4` | Display options — Print | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten fitur `Display options — Print` |
+| `3.5` | Display options — `TA` (Total analysis) | `08-subheader-display-options/3.5_display_options_ta_total_analysis.md` | `[PENDING]` | Hanya panel kanan / hook mode; tidak menyentuh `NC` & Worksheet Grid |
+| `3.6` | Display options — `A%` (% of recommendation) | `08-subheader-display-options/3.6_display_options_a_percent_recommendation.md` | `[PENDING]` | Hanya panel kanan / hook mode |
+| `3.7` | Display options — `FA` (Food analysis) | `08-subheader-display-options/3.7_display_options_fa_food_analysis.md` | `[PENDING]` | Hanya panel kanan / hook mode |
+| `3.8` | Display options — `MA` (Meal analysis) | `08-subheader-display-options/3.8_display_options_ma_meal_analysis.md` | `[PENDING]` | Hanya panel kanan / hook mode |
+| `3.9` | Display options — `NC` (Display of nutrient content) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten `NC` & keterkaitan Worksheet Main |
+
+### 09. Context Menu (`09-context-menu/`) [4 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `4.1` | Portion sizes | `09-context-menu/4.1_portion_sizes.md` | `[PENDING]` | — |
+| `4.2` | Recipe composition (prefix `'_'`) | `09-context-menu/4.2_recipe_composition.md` | `[PENDING]` | — |
+| `4.3` | Picture for food/recipe | `09-context-menu/4.3_picture_for_food_recipe.md` | `[PENDING]` | — |
+| `4.4` | 24 Grup Pangan BLS / Resep (`(&B)..(&_)`) | `09-context-menu/4.4_24_grup_pangan_bls_resep.md` | `[PENDING]` | — |
+
+### 10. Modals & Overlays (`10-modals-and-overlays/`) [32 Aktif + 2 FROZEN]
+
+#### 10.1 Utama & Bersama (`5.1-utama-dan-bersama/`) [3 Aktif + 1 FROZEN]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `5.1.1` | NutriSurvey for Windows (`TMain`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.1_nutrisurvey_for_windows_tmain.md` | `[PENDING]` | **Worksheet Main (`Row/Column/Cells`) di dalam `5.1.1` = `[FROZEN — DO NOT TOUCH]`** |
+| `5.1.2` | `<nama file / Untitled> - Editor` (`TMainForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Membawahi `openRtfPreviewModal` & `Copy Text` fitur paten |
+| `5.1.3` | About (`TIntro`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.3_about_tintro.md` | `[PENDING]` | — |
+| `5.1.4` | Inline Overlay: Recipe composition (`TMain.ListBox2`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.4_inline_overlay_recipe_composition_listbox2.md` | `[PENDING]` | — |
+
+#### 10.2 25 Modal Aktif (`5.2-modal-aktif/`) [24 Aktif + 1 FROZEN]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `5.2.1` | Headings (`TUberschriften`) | `.../5.2-modal-aktif/5.2.1_headings_tuberschriften.md` | `[PENDING]` | — |
+| `5.2.2` | Food selection (`TLebensmittelwahl`) | `.../5.2-modal-aktif/5.2.2_food_selection_tlebensmittelwahl.md` | `[PENDING]` | — |
+| `5.2.3` | LM_bild / Picture (`TLM_bild`) | `.../5.2-modal-aktif/5.2.3_lm_bild_picture_tlm_bild.md` | `[PENDING]` | — |
+| `5.2.4` | Selection of portions (`TPortionen`) | [5.2.4_selection_of_portions_tportionen.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/10-modals-and-overlays/5.2-modal-aktif/5.2.4_selection_of_portions_tportionen.md) | `[REVIEWED_BY_GEMINI / READY_TO_CODE]` | Pilot 2 disetujui: koreksi `'w'` vs `'d'`, hapus `= 180 g` & creep factor/picture, guard `Kitchen waste` |
+| `5.2.5` | Portionsbilder (`TPortionSize`) | `.../5.2-modal-aktif/5.2.5_portionsbilder_tportionsize.md` | `[PENDING]` | — |
+| `5.2.6` | Energiebedarf und Anthropometrie (`TEnergy`) | `.../5.2-modal-aktif/5.2.6_energiebedarf_und_anthropometrie_tenergy.md` | `[PENDING]` | — |
+| `5.2.7` | Chart — Weight reduction / gain (`TGrafikFormG`) | `.../5.2-modal-aktif/5.2.7_chart_weight_reduction_gain_tgrafikformg.md` | `[PENDING]` | — |
+| `5.2.8` | Analysis of several food records (`TManalys`) | `.../5.2-modal-aktif/5.2.8_analysis_of_several_food_records_tmanalys.md` | `[PENDING]` | — |
+| `5.2.9` | Chart — Diagram rekomendasi (`TGrafikForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` |
+| `5.2.10` | Chart — Sorting nutrient content (`TGrafikFormN`) | `.../5.2-modal-aktif/5.2.10_chart_sorting_nutrient_content_tgrafikformn.md` | `[PENDING]` | — |
+| `5.2.11` | Shopping list (`TEinkauf`) | `.../5.2-modal-aktif/5.2.11_shopping_list_teinkauf.md` | `[PENDING]` | — |
+| `5.2.12` | Diet History (`TInterview`) | `.../5.2-modal-aktif/5.2.12_diet_history_tinterview.md` | `[PENDING]` | — |
+| `5.2.13` | Food search (`TSearch`) | `.../5.2-modal-aktif/5.2.13_food_search_tsearch.md` | `[PENDING]` | — |
+| `5.2.14` | Food (`TLebensmittel`) | `.../5.2-modal-aktif/5.2.14_food_tlebensmittel.md` | `[PENDING]` | — |
+| `5.2.15` | Food database selection (`TFoodselform`) | `.../5.2-modal-aktif/5.2.15_food_database_selection_tfoodselform.md` | `[PENDING]` | — |
+| `5.2.16` | Include more foods (`TGesamtBls`) | `.../5.2-modal-aktif/5.2.16_include_more_foods_tgesamtbls.md` | `[PENDING]` | — |
+| `5.2.17` | Portion sizes (`TPortionsgroessen`) | `.../5.2-modal-aktif/5.2.17_portion_sizes_tportionsgroessen.md` | `[PENDING]` | — |
+| `5.2.18` | Reading/changing recipes (`TRezepte`) | `.../5.2-modal-aktif/5.2.18_reading_changing_recipes_trezepte.md` | `[PENDING]` | — |
+| `5.2.19` | Options (`TOptionen`) | `.../5.2-modal-aktif/5.2.19_options_toptionen.md` | `[PENDING]` | — |
+| `5.2.20` | Nutrient selection (`TNaehrstoffwahl`) | `.../5.2-modal-aktif/5.2.20_nutrient_selection_tnaehrstoffwahl.md` | `[PENDING]` | — |
+| `5.2.21` | Reading/changing recommendations (`TEmpfehlungen`) | `.../5.2-modal-aktif/5.2.21_reading_changing_recommendations_tempfehlungen.md` | `[PENDING]` | — |
+| `5.2.22` | Nutrient desc, headings & groups (`TBeschreibungen`) | `.../5.2-modal-aktif/5.2.22_modification_nutrient_desc_headings_groups_tbeschreibungen.md` | `[PENDING]` | — |
+| `5.2.23` | FKonvert (`TFKonvert`) | `.../5.2-modal-aktif/5.2.23_fkonvert_tfkonvert.md` | `[PENDING]` | — |
+| `5.2.24` | Anthropometry (`Tanth_cf`) | `.../5.2-modal-aktif/5.2.24_anthropometry_tanth_cf.md` | `[PENDING]` | — |
+| `5.2.25` | Chart — Anthropometry (`TGrafikanthro`) | `.../5.2-modal-aktif/5.2.25_chart_anthropometry_tgrafikanthro.md` | `[PENDING]` | — |
+
+#### 10.3 Dialog Sistem & Help (`5.3-dialog-sistem-dan-help/`) [4 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `5.3.1` | `TOpenDialog` / `TSaveDialog` (`*.epl`) | `.../5.3-dialog-sistem-dan-help/5.3.1_topendialog_tsavedialog_epl.md` | `[PENDING]` | — |
+| `5.3.2` | `InputBox` Dialogs | `.../5.3-dialog-sistem-dan-help/5.3.2_inputbox_dialogs.md` | `[PENDING]` | — |
+| `5.3.3` | `MessageDlg` | `.../5.3-dialog-sistem-dan-help/5.3.3_messagedlg.md` | `[PENDING]` | — |
+| `5.3.4` | HTML Help Viewer (`help.chm`) | `.../5.3-dialog-sistem-dan-help/5.3.4_html_help_viewer_chm.md` | `[PENDING]` | — |
+
+#### 10.4 16 Form Hidden / Legacy (`5.4-hidden-dan-legacy/`) [1 Aktif]
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| :--- | :--- | :--- | :--- | :--- |
+| `5.4` | 16 Form Hidden / Legacy | `.../5.4-hidden-dan-legacy/5.4_16_form_hidden_legacy.md` | `[PENDING]` | `Tausdruck`, `TClientform`, `TDietauswahl`, `TDietautomatisch`, `Tdie_zuordnung`, `TAnthro_f`, `Tdoublef`, `Tepif`, `Teplaene_form`, `TFilter_Form`, `TGrafik_dbform`, `TLP_form`, `TMerge_Form`, `TSB_form`, `TSerienbrief`, `TSort_Form` |
