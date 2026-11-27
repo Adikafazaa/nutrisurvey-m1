@@ -261,19 +261,49 @@ async function openEplPath(path) {
   await syncWorkspace();
 }
 
+function buildEplFooterLine0() {
+  const ep = state.energyProfile || {};
+  const d = Math.min(99, Math.max(1, Math.round(state.days || 1)));
+  const g = Math.min(99, Math.max(1, (state.recGroupIndex || 0) + 1));
+  const h = Math.min(999, Math.max(0, Math.round(ep.heightCm ?? 170)));
+  const w = Math.min(999, Math.max(0, Math.round(ep.weightKg ?? 65)));
+  const age = Math.min(99, Math.max(0, Math.round(ep.age ?? 37)));
+  const sex = String(ep.sex || "w").toLowerCase() === "m" ? "m" : "w";
+  const p = (n, len) => String(n).padStart(len, " ");
+  const oldSegs = (state.footerLines[0] || "").startsWith("a") ? state.footerLines[0].split("#").slice(1) : [];
+  const segs = Array.from({ length: 9 }, (_, i) => {
+    const m = Math.min(9999, Math.max(0, Math.round(ep.activityMinutes?.[i] ?? 0)));
+    const r = Math.min(99, Math.max(0, Math.round(ep.activityRates?.[i] ?? 0)));
+    const lbl = oldSegs[i]?.slice(6) ?? "";
+    return `${p(m, 4)}${p(r, 2)}${lbl}`;
+  });
+  const palPct = ep.palIndex === 99 ? 100 : ([120, 145, 165, 185, 220][ep.palIndex] ?? 100);
+  const tail = oldSegs.length > 11 ? oldSegs.slice(11) : [" 0", "  0", "  0"];
+  const safeName = (ep.name || "").trim().replace(/#/g, "");
+  return `a${p(d, 2)}${p(g, 2)}${p(h, 3)}${p(w, 3)}${p(age, 2)}${sex}#${[...segs, palPct, safeName, ...tail].join("#")}`;
+}
+
 async function savePlan(saveAs = false) {
   if (!state.loaded) return false;
   let path = saveAs ? null : state.currentFilePath;
   if (!path) {
-    path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath: "plan.epl" });
+    const sep = state.dataDir?.includes("\\") ? "\\" : "/";
+    const defaultPath = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}noname.epl` : "noname.epl";
+    path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath });
     if (!path) return false;
   }
-  if (state.footerLines[0] && /^a[ \d]{2}/.test(state.footerLines[0])) {
-    const dStr = String(Math.min(99, Math.max(1, state.days))).padStart(2, " ");
-    const gStr = String(Math.min(99, Math.max(1, state.recGroupIndex + 1))).padStart(2, " ");
-    state.footerLines[0] = `a${dStr}${gStr}${state.footerLines[0].slice(5)}`;
+  const footerLines = [
+    buildEplFooterLine0(),
+    state.footerLines[1] ?? "\t\t",
+    state.footerLines[2] ?? "",
+  ];
+  try {
+    await invoke("save_epl_grid", { path, rows: state.rows, footerLines });
+  } catch (err) {
+    openMessageModal({ title: "Save Error", message: String(err) });
+    return false;
   }
-  await invoke("save_epl_grid", { path, rows: state.rows, footerLines: state.footerLines });
+  state.footerLines = footerLines;
   state.currentFilePath = path;
   state.dirty = false;
   addRecentFile(path);
@@ -313,11 +343,7 @@ function confirmDiscardOrSaveAs(onProceed) {
         label: "Yes",
         primary: true,
         onClick: async () => {
-          try {
-            if (await savePlan(true)) onProceed();
-          } catch (err) {
-            openMessageModal({ title: "Save Error", message: String(err) });
-          }
+          if (await savePlan(true)) onProceed();
         },
       },
       { label: "No", onClick: () => onProceed() },
