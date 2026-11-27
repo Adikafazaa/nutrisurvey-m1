@@ -260,10 +260,14 @@ export function selectedRowRange() {
 }
 
 export function cutSelectedRows() {
-  copySelectedRows();
+  if (!state.loaded) return;
   const [a, b] = selectedRowRange();
+  if (!state.rows.slice(a, b + 1).some((r) => r && r.kind !== "empty")) return;
+  copySelectedRows();
   commitMutation(() => {
     state.rows.splice(a, b - a + 1);
+    state.activeCell.row = Math.max(0, Math.min(a, MIN_GRID_ROWS - 1));
+    state.selectionRange = null;
   });
 }
 

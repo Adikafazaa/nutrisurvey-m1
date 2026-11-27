@@ -586,7 +586,7 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); newPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); openPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); savePlan(false); return; }
-  if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); cutSelectedRows(); return; }
+  if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); if (state.loaded) cutSelectedRows(); return; }
   if (ctrl && e.key.toLowerCase() === "c") { e.preventDefault(); copySelectedRows(); return; }
   if (ctrl && e.key.toLowerCase() === "v") { e.preventDefault(); pasteAtActiveRow(); return; }
   if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }
