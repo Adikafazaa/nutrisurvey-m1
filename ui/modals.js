@@ -780,20 +780,17 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
   const opts = [];
   if (foodMeta?.defaultPortionG > 0) opts.push({ label: "Standard portion:", grams: foodMeta.defaultPortionG });
   if (foodMeta?.portions?.length) opts.push(...foodMeta.portions.map((p) => ({ label: p.label, grams: p.grams })));
-  if (!opts.length) opts.push({ label: "100 g", grams: 100 });
   const wastePct = foodMeta?.kitchenWaste ?? 0;
 
   let sel = 0;
-  let activeFactor = 1;
-  let otherMode = false;
 
   showModal({
     title: "Selection of portions",
     width: "430px",
     bodyHtml: `
       <div class="dlg-split" style="align-items:stretch">
-        <div class="modal-scroll" style="flex:1;min-height:316px;max-height:348px" tabindex="1">
-          <table class="modal-table po-table"><thead><tr><th>Portion size</th><th class="num">  g</th></tr></thead>
+        <div class="modal-scroll" id="po-grid-wrap" style="flex:1;min-height:316px;max-height:348px" tabindex="1">
+          <table class="modal-table po-table"><thead><tr><th style="width:200px">Portion size</th><th class="num" style="width:50px">  g</th></tr></thead>
           <tbody id="po-tbody"></tbody></table>
         </div>
         <div class="dlg-col" style="width:142px;flex-shrink:0">
@@ -804,12 +801,11 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
           </div>
           <fieldset class="dlg-groupbox" style="padding:6px">
             <legend>Factor</legend>
-            <div class="factor-keypad" id="po-factors">${[1,2,3,4,5,6,7,8,9].map((n) => `<button type="button" data-f="${n}" class="${n === 1 ? "active" : ""}" aria-pressed="${n === 1 ? "true" : "false"}" tabindex="-1">${n}</button>`).join("")}</div>
+            <div class="factor-keypad" id="po-factors">${[1,2,3,4,5,6,7,8,9].map((n) => `<button type="button" data-f="${n}" tabindex="-1">${n}</button>`).join("")}</div>
           </fieldset>
           <div class="dlg-vbtns" style="margin-top:auto">
             <button type="button" id="po-other-btn" tabindex="8">other amount</button>
-            <input id="po-other" type="text" tabindex="9" value="" placeholder="" aria-label="Other amount factor" style="width:100%;text-align:right" />
-            <div class="po-calc-readout" id="po-calc-preview"></div>
+            <input id="po-other" type="text" tabindex="9" value="" aria-label="other amount" style="width:100%" />
             <button type="button" id="po-pic-btn" tabindex="2">Pictures</button>
             <button type="button" id="po-cancel" tabindex="3">Cancel</button>
             <button type="button" id="po-ok" class="btn-primary" tabindex="4">OK</button>
@@ -817,166 +813,142 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
         </div>
       </div>`,
     onMount: (bd) => {
+      const gridWrap = bd.querySelector("#po-grid-wrap");
       const tb = bd.querySelector("#po-tbody");
       const otherBtn = bd.querySelector("#po-other-btn");
       const otherInp = bd.querySelector("#po-other");
-      const calcEl = bd.querySelector("#po-calc-preview");
-      const factorBtns = Array.from(bd.querySelectorAll("#po-factors button"));
 
-      const freqDiv = () => hideFrequency ? 1 : parseFloat(bd.querySelector('input[name="po-freq"]:checked')?.value || "1");
-      const parseOtherFactor = () => {
-        const s = otherInp.value.trim().replace(",", ".");
-        if (!s) return 1;
-        if (s.includes("/")) {
-          const [a, b] = s.split("/").map(Number);
-          return Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b > 0 ? a / b : NaN;
-        }
-        const n = parseNativeFloat(s);
-        return !Number.isNaN(n) && n >= 0 ? n : NaN;
-      };
-      const currentFactor = () => {
-        if (!otherMode) return activeFactor;
-        const v = parseOtherFactor();
-        return Number.isNaN(v) ? 1 : v;
-      };
-      const computeFinalGrams = (portionG, factor, div) => {
-        const raw = portionG * factor;
-        return div > 1 ? roundHalfEven(raw / div) : roundHalfEven(raw);
-      };
-      const syncFactorControls = () => {
-        factorBtns.forEach((b) => {
-          const f = parseInt(b.dataset.f, 10);
-          b.disabled = otherMode;
-          const isAct = !otherMode && f === activeFactor;
-          b.classList.toggle("active", isAct);
-          b.setAttribute("aria-pressed", String(isAct));
+      const buildGridRows = () => {
+        const rows = opts.map((o) => {
+          const g = roundHalfEven(o.grams);
+          return { label: o.label, gramsText: String(g), grams: g };
         });
-        otherBtn.classList.toggle("active", otherMode);
-        otherInp.classList.toggle("active-input", otherMode);
+        if (wastePct > 0) {
+          rows.push({ label: "", gramsText: "", grams: 0, isStatic: true }); // Native separator before Kitchen waste (*PTR_DAT_0057ee00 + 1)
+          rows.push({ label: "Kitchen waste", gramsText: Number(wastePct.toFixed(1)), grams: 0, isStatic: true });
+        }
+        while (rows.length < PORTION_GRID_ROWS) rows.push({ label: "", gramsText: "", grams: 0, isStatic: true });
+        return rows;
       };
-      const updatePreview = () => {
-        const curOpt = opts[sel];
-        if (!curOpt) { calcEl.textContent = ""; return; }
-        const div = freqDiv();
-        const f = currentFactor();
-        const g = computeFinalGrams(curOpt.grams, f, div);
-        calcEl.textContent = `= ${g} g`;
+      let gridRows = buildGridRows();
+
+      const freqDiv = () => hideFrequency ? 1 : parseInt(bd.querySelector('input[name="po-freq"]:checked')?.value || "1", 10);
+      // Native Edit1 uses StrToInt (integer grams directly; invalid/non-positive avoids NaN write)
+      const parseEditGrams = () => {
+        const raw = otherInp.value.trim();
+        if (!raw) return null;
+        if (!/^\d+$/.test(raw)) return NaN;
+        const n = parseInt(raw, 10);
+        return Number.isFinite(n) && n > 0 && n <= 65535 ? n : NaN;
       };
 
-      const applySelected = () => {
-        const curOpt = opts[sel];
-        if (!curOpt) return;
-        const factor = otherMode ? parseOtherFactor() : activeFactor;
-        if (Number.isNaN(factor) || factor < 0) return;
-        const div = freqDiv();
-        const g = computeFinalGrams(curOpt.grams, factor, div);
-        if (Number.isNaN(g) || g < 0) return;
-        const pTxt = div > 1 || !curOpt.label ? "" : `${factor} ${curOpt.label.replace(/:$/, "")}`;
+      const finishWriteback = (grams, portionText) => {
         closeModal();
         if (onApplyGrams) {
-          onApplyGrams(g, pTxt);
+          onApplyGrams(grams, portionText);
           return;
         }
         commitMutation((s) => {
-          s.rows[targetRow].grams = g;
+          s.rows[targetRow].grams = grams;
           s.rows[targetRow].gramsText = null;
-          s.rows[targetRow].portion = pTxt;
+          s.rows[targetRow].portion = portionText;
+          s.activeCell = { row: Math.min(MIN_GRID_ROWS - 1, targetRow + 1), col: s.showCodeCol ? 2 : 1 };
+          s.selectionRange = null;
         });
+      };
+
+      const applyOkOrDblClick = () => {
+        const editG = parseEditGrams();
+        if (editG !== null) {
+          if (Number.isNaN(editG)) return;
+          finishWriteback(editG, "");
+          return;
+        }
+        const cur = gridRows[sel];
+        if (!cur || cur.isStatic || !Number.isFinite(cur.grams) || cur.grams <= 0) {
+          closeModal();
+          return;
+        }
+        finishWriteback(cur.grams, `1 ${cur.label}`);
+      };
+
+      const applyFactor = (factor) => {
+        const editG = parseEditGrams();
+        if (Number.isNaN(editG)) return;
+        const cur = gridRows[sel];
+        const base = editG !== null ? editG : (cur && !cur.isStatic && cur.grams > 0 ? cur.grams : 0);
+        if (!base) {
+          closeModal();
+          return;
+        }
+        const div = freqDiv();
+        const raw = factor * base;
+        const g = div > 1 ? roundHalfEven(raw / div) : raw;
+        if (!Number.isFinite(g) || g <= 0) {
+          closeModal();
+          return;
+        }
+        const pTxt = div > 1 || !cur?.label || cur.isStatic ? "" : `${factor} ${cur.label}`;
+        finishWriteback(g, pTxt);
       };
 
       const render = () => {
+        gridRows = buildGridRows();
+        if (sel >= gridRows.length) sel = Math.max(0, gridRows.length - 1);
         tb.innerHTML = "";
-        opts.forEach((o, i) => {
+        gridRows.forEach((r, i) => {
           const tr = document.createElement("tr");
+          if (r.isStatic) tr.className = r.label ? "po-row-static" : "po-row-static po-empty";
           if (i === sel) tr.classList.add("selected");
-          tr.dataset.pidx = String(i);
-          tr.innerHTML = `<td>${esc(o.label)}</td><td class="num">${roundHalfEven(o.grams)}</td>`;
+          tr.innerHTML = `<td>${esc(r.label)}</td><td class="num">${esc(r.gramsText)}</td>`;
           tr.onclick = () => { sel = i; render(); };
-          tr.ondblclick = () => { sel = i; applySelected(); };
+          tr.ondblclick = () => { sel = i; applyOkOrDblClick(); };
           tb.appendChild(tr);
         });
-        if (wastePct > 0) {
-          const wtr = document.createElement("tr");
-          wtr.className = "po-row-static";
-          wtr.innerHTML = `<td>Kitchen waste</td><td class="num">${Number(wastePct.toFixed(1))}</td>`;
-          tb.appendChild(wtr);
-        }
-        const totalRows = opts.length + (wastePct > 0 ? 1 : 0);
-        for (let k = totalRows; k < PORTION_GRID_ROWS; k++) {
-          const etr = document.createElement("tr");
-          etr.className = "po-row-static po-empty";
-          etr.innerHTML = `<td></td><td class="num"></td>`;
-          tb.appendChild(etr);
-        }
-        updatePreview();
       };
 
-      syncFactorControls();
       render();
 
       bd.querySelectorAll('input[name="po-freq"]').forEach((r) => {
-        r.onchange = updatePreview;
+        r.onchange = () => gridWrap.focus();
       });
-      factorBtns.forEach((b) => {
-        b.onclick = () => {
-          if (otherMode) return;
-          activeFactor = parseInt(b.dataset.f, 10);
-          syncFactorControls();
-          updatePreview();
-        };
+      bd.querySelectorAll("#po-factors button").forEach((b) => {
+        b.onclick = () => applyFactor(parseInt(b.dataset.f, 10));
       });
-      otherBtn.onclick = () => {
-        otherMode = true;
-        otherInp.value = "";
-        syncFactorControls();
-        updatePreview();
-        otherInp.focus();
-      };
-      otherInp.onfocus = () => {
-        if (!otherMode) {
-          otherMode = true;
-          syncFactorControls();
-          updatePreview();
-        }
-      };
-      otherInp.oninput = () => {
-        otherMode = true;
-        syncFactorControls();
-        updatePreview();
-      };
+      otherBtn.onclick = () => otherInp.focus();
       bd.querySelector("#po-pic-btn").onclick = () => openPortionPicturesModal({
         onSelectGrams: (g) => {
-          const picIdx = opts.findIndex((o) => o.isPicture);
-          if (picIdx >= 0) {
-            opts[picIdx].grams = g;
-            sel = picIdx;
+          const stdIdx = opts.findIndex((o) => o.label === "Standard portion:");
+          if (stdIdx >= 0) {
+            opts[stdIdx].grams = g;
+            sel = stdIdx;
           } else {
-            opts.unshift({ label: "Portion picture:", grams: g, isPicture: true });
+            opts.unshift({ label: "Standard portion:", grams: g });
             sel = 0;
           }
           render();
+          gridWrap.focus();
         },
       });
       bd.querySelector("#po-cancel").onclick = closeModal;
-      bd.querySelector("#po-ok").onclick = applySelected;
+      bd.querySelector("#po-ok").onclick = applyOkOrDblClick;
 
       const modalBox = bd.querySelector(".ns-modal");
       modalBox.tabIndex = -1;
-      modalBox.focus();
+      gridWrap.focus();
       modalBox.onkeydown = (e) => {
         if (bd.contains(document.activeElement) && document.activeElement.id === "po-other") {
-          if (e.key === "Enter") { e.preventDefault(); applySelected(); }
+          if (e.key === "Enter") { e.preventDefault(); applyOkOrDblClick(); }
           return;
         }
-        if (e.key >= "1" && e.key <= "9" && !otherMode) {
+        if (document.activeElement?.tagName === "BUTTON" && e.key === "Enter") return;
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "9") {
           e.preventDefault();
-          activeFactor = parseInt(e.key, 10);
-          syncFactorControls();
-          updatePreview();
+          applyFactor(parseInt(e.key, 10));
         }
-        else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(opts.length - 1, sel + 1); render(); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(gridRows.length - 1, sel + 1); render(); }
         else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-        else if (e.key === "Enter") { e.preventDefault(); applySelected(); }
+        else if (e.key === "Enter") { e.preventDefault(); applyOkOrDblClick(); }
       };
     },
   });

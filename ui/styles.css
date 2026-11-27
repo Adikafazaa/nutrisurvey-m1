@@ -746,36 +746,12 @@ select {
   justify-content: center;
 }
 .factor-keypad button { height: 27px; padding: 0; font-weight: 600; }
-.factor-keypad button.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.factor-keypad button:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-  pointer-events: none;
-}
 
 .po-freq-group { display: flex; flex-direction: column; gap: 3px; margin-bottom: 4px; }
 .po-table th { white-space: pre; }
 .po-table td { height: 24px; padding-top: 3px; padding-bottom: 3px; }
 .po-row-static td { color: var(--muted); cursor: default !important; }
 .po-row-static:hover td { background: transparent !important; cursor: default !important; }
-.po-calc-readout {
-  font-size: 11px;
-  color: var(--muted);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-  min-height: 14px;
-}
-#po-other-btn.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-#po-other.active-input { border-color: var(--accent); }
 
 .bmi-track {
   position: relative;

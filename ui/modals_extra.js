@@ -1216,7 +1216,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         const ing = rec?.ingredients?.[selIngIdx];
         if (!ing) return;
         openPortionsModal(0, {
-          hideFrequency: true,
+          hideFrequency: false,
           foodCode: ing.code,
           onApplyGrams: (g) => {
             ing.grams = g;

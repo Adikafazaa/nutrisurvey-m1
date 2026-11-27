@@ -42,9 +42,8 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `1` (`1.1.1_new_ctrl_n.md`)
+  - **`[DONE]`:** `2` (`1.1.1_new_ctrl_n.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[REVIEWED_BY_GEMINI / READY_TO_CODE]`:** `1` (`5.2.4_selection_of_portions_tportionen.md`)
   - **`[PENDING]`:** `100` (dikerjakan satu per satu secara bertahap)
 
 ---
@@ -179,7 +178,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `5.2.1` | Headings (`TUberschriften`) | `.../5.2-modal-aktif/5.2.1_headings_tuberschriften.md` | `[PENDING]` | — |
 | `5.2.2` | Food selection (`TLebensmittelwahl`) | `.../5.2-modal-aktif/5.2.2_food_selection_tlebensmittelwahl.md` | `[PENDING]` | — |
 | `5.2.3` | LM_bild / Picture (`TLM_bild`) | `.../5.2-modal-aktif/5.2.3_lm_bild_picture_tlm_bild.md` | `[PENDING]` | — |
-| `5.2.4` | Selection of portions (`TPortionen`) | [5.2.4_selection_of_portions_tportionen.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/10-modals-and-overlays/5.2-modal-aktif/5.2.4_selection_of_portions_tportionen.md) | `[REVIEWED_BY_GEMINI / READY_TO_CODE]` | Pilot 2 disetujui: koreksi `'w'` vs `'d'`, hapus `= 180 g` & creep factor/picture, guard `Kitchen waste` |
+| `5.2.4` | Selection of portions (`TPortionen`) | [5.2.4_selection_of_portions_tportionen.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/10-modals-and-overlays/5.2-modal-aktif/5.2.4_selection_of_portions_tportionen.md) | `[DONE]` | Pilot 2 lolos uji manual: koreksi `'w'` vs `'d'`, hapus `= 180 g` & creep factor/picture, guard `Kitchen waste` |
 | `5.2.5` | Portionsbilder (`TPortionSize`) | `.../5.2-modal-aktif/5.2.5_portionsbilder_tportionsize.md` | `[PENDING]` | — |
 | `5.2.6` | Energiebedarf und Anthropometrie (`TEnergy`) | `.../5.2-modal-aktif/5.2.6_energiebedarf_und_anthropometrie_tenergy.md` | `[PENDING]` | — |
 | `5.2.7` | Chart — Weight reduction / gain (`TGrafikFormG`) | `.../5.2-modal-aktif/5.2.7_chart_weight_reduction_gain_tgrafikformg.md` | `[PENDING]` | — |
