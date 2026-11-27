@@ -368,6 +368,57 @@ function openPlan() {
   });
 }
 
+let exitPromptOpen = false;
+function forceCloseWindow() {
+  savePrefs();
+  const win = window.__TAURI__?.window?.getCurrentWindow?.();
+  if (win?.destroy) {
+    win.destroy().catch(() => window.close());
+    return;
+  }
+  window.close();
+}
+
+function exitApp() {
+  if (!state.dirty) {
+    forceCloseWindow();
+    return;
+  }
+  if (exitPromptOpen) return;
+  exitPromptOpen = true;
+  openMessageModal({
+    title: "Confirm",
+    message: "Do you want to save changes in the current food record?",
+    hideCloseX: true,
+    buttons: [
+      {
+        label: "Yes",
+        primary: true,
+        onClick: async () => {
+          try {
+            if (await savePlan(false)) forceCloseWindow();
+          } finally {
+            exitPromptOpen = false;
+          }
+        },
+      },
+      {
+        label: "No",
+        onClick: () => {
+          exitPromptOpen = false;
+          forceCloseWindow();
+        },
+      },
+      {
+        label: "Cancel",
+        onClick: () => {
+          exitPromptOpen = false;
+        },
+      },
+    ],
+  });
+}
+
 let liveRecomputeSeq = 0;
 
 setGridActions({
@@ -453,6 +504,7 @@ setHeaderHandlers({
   openPlan,
   openRecent: openEplPath,
   savePlan,
+  exitApp,
   setDisplayMode: (mode) => {
     state.displayMode = mode;
     syncWorkspace();
@@ -509,6 +561,11 @@ window.addEventListener("mousedown", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
+  if (e.altKey && e.key === "F4") {
+    e.preventDefault();
+    exitApp();
+    return;
+  }
   if (e.key === "Escape") {
     closeMenus();
     if (isModalOpen()) {
@@ -543,6 +600,14 @@ initGridInteractions();
 updateHeaderUI();
 renderGrid();
 renderAnalysisPanel();
+window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
+  if (!state.dirty) {
+    savePrefs();
+    return;
+  }
+  event.preventDefault();
+  exitApp();
+})?.catch?.(() => {});
 if (state.dataDir) {
   loadFolder(state.dataDir).catch(() => {});
 }

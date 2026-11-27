@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `5` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `6` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `97` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `96` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -57,7 +57,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `1.1.2` | Open... (`Ctrl+O`) | [1.1.2_open_ctrl_o.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.2_open_ctrl_o.md) | `[DONE]` | Lolos uji manual 100%: dirty guard `confirmDiscardOrSaveAs`, title `"NutriSurvey"`, `OK \| Cancel` missing food |
 | `1.1.3` | Save (`Ctrl+S`) | [1.1.3_save_ctrl_s.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.3_save_ctrl_s.md) | `[DONE]` | Lolos uji manual 100%: `buildEplFooterLine0()` penuh, `defaultPath` `<dataDir>/noname.epl`, error dialog `Save Error` |
 | `1.1.4` | Save as... | [1.1.4_save_as.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.4_save_as.md) | `[DONE]` | Lolos uji manual 100%: `defaultPath = state.currentFilePath \|\| fallbackPath`, andalkan filter OS `*.epl` |
-| `1.1.5` | Exit (`Alt+F4`) | `01-menu-file/1.1.5_exit_alt_f4.md` | `[PENDING]` | — |
+| `1.1.5` | Exit (`Alt+F4`) | [1.1.5_exit_alt_f4.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/01-menu-file/1.1.5_exit_alt_f4.md) | `[DONE]` | Lolos uji manual 100%: `Yes \| No \| Cancel` dirty guard, `onCloseRequested`, `Alt+F4`, `allow-close/destroy` |
 | `1.1.6` | Recent Files (`1..4 <recent .epl>`) | `01-menu-file/1.1.6_recent_files.md` | `[PENDING]` | — |
 
 ### 02. Menu Edit (`02-menu-edit/`) [8 Aktif]

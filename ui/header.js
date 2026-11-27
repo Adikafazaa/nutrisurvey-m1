@@ -94,7 +94,7 @@ function getMenuItems(key) {
       { label: "&Save", sc: "Ctrl+S", disabled: dis, fn: () => handlers.savePlan?.(false) },
       { label: "S&ave as...", disabled: dis, fn: () => handlers.savePlan?.(true) },
       { sep: true },
-      { label: "&Exit", sc: "Alt+F4", fn: () => window.close() },
+      { label: "&Exit", sc: "Alt+F4", fn: () => handlers.exitApp?.() },
       ...(recents.length ? [{ sep: true }, ...recents] : []),
     ];
   }
