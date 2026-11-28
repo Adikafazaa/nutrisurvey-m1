@@ -464,7 +464,14 @@ export function openShoppingListModal() {
 
 // Calculations > Food Frequency (&Change structure, &Print, &Enter data)
 export async function openFfqModal(mode, onLoadedPlan) {
-  const loaded = await invoke("load_foodfreq_cmd");
+  let loaded;
+  try {
+    loaded = await invoke("load_foodfreq_cmd");
+    if (!Array.isArray(loaded?.rows)) throw new Error("foodfreq.dat has no rows");
+  } catch (err) {
+    openMessageModal({ title: "Food Frequency", message: String(err) });
+    return;
+  }
   if (mode === "enter") {
     state.ffqMode = true;
     state.currentFilePath = null;
@@ -495,6 +502,24 @@ export async function openFfqModal(mode, onLoadedPlan) {
     return;
   }
   const ffqRows = (loaded.rows || []).filter((r) => r.kind !== "empty");
+  const applyToGrid = () => {
+    state.rows = padRows(loaded.rows);
+    state.footerLines = loaded.footerLines || [];
+    state.ffqMode = false;
+    state.currentFilePath = null;
+    state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+    state.dirty = true;
+    closeModal();
+    onLoadedPlan?.();
+  };
+  const replaceGrid = (fn) => {
+    if (!state.dirty) return fn();
+    openMessageModal({
+      title: "Food Frequency",
+      message: "Discard the changes in the current grid and replace it?",
+      buttons: [{ label: "Cancel" }, { label: "Replace", primary: true, onClick: fn }],
+    });
+  };
   showModal({
     title: "Food Frequency — Change structure",
     width: "620px",
@@ -506,20 +531,24 @@ export async function openFfqModal(mode, onLoadedPlan) {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 13) },
       { label: "Cancel", onClick: closeModal },
-      { label: "Load into grid", onClick: () => { closeModal(); openFfqModal("enter", onLoadedPlan); } },
-      { label: "Save", primary: true, onClick: async () => {
-        const baseDir = String(state.dataDir || "").replace(/[\\/]+$/, "");
-        const sep = baseDir.includes("\\") ? "\\" : "/";
-        await invoke("save_epl_grid", { path: `${baseDir}${sep}foodfreq.dat`, rows: ffqRows, footerLines: loaded.footerLines || [] });
-        closeModal();
-      }},
+      { label: "Load into grid", onClick: () => replaceGrid(() => { closeModal(); openFfqModal("enter", onLoadedPlan); }) },
+      { label: "Apply to grid", primary: true, onClick: () => replaceGrid(applyToGrid) },
     ],
     onMount: (bd) => {
       const tb = bd.querySelector("#ffq-tb");
       ffqRows.forEach((r) => {
         const tr = document.createElement("tr");
         tr.innerHTML = `<td>${esc(r.kind)}</td><td><code>${esc(r.code)}</code></td><td>${esc(r.name)}</td><td class="num"><input type="number" step="1" value="${r.grams || 0}" style="width:68px;text-align:right"/></td>`;
-        tr.querySelector("input").onchange = (e) => { r.grams = parseFloat(e.target.value) || 0; };
+        tr.querySelector("input").onchange = (e) => {
+          const raw = e.target.value.trim();
+          const v = raw === "" ? NaN : Number(raw);
+          if (!Number.isFinite(v) || v < 0) {
+            openMessageModal({ title: "Food Frequency — Change structure", message: "Please enter a non-negative number for Std g." });
+            e.target.value = String(r.grams || 0);
+            return;
+          }
+          r.grams = v;
+        };
         tb.appendChild(tr);
       });
     },
