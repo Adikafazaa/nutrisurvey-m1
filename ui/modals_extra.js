@@ -383,7 +383,14 @@ export function openShoppingListModal() {
         const rawF = parseNativeFloat(bd.querySelector("#sh-factor").value);
         const factor = Number.isFinite(rawF) && rawF >= 0 && rawF <= 10000 ? rawF : 1;
         const asExcel = bd.querySelector("#sh-excel").checked;
-        const list = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
+        let rawList;
+        try {
+          rawList = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
+        } catch (err) {
+          openMessageModal({ title: "Shopping list", message: String(err) });
+          return;
+        }
+        const list = Array.isArray(rawList) ? rawList : [];
         closeModal();
         const fileNames = selPaths.map(baseName).join(", ");
         const titleTxt = factor === 1
@@ -439,7 +446,13 @@ export function openShoppingListModal() {
         });
       };
       bd.querySelector("#sh-add").onclick = async () => {
-        const picked = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+        let picked;
+        try {
+          picked = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+        } catch (err) {
+          openMessageModal({ title: "Shopping list", message: String(err) });
+          return;
+        }
         (Array.isArray(picked) ? picked : picked ? [picked] : []).forEach((p) => { if (!selPaths.includes(p)) selPaths.push(p); });
         render();
       };
