@@ -2914,6 +2914,7 @@ export async function openFoodGroupsModal() {
 }
 
 export function openAdjustEnergyModal() {
+  if (!state.loaded) return;
   const curE = state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
   if (curE <= 0) {
     openMessageModal({ title: "Adjusting of energy", message: "The current food record has no energy to scale." });
@@ -2926,18 +2927,20 @@ export function openAdjustEnergyModal() {
     value: String(roundHalfEven(curE)),
     onOk: (val) => {
       const target = parseNativeFloat(val);
-      if (target > 0) {
-        const factor = target / curE;
-        commitMutation((s) => {
-          s.rows.forEach((r) => {
-            if (r.kind === "food") {
-              r.grams = roundHalfEven(r.grams * factor);
-              r.gramsText = null;
-              r.portion = "";
-            }
-          });
-        });
+      if (!Number.isFinite(target) || target <= 0) {
+        openMessageModal({ title: "Adjusting of energy", message: "Please enter a positive energy value." });
+        return;
       }
+      const factor = target / curE;
+      commitMutation((s) => {
+        s.rows.forEach((r) => {
+          if (r.kind === "food" && (Number(r.grams) || 0) !== 0) {
+            r.grams = roundHalfEven(r.grams * factor);
+            r.gramsText = null;
+            r.portion = "";
+          }
+        });
+      });
     },
   });
 }
