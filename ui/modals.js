@@ -2824,23 +2824,39 @@ export async function openDeficitModal() {
 }
 
 export async function openFoodGroupsModal() {
-  const idxs = state.displayIndices.filter((ni) => state.meta[ni]?.name?.trim());
-  const rows = await invoke("get_food_group_distribution", {
-    rows: state.rows, displayIndices: idxs, kcal: state.kcal,
-  });
-  if (!rows.length) {
+  if (!state.loaded) return;
+  const hasName = (ni) => state.meta?.[ni]?.name?.trim();
+  const primary = (state.displayIndices || []).filter(hasName);
+  const idxs = primary.length ? primary : DEFAULT_DISPLAY_INDICES.filter(hasName);
+  if (!idxs.length) {
+    openMessageModal({ title: "Food group distribution (%)", message: "No nutrients selected to display." });
+    return;
+  }
+  let rows;
+  try {
+    rows = await invoke("get_food_group_distribution", {
+      rows: state.rows, displayIndices: idxs, kcal: state.kcal,
+    });
+  } catch (err) {
+    openMessageModal({ title: "Food group distribution (%)", message: String(err) });
+    return;
+  }
+  const validRows = (Array.isArray(rows) ? rows : []).filter(
+    (r) => r && Number.isFinite(Number(r.totalGrams)) && Number(r.totalGrams) > 0,
+  );
+  if (!validRows.length) {
     openMessageModal({ title: "Food group distribution (%)", message: "The current food record has no foods to evaluate." });
     return;
   }
   const tsv = [
     "Distribution of the foods to the food groups",
     "",
-    ["", "Amount", ...idxs.map((ni) => state.meta[ni]?.short_name || "")].join("\t"),
+    ["", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
     "",
   ];
-  for (const r of rows) {
+  for (const r of validRows) {
     tsv.push(r.groupLabel);
-    tsv.push([`Sum of this food group:`, `${Math.round(r.totalGrams)} g`, ...r.pctValues.map((p) => `${formatNative(p, 1)} %`)].join("\t"));
+    tsv.push([`Sum of this food group:`, `${roundHalfEven(r.totalGrams)} g`, ...(r.pctValues || []).map((p) => `${formatNative(p, 1)} %`)].join("\t"));
     tsv.push("");
   }
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
