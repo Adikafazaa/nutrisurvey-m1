@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `16` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `17` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `86` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `85` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -77,7 +77,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | :--- | :--- | :--- | :--- | :--- |
 | `1.3.1` | Energy requirement... (`Ctrl+E`) | [1.3.1_energy_requirement_ctrl_e.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/03-menu-calculations/1.3.1_energy_requirement_ctrl_e.md) | `[DONE]` | Lolos uji QA 6/6 skenario (`modals.js` & `app.js` only): `!state.loaded`, input guard `Ctrl+E`, `safeNum`, mount preview no-dirty, `Reset` 9 aktivitas only, `#en-loss-btn` guard, 1440-min clamp |
 | `1.3.2` | Printout of the current food record (`Ctrl+P`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Identik dgn `2.11 Report` (`openPrintoutModal(false)`) |
-| `1.3.3` | Analysis of several food records... | `03-menu-calculations/1.3.3_analysis_of_several_food_records.md` | `[PENDING]` | — |
+| `1.3.3` | Analysis of several food records... | [1.3.3_analysis_of_several_food_records.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/03-menu-calculations/1.3.3_analysis_of_several_food_records.md) | `[DONE]` | Lolos uji QA 6/6 skenario (`modals_extra.js` only): `!state.loaded`, `try/catch` IPC, `avgMacro` Atwater-weighted, sync `#ma-ex-unr`<->`#ma-ex-rec`, Q1-Q4 pure-JS, clipboard check |
 | `1.3.4` | Diagram (`Ctrl+G`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` |
 | `1.3.5` | Foods for deficit supply (`Ctrl+D`) | `03-menu-calculations/1.3.5_foods_for_deficit_supply_ctrl_d.md` | `[PENDING]` | — |
 | `1.3.6` | Food group distribution | `03-menu-calculations/1.3.6_food_group_distribution.md` | `[PENDING]` | — |

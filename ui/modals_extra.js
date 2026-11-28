@@ -28,6 +28,7 @@ function baseName(p) {
 
 // B8. TManalys — Analysis of several food records
 export function openMultiAnalysisModal() {
+  if (!state.loaded) return;
   const selPaths = state.currentFilePath ? [state.currentFilePath] : [];
   showModal({
     title: "Analysis of several food records",
@@ -80,14 +81,24 @@ export function openMultiAnalysisModal() {
         const incMissing = bd.querySelector("#ma-miss").checked;
         const incComment = bd.querySelector("#ma-comment").checked;
         const incTextRec = bd.querySelector("#ma-txt-rec").checked;
-        const res = await invoke("run_multi_analysis_cmd", {
-          paths: selPaths,
-          displayIndices: state.displayIndices,
-          recFile: state.recFile,
-          recGroupIndex: state.recGroupIndex,
-          kcal: state.kcal,
-          use123058: state.use123058,
-        });
+        let res;
+        try {
+          res = await invoke("run_multi_analysis_cmd", {
+            paths: selPaths,
+            displayIndices: state.displayIndices,
+            recFile: state.recFile,
+            recGroupIndex: state.recGroupIndex,
+            kcal: state.kcal,
+            use123058: state.use123058,
+          });
+        } catch (err) {
+          openMessageModal({ title: "Analysis of several food records", message: String(err) });
+          return;
+        }
+        if (!Array.isArray(res) || !res.length) {
+          openMessageModal({ title: "Analysis of several food records", message: "No food records could be analyzed." });
+          return;
+        }
         closeModal();
         if (outMode === "diagram") {
           openMultiDiagramModal(res);
@@ -107,12 +118,26 @@ export function openMultiAnalysisModal() {
             pctOfRec: avgRec != null && avgRec > 0 ? (100.0 / avgRec) * avgAmt : null,
           };
         });
-        const avgMacro = {
-          protein: res.reduce((a, r) => a + (r.macroPct?.protein || 0), 0) / nCount,
-          fat: res.reduce((a, r) => a + (r.macroPct?.fat || 0), 0) / nCount,
-          carb: res.reduce((a, r) => a + (r.macroPct?.carb || 0), 0) / nCount,
-          alcohol: res.reduce((a, r) => a + (r.macroPct?.alcohol || 0), 0) / nCount,
-        };
+        const amtAt = (idx) => avgRows.find((r) => r.index === idx)?.amount;
+        const pG = amtAt(2), fG = amtAt(3), cG = amtAt(4);
+        let avgMacro = { protein: 0, fat: 0, carb: 0, alcohol: 0 };
+        if (pG != null && fG != null && cG != null) {
+          const eP = Math.max(0, pG) * 17, eF = Math.max(0, fG) * 37, eC = Math.max(0, cG) * 17, eA = Math.max(0, amtAt(8) ?? 0) * 29;
+          const eTot = eP + eF + eC + eA;
+          if (eTot > 0) avgMacro = { protein: (eP / eTot) * 100, fat: (eF / eTot) * 100, carb: (eC / eTot) * 100, alcohol: (eA / eTot) * 100 };
+        } else {
+          let sumW = 0, sP = 0, sF = 0, sC = 0, sA = 0;
+          for (const rec of res) {
+            const mp = rec.macroPct || {};
+            const mpSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
+            const eRow = rec.rows?.find((r) => r.index === 0);
+            const w = eRow ? Math.max(0, eRow.amount || 0) : (mpSum > 0.0001 ? 1 : 0);
+            if (w > 0 && mpSum > 0.0001) {
+              sumW += w; sP += w * (mp.protein || 0); sF += w * (mp.fat || 0); sC += w * (mp.carb || 0); sA += w * (mp.alcohol || 0);
+            }
+          }
+          if (sumW > 0) avgMacro = { protein: sP / sumW, fat: sF / sumW, carb: sC / sumW, alcohol: sA / sumW };
+        }
 
         if (outMode === "excel") {
           // Native TManalys 4-part Excel TSV (result.txt + meals.txt + lm.txt + group.txt) -> excel.txt
@@ -179,8 +204,9 @@ export function openMultiAnalysisModal() {
           }
           tsv.push("", "Distribution of the foods to the following food groups:", ["Record", "Food group", "Amount (g)", ...firstRows.map((r) => `${r.name}%`)].join("\t"));
           for (const rec of res) {
+            const recDays = Math.max(1, rec.days || 1);
             for (const g of rec.groupRows || []) {
-              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
+              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams / recDays, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
             }
           }
           await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
@@ -191,20 +217,20 @@ export function openMultiAnalysisModal() {
         const rtf = [
           `${RTF_A4_PREAMBLE}\\f0\\fs24 ${RTF_RULE_EQ69}\\par \\b\\fs30\\qc Total analysis of several food records\\fs24\\b0\\par\\ql ${RTF_RULE_EQ69}\\par `,
         ];
-        if (incComment && state.footerLines?.[2]) {
+        if (incComment && state.footerLines?.[2] && (!state.currentFilePath || selPaths.includes(state.currentFilePath))) {
           rtf.push(`\\b Comment to the food record\\b0\\par ${escRtf(state.footerLines[2])}\\par\\par `);
         }
         if (incTextRec) {
           for (const rec of res) {
             rtf.push(`\\b ${escRtf(rec.fileName)} (${rec.days} day/s)\\b0\\par `);
-            rtf.push(`\\tqc\\tx5670\\tqc\\tx7938 Food\\tab Amount\\tab ${escRtf(firstRows[0]?.name || "energy")} \\par\\pard ${RTF_RULE_US78}\\par \\tqdec\\tx5670\\tqdec\\tx7938 `);
+            rtf.push(`\\tqc\\tx5670 Food\\tab Amount\\par\\pard ${RTF_RULE_US78}\\par \\tqdec\\tx5670 `);
             let lastMeal = "";
             for (const it of rec.itemsRaw || []) {
               if (it.meal && it.meal !== lastMeal) {
                 lastMeal = it.meal;
                 rtf.push(`\\par\\b ${escRtf(lastMeal)}\\b0\\par `);
               }
-              rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab \\par `);
+              rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\par `);
             }
             rtf.push("\\par\\pard ");
           }
@@ -215,7 +241,8 @@ export function openMultiAnalysisModal() {
           for (const rec of res) {
             rtf.push(`\\b Meal evaluation: ${escRtf(rec.fileName)}\\b0\\par `);
             for (const m of rec.meals || []) {
-              rtf.push(`${escRtf(m.meal)}\\tab ${formatNative(m.amounts?.[0] || 0, 1)} ${escRtf(firstRows[0]?.unit || "kcal")}\\par `);
+              const mp = m.macroPct || {};
+              rtf.push(`${escRtf(m.meal)}\\tab ${formatNative(m.amounts?.[0] || 0, 1)} ${escRtf(firstRows[0]?.unit || "kcal")} (${roundHalfEven(mp.protein || 0)}/${roundHalfEven(mp.fat || 0)}/${roundHalfEven(mp.carb || 0)} %)\\par `);
             }
             rtf.push("\\par ");
           }
@@ -236,17 +263,21 @@ export function openMultiAnalysisModal() {
     onMount: (bd) => {
       let cur = 0;
       const box = bd.querySelector("#ma-files");
+      const exRec = bd.querySelector("#ma-ex-rec");
+      const exUnr = bd.querySelector("#ma-ex-unr");
+      exUnr.onchange = () => { if (exUnr.checked) exRec.checked = true; };
+      exRec.onchange = () => { if (!exRec.checked) exUnr.checked = false; };
       const syncOutMode = () => {
         const mode = bd.querySelector('input[name="ma-out"]:checked')?.value || "excel";
         const isExcel = mode === "excel";
         const isText = mode === "text";
-        bd.querySelector("#ma-ex-rec").disabled = !isExcel;
-        bd.querySelector("#ma-ex-unr").disabled = !isExcel;
+        exRec.disabled = !isExcel;
+        exUnr.disabled = !isExcel;
         bd.querySelectorAll('input[name="ma-det"]').forEach((r) => { r.disabled = !isExcel; });
         bd.querySelector("#ma-txt-rec").disabled = !isText;
         bd.querySelector("#ma-meal").disabled = mode === "diagram";
         bd.querySelector("#ma-miss").disabled = mode === "diagram";
-        bd.querySelector("#ma-comment").disabled = mode === "diagram";
+        bd.querySelector("#ma-comment").disabled = !isText;
       };
       bd.querySelectorAll('input[name="ma-out"]').forEach((r) => { r.onchange = syncOutMode; });
       syncOutMode();
@@ -310,8 +341,13 @@ function openMultiDiagramModal(res) {
           const avgPct = res.reduce((acc, r) => acc + (r.rows.find((x) => x.name === col.name)?.pctOfRec || 0), 0) / Math.max(1, res.length);
           return `${col.name}\t(${roundHalfEven(avgPct)}%)`;
         }).join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#ma-svg-canvas"), txt);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const ok = await copySvgToWhiteClipboard(bd.querySelector("#ma-svg-canvas"), txt);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Could not copy the diagram to the clipboard.",
+        });
       }},
       { label: "Print", onClick: () => window.print() },
       { label: "Close", primary: true, onClick: closeModal },
