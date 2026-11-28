@@ -11,6 +11,7 @@ import {
   cutSelectedRows,
   copySelectedRows,
   pasteAtActiveRow,
+  deleteSelectedContents,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
 import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
@@ -597,6 +598,12 @@ window.addEventListener("keydown", (e) => {
     if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
     e.preventDefault();
     if (state.loaded) pasteAtActiveRow();
+    return;
+  }
+  if (ctrl && e.key === "Delete") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (state.loaded) deleteSelectedContents();
     return;
   }
   if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }

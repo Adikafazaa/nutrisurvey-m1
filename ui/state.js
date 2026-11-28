@@ -302,11 +302,14 @@ export function insertLineAtActiveRow() {
 }
 
 export function deleteSelectedContents() {
+  if (!state.loaded) return;
   const [a, b] = selectedRowRange();
   commitMutation(() => {
-    for (let i = a; i <= b; i++) {
-      state.rows[i] = emptyRow(state.rows[i].meal);
+    for (let i = a; i <= b && i < state.rows.length; i++) {
+      state.rows[i] = emptyRow(state.rows[i]?.meal || "BREAKFAST");
     }
+    state.activeCell.row = Math.max(0, Math.min(a, MIN_GRID_ROWS - 1));
+    state.selectionRange = null;
   });
 }
 
