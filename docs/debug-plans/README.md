@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `14` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `15` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `88` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `87` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -70,7 +70,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `1.2.5` | Insert line (`Ins`) | [1.2.5_insert_line_ins.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.5_insert_line_ins.md) | `[DONE]` | Lolos uji QA 5/5 skenario (`state.js` & `app.js` only): `!state.loaded`, `selectedRowRange()[0]` + clamp, reset `selectionRange`, `<input>`/`<select>` & modifier guard `Insert` |
 | `1.2.6` | Delete empty lines | [1.2.6_delete_empty_lines.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.6_delete_empty_lines.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`state.js` only): `!state.loaded`, null-safe `r && r.kind !== "empty"`, pertahankan `clipboardRows` & `dirty` snapshot |
 | `1.2.7` | Headings... (`Ctrl+U`) | [1.2.7_headings_ctrl_u.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.7_headings_ctrl_u.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`modals.js` & `app.js` only): `!state.loaded`, `selectedRowRange()[0]` + clamp, no fallback `"BREAKFAST"`, `Cancel` `Enter` fix, `scrollIntoView`, `<input>` guard `Ctrl+U` |
-| `1.2.8` | Information for the food record | `02-menu-edit/1.2.8_information_for_the_food_record.md` | `[PENDING]` | — |
+| `1.2.8` | Information for the food record | [1.2.8_information_for_the_food_record.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.8_information_for_the_food_record.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`app.js` only): `!state.loaded`, sanitasi `\r`/`\n`, cek `nextVal !== prevVal` sebelum set `dirty = true` |
 
 ### 03. Menu Calculations (`03-menu-calculations/`) [12 Aktif + 2 FROZEN]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |

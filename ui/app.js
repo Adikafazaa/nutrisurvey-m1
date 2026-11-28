@@ -547,18 +547,25 @@ setHeaderHandlers({
   openDescriptions: () => openDescriptionsModal(() => loadFolder(state.dataDir)),
   openImportPrevious: () => openImportPreviousModal(() => loadFolder(state.dataDir)),
   openAnthro: openAnthroModal,
-  openRecordInfo: () => openInputBoxModal({
-    title: "Additional information for the food record",
-    prompt: "Please enter the additional information:",
-    value: state.footerLines[2] || "",
-    onOk: (val) => {
-      const f0 = state.footerLines[0] ?? "\t\t";
-      const f1 = state.footerLines[1] ?? "\t\t";
-      state.footerLines = [f0, f1, val.trim()];
-      state.dirty = true;
-      updateHeaderUI();
-    },
-  }),
+  openRecordInfo: () => {
+    if (!state.loaded) return;
+    const cleanInfo = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").trim();
+    const prevVal = cleanInfo(state.footerLines[2]);
+    openInputBoxModal({
+      title: "Additional information for the food record",
+      prompt: "Please enter the additional information:",
+      value: prevVal,
+      onOk: (val) => {
+        const nextVal = cleanInfo(val);
+        if (nextVal === prevVal) return;
+        const f0 = state.footerLines[0] ?? "\t\t";
+        const f1 = state.footerLines[1] ?? "\t\t";
+        state.footerLines = [f0, f1, nextVal];
+        state.dirty = true;
+        updateHeaderUI();
+      },
+    });
+  },
   openHelp: openHelpModal,
   recompute: syncWorkspace,
 });
