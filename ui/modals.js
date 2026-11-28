@@ -1235,12 +1235,19 @@ export function openFoodSearchModal() {
 
 // 5. TGrafikFormN (Sorting food record for nutrient content — Title "Chart", 625x501)
 export function openSortModal() {
-  const nutOpts = state.displayIndices
-    .map((idx) => state.meta[idx])
-    .filter(Boolean)
+  if (!state.loaded) return;
+  const pickMeta = (indices) => (indices || []).map((idx) => state.meta?.[idx]).filter(Boolean);
+  const primaryMeta = pickMeta(state.displayIndices);
+  const nutMeta = primaryMeta.length ? primaryMeta : pickMeta(DEFAULT_DISPLAY_INDICES);
+  if (!nutMeta.length) {
+    openMessageModal({ title: "Sorting the food record for nutrient content", message: "No nutrients selected to display." });
+    return;
+  }
+  const nutOpts = nutMeta
     .map((m) => `<option value="${m.index}">${esc(m.name)}${m.index === 0 ? ` (${unitEnergyLabel()})` : m.unit ? ` (${esc(m.unit)})` : ""}</option>`)
     .join("");
   let eplPaths = [];
+  let mergedEplRows = null;
   let lastBars = [];
   let lastMeta = { name: "", unit: "" };
 
@@ -1280,34 +1287,46 @@ export function openSortModal() {
 
       const refresh = async () => {
         const ni = parseInt(nutEl.value, 10);
-        const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
-        const [bars, name, unit] = await invoke("compute_nutrient_sorting_cmd", {
-          rows: state.rows,
-          eplPaths,
-          nutrientIndex: ni,
-          byGroup,
-          kcal: state.kcal,
-          days: state.days,
-        });
-        lastBars = bars;
-        lastMeta = { name, unit };
-        if (!bars.length) {
-          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(name)}.</div>`;
+        if (!Number.isInteger(ni)) {
+          lastBars = [];
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No nutrient selected.</div>`;
           return;
         }
-        const maxVal = Math.max(...bars.map((b) => b.amount), 1e-6);
+        const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
+        let bars, name, unit;
+        try {
+          [bars, name, unit] = await invoke("compute_nutrient_sorting_cmd", {
+            rows: mergedEplRows || state.rows,
+            eplPaths: [],
+            nutrientIndex: ni,
+            byGroup,
+            kcal: state.kcal,
+            days: mergedEplRows ? 1 : state.days,
+          });
+        } catch (err) {
+          lastBars = [];
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">${esc(String(err))}</div>`;
+          return;
+        }
+        lastBars = Array.isArray(bars) ? bars : [];
+        lastMeta = { name: name || "", unit: unit || "" };
+        if (!lastBars.length) {
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(lastMeta.name)}.</div>`;
+          return;
+        }
         const W = 640, X0 = 190, BAR_MAX = 330, PITCH = 20, BAR_H = 15, Y_TOP = 42;
-        const H = Y_TOP + bars.length * PITCH + 12;
-        const svgBars = bars.map((b, i) => {
+        const H = Y_TOP + lastBars.length * PITCH + 12;
+        const titlePrefix = eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:";
+        const svgBars = lastBars.map((b, i) => {
           const y = Y_TOP + i * PITCH;
-          const bw = Math.max(1, (b.amount / maxVal) * BAR_MAX);
+          const bw = Math.max(1, (Math.min(100, Math.max(0, Number(b.pctOfTotal) || 0)) / 100) * BAR_MAX);
           const lbl = b.label.length > 26 ? `${b.label.slice(0, 25)}…` : b.label;
           return `<text x="8" y="${y + 12}" font-size="11" fill="var(--text)">${esc(lbl)}</text>
             <rect x="${X0}" y="${y}" width="${bw.toFixed(1)}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-opacity="0.4" stroke-width="0.6" />
-            <text x="${(X0 + bw + 5).toFixed(1)}" y="${y + 11}" font-size="10" fill="var(--text)">${formatNative(b.amount, 1)} ${esc(unit)} (${roundHalfEven(b.pctOfTotal)}%)</text>`;
+            <text x="${(X0 + bw + 5).toFixed(1)}" y="${y + 11}" font-size="10" fill="var(--text)">${formatNative(b.amount, 1)} ${esc(lastMeta.unit)} (${roundHalfEven(b.pctOfTotal)}%)</text>`;
         }).join("");
         plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="8" y="20" font-size="13" font-weight="600" fill="var(--text)">Food record sorted for: ${esc(name)} (${esc(unit)})</text>
+          <text x="8" y="20" font-size="13" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)} (${esc(lastMeta.unit)})</text>
           <rect x="${X0}" y="26" width="${BAR_MAX}" height="12" fill="none" stroke="var(--text)" stroke-opacity="0.65" stroke-width="0.8" />
           <text x="${X0 + BAR_MAX + 5}" y="36" font-size="10" fill="var(--text)">(100 %)</text>
           ${svgBars}
@@ -1317,23 +1336,55 @@ export function openSortModal() {
       nutEl.onchange = refresh;
       bd.querySelectorAll('input[name="gn-mode"]').forEach((r) => { r.onchange = refresh; });
       bd.querySelector("#gn-pick").onclick = async () => {
-        const chosen = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
-        if (!chosen || (Array.isArray(chosen) && !chosen.length)) return;
-        eplPaths = Array.isArray(chosen) ? chosen : [chosen];
-        filesEl.textContent = eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
-        clearBtn.style.display = "";
-        refresh();
+        try {
+          const chosen = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+          if (!chosen || (Array.isArray(chosen) && !chosen.length)) return;
+          const paths = Array.isArray(chosen) ? chosen : [chosen];
+          const nextMerged = [];
+          for (const p of paths) {
+            const plan = await invoke("import_epl_grid", { path: p });
+            const f0 = String(plan?.footerLines?.[0] ?? "");
+            const extDays = Math.max(1, parseInt((f0.startsWith("a") ? f0.slice(1, 3) : "").trim(), 10) || 1);
+            for (const r of (plan?.rows || [])) {
+              const grams = Number(r?.grams);
+              if (String(r?.kind || "").toLowerCase() === "food" && String(r?.code || "").trim() && Number.isFinite(grams) && grams > 0) {
+                nextMerged.push({ ...r, kind: "food", grams: grams / extDays });
+              }
+            }
+          }
+          eplPaths = paths;
+          mergedEplRows = nextMerged;
+          filesEl.textContent = eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+          clearBtn.style.display = "";
+          refresh();
+        } catch (err) {
+          openMessageModal({ title: "Chart", message: String(err) });
+        }
       };
       clearBtn.onclick = () => {
         eplPaths = [];
+        mergedEplRows = null;
         filesEl.textContent = "Current workspace food record";
         clearBtn.style.display = "none";
         refresh();
       };
       bd.querySelector("#gn-clip").onclick = async () => {
-        const txt = [`Sorted for ${lastMeta.name} (${lastMeta.unit})`, ...lastBars.map((b) => `${b.label}\t${b.amount.toFixed(1)}\t${b.pctOfTotal.toFixed(1)}%`)].join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#gn-svg-canvas"), txt);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svgEl = bd.querySelector("#gn-svg-canvas");
+        if (!lastBars.length || !svgEl) {
+          openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+          return;
+        }
+        const txt = [
+          `Sorted for ${lastMeta.name} (${lastMeta.unit})`,
+          ...lastBars.map((b) => `${b.label}\t${formatNative(b.amount, 1)}\t${roundHalfEven(b.pctOfTotal)}%`),
+        ].join("\n");
+        const ok = await copySvgToWhiteClipboard(svgEl, txt);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Failed to copy diagram to clipboard.",
+        });
       };
       bd.querySelector("#gn-print").onclick = () => window.print();
       bd.querySelector("#gn-close").onclick = closeModal;
