@@ -484,7 +484,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
   }
   if (mode === "print") {
     const rtf = [
-      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b Food Frequency Questionnaire\\b0\\par\\par \\pard \\qc How often do you eat the following foods? (per week / per month)\\par `,
+      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.\\par `,
     ];
     for (const r of (loaded.rows || [])) {
       if (r.kind === "empty") {
