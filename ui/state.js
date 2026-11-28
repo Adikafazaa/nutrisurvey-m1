@@ -293,11 +293,14 @@ export function pasteAtActiveRow() {
 }
 
 export function insertLineAtActiveRow() {
-  const r0 = state.activeCell.row;
+  if (!state.loaded) return;
+  const [rawR0] = selectedRowRange();
+  const r0 = Math.max(0, Math.min(rawR0, Math.max(0, state.rows.length - 1), MIN_GRID_ROWS - 1));
   commitMutation(() => {
     const meal = state.rows[r0]?.meal || "BREAKFAST";
     state.rows.splice(r0, 0, emptyRow(meal));
-    if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
+    state.activeCell.row = r0;
+    state.selectionRange = null;
   });
 }
 
