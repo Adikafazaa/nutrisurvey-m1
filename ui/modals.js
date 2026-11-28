@@ -1,4 +1,4 @@
-import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat } from "./state.js";
+import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange } from "./state.js";
 
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
@@ -957,7 +957,9 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
 
 // 3. TUberschriften (Headings — 321x169 native left ListBox + right vertical OK / Cancel)
 export function openHeadingsModal(targetRow = state.activeCell.row) {
-  let sel = 0;
+  if (!state.loaded) return;
+  let sel = state.headings.length ? 0 : -1;
+  const resolvedRow = state.selectionRange ? selectedRowRange()[0] : targetRow;
   showModal({
     title: "Headings",
     width: "340px",
@@ -974,9 +976,12 @@ export function openHeadingsModal(targetRow = state.activeCell.row) {
     onMount: (bd) => {
       const tb = bd.querySelector("#hd-tbody");
       const apply = (txt) => {
-        const h = txt.trim();
+        const h = String(txt ?? "").trim();
         if (!h) return;
-        const targetIndex = Number.isInteger(targetRow) && targetRow >= 0 && targetRow < state.rows.length ? targetRow : 0;
+        const maxIdx = Math.max(0, state.rows.length - 1);
+        const targetIndex = Number.isInteger(resolvedRow)
+          ? Math.max(0, Math.min(resolvedRow, maxIdx, MIN_GRID_ROWS - 1))
+          : 0;
         closeModal();
         // Insert heading above active row (never overwrite) and keep cursor anchored to shifted row
         commitMutation((s) => {
@@ -986,27 +991,47 @@ export function openHeadingsModal(targetRow = state.activeCell.row) {
           s.selectionRange = null;
         });
       };
+      const applySelected = () => {
+        if (sel >= 0 && state.headings[sel]) apply(state.headings[sel]);
+      };
       const render = () => {
         tb.innerHTML = "";
+        let selTr = null;
         state.headings.forEach((h, i) => {
           const tr = document.createElement("tr");
-          if (i === sel) tr.classList.add("selected");
+          if (i === sel) {
+            tr.classList.add("selected");
+            selTr = tr;
+          }
           tr.innerHTML = `<td>${esc(h)}</td>`;
           tr.onclick = () => { sel = i; render(); };
           tr.ondblclick = () => apply(h);
           tb.appendChild(tr);
         });
+        selTr?.scrollIntoView?.({ block: "nearest" });
       };
       render();
-      bd.querySelector("#hd-ok").onclick = () => apply(state.headings[sel] || "BREAKFAST");
+      bd.querySelector("#hd-ok").onclick = applySelected;
       bd.querySelector("#hd-cancel").onclick = closeModal;
       const modalBox = bd.querySelector(".ns-modal");
       modalBox.tabIndex = -1;
       modalBox.focus();
       modalBox.onkeydown = (e) => {
-        if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(state.headings.length - 1, sel + 1); render(); }
-        else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-        else if (e.key === "Enter") { e.preventDefault(); apply(state.headings[sel] || "BREAKFAST"); }
+        if (e.key === "ArrowDown") {
+          if (!state.headings.length) return;
+          e.preventDefault();
+          sel = Math.min(state.headings.length - 1, sel + 1);
+          render();
+        } else if (e.key === "ArrowUp") {
+          if (!state.headings.length) return;
+          e.preventDefault();
+          sel = Math.max(0, sel - 1);
+          render();
+        } else if (e.key === "Enter") {
+          if (e.target?.closest?.("button")) return;
+          e.preventDefault();
+          applySelected();
+        }
       };
     },
   });

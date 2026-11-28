@@ -614,7 +614,12 @@ window.addEventListener("keydown", (e) => {
     if (state.loaded) insertLineAtActiveRow();
     return;
   }
-  if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }
+  if (ctrl && e.key.toLowerCase() === "u") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (state.loaded) openHeadingsModal(state.activeCell.row);
+    return;
+  }
   if (ctrl && e.key.toLowerCase() === "e") { e.preventDefault(); if (state.loaded) openEnergyModal(() => syncWorkspace()); return; }
   if (ctrl && e.key.toLowerCase() === "p") { e.preventDefault(); if (state.loaded) openPrintoutModal(false); return; }
   if (ctrl && e.key.toLowerCase() === "g") { e.preventDefault(); if (state.loaded) openChartModal(); return; }
