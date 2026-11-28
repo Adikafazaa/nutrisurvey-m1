@@ -2060,6 +2060,7 @@ const DEFAULT_OPT_ACTIVITIES = [
 ];
 
 export function openEnergyModal(onApplyTarget) {
+  if (!state.loaded) return;
   const ep = state.energyProfile;
   const palNames = ["very light", "light", "medium", "heavy", "very heavy"];
   const uLbl = `${unitEnergyLabel()}/day`;
@@ -2158,19 +2159,10 @@ export function openEnergyModal(onApplyTarget) {
           buttons: [
             { label: "No" },
             { label: "Yes", primary: true, onClick: () => {
-              Object.assign(ep, {
-                name: "", sex: "w", age: 15, heightCm: 120, weightKg: 30, palIndex: 99,
-                activityChoices: [-1, -1, -1, -1, -1, -1, -1],
-                activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
-              });
-              bd.querySelector("#en-name").value = "";
-              bd.querySelector("#en-age").value = "15";
-              bd.querySelector("#en-h").value = "120";
-              bd.querySelector("#en-w").value = "30";
-              bd.querySelector('input[name="en-sex"][value="w"]').checked = true;
               bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
               bd.querySelectorAll(".en-act-sel").forEach((sel) => { sel.value = "-1"; });
-              bd.querySelectorAll(".en-act-min").forEach((inp, idx) => { inp.value = String(ep.activityMinutes[idx]); });
+              const defMins = [420, 1020, 0, 0, 0, 0, 0, 0, 0];
+              bd.querySelectorAll(".en-act-min").forEach((inp, idx) => { inp.value = String(defMins[idx]); });
               bd.dispatchEvent(new CustomEvent("en-recalc"));
             }},
           ],
@@ -2218,31 +2210,47 @@ export function openEnergyModal(onApplyTarget) {
       { label: "Close", primary: true, onClick: closeModal },
     ],
     onMount: (bd) => {
-      const recalc = async () => {
-        ep.name = bd.querySelector("#en-name").value;
-        ep.sex = bd.querySelector('input[name="en-sex"]:checked')?.value || "w";
-        ep.age = Math.max(15, Math.min(99, parseInt(bd.querySelector("#en-age").value || "15", 10)));
-        ep.heightCm = Math.max(120, Math.min(250, parseNativeFloat(bd.querySelector("#en-h").value || "120")));
-        ep.weightKg = Math.max(30, Math.min(500, parseNativeFloat(bd.querySelector("#en-w").value || "30")));
+      const beforeJson = JSON.stringify(ep);
+      const safeNum = (raw, fallback, min, max, isInt = false) => {
+        const n = parseNativeFloat(raw);
+        const base = Number.isFinite(fallback) ? fallback : min;
+        const v = Number.isFinite(n) ? (isInt ? Math.trunc(n) : n) : base;
+        return Math.max(min, Math.min(max, v));
+      };
+      const recalc = async (isUserEdit = false) => {
         const palChecked = bd.querySelector('input[name="en-pal"]:checked');
-        ep.palIndex = palChecked ? parseInt(palChecked.value, 10) : 99;
-        ep.activityChoices = Array.from(bd.querySelectorAll(".en-act-sel")).map((s) => parseInt(s.value ?? "-1", 10));
-        ep.activityRates = [
-          0,
-          2,
-          ...ep.activityChoices.map((ci, j) => (ci >= 0 && state.activities[ci]) ? state.activities[ci][0] : DEFAULT_OPT_ACTIVITIES[j][0]),
-        ];
-        ep.activityMinutes = Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => Math.max(0, Math.min(1440, parseNativeFloat(inp.value) || 0)));
+        const choices = Array.from(bd.querySelectorAll(".en-act-sel")).map((s) => parseInt(s.value ?? "-1", 10));
+        const next = {
+          name: bd.querySelector("#en-name").value,
+          sex: bd.querySelector('input[name="en-sex"]:checked')?.value || "w",
+          age: safeNum(bd.querySelector("#en-age").value, ep.age, 15, 99, true),
+          heightCm: safeNum(bd.querySelector("#en-h").value, ep.heightCm, 120, 250),
+          weightKg: safeNum(bd.querySelector("#en-w").value, ep.weightKg, 30, 500),
+          palIndex: palChecked ? parseInt(palChecked.value, 10) : 99,
+          activityChoices: choices,
+          activityRates: [
+            0,
+            2,
+            ...choices.map((ci, j) => (ci >= 0 && state.activities[ci]) ? state.activities[ci][0] : DEFAULT_OPT_ACTIVITIES[j][0]),
+          ],
+          activityMinutes: Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => safeNum(inp.value, 0, 0, 1440)),
+        };
 
         for (let r = 0; r < 9; r++) {
-          const kjDay = (ep.activityMinutes[r] / 60.0) * (ep.activityRates[r] || 0) * ep.weightKg;
+          const kjDay = (next.activityMinutes[r] / 60.0) * (next.activityRates[r] || 0) * next.weightKg;
           const disp = state.kcal ? kjDay / 4.184 : kjDay;
           bd.querySelector(`#en-ak-${r}`).textContent = String(roundHalfEven(disp));
         }
 
-        savePrefs();
-        const res = await invoke("compute_energy_req", { input: ep });
-        state.targetEnergyKcal = res.recommendedKj > 0 ? (res.recommendedKj / 4.184) : res.recommendedKcal;
+        if (isUserEdit) {
+          Object.assign(ep, next);
+          if (JSON.stringify(ep) !== beforeJson) state.dirty = true;
+          savePrefs();
+        }
+        const res = await invoke("compute_energy_req", { input: next });
+        if (isUserEdit) {
+          state.targetEnergyKcal = res.recommendedKj > 0 ? (res.recommendedKj / 4.184) : res.recommendedKcal;
+        }
         const fmtVal = (kcal, kj) => `${roundHalfEven(state.kcal ? kcal : kj)} ${uLbl}`;
         bd.querySelector("#en-bmr").textContent = fmtVal(res.bmrKcal, res.bmrKj);
         bd.querySelector("#en-act").textContent = fmtVal(res.activityKcal, res.activityKj);
@@ -2256,33 +2264,50 @@ export function openEnergyModal(onApplyTarget) {
         bd.querySelector("#en-bmi-mk").style.left = `${pct}%`;
       };
 
-      bd.addEventListener("en-recalc", recalc);
-      ["#en-name", "#en-age", "#en-h", "#en-w"].forEach((s) => { bd.querySelector(s).oninput = recalc; });
-      bd.querySelectorAll('input[name="en-sex"], .en-act-sel').forEach((el) => { el.onchange = recalc; });
+      bd.addEventListener("en-recalc", () => recalc(true));
+      ["#en-name", "#en-age", "#en-h", "#en-w"].forEach((s) => { bd.querySelector(s).oninput = () => recalc(true); });
+      bd.querySelectorAll('input[name="en-sex"], .en-act-sel').forEach((el) => { el.onchange = () => recalc(true); });
       // Native sehrleichtClick clears Optional 24h minutes so Kind of work & 24h activities override cleanly
       bd.querySelectorAll('input[name="en-pal"]').forEach((el) => {
         el.onchange = () => {
           bd.querySelectorAll(".en-act-min").forEach((inp) => { inp.value = "0"; });
-          recalc();
+          recalc(true);
         };
       });
-      // Editing optional activity minutes fills Sitting = 1440 - sumOthers (or adjusts Sleeping if Sitting edited) and clears PAL radio
+      // Editing optional activity minutes balances Sitting/Sleeping within 1440 min and clears PAL radio
       bd.querySelectorAll(".en-act-min").forEach((el) => {
         el.oninput = () => {
           const idx = parseInt(el.dataset.idx, 10);
           const inputs = Array.from(bd.querySelectorAll(".en-act-min"));
+          const vals = inputs.map((inp) => safeNum(inp.value, 0, 0, Infinity));
           if (idx !== 1) {
-            let sumOther = 0;
-            inputs.forEach((inp, j) => { if (j !== 1) sumOther += Math.max(0, parseNativeFloat(inp.value) || 0); });
-            inputs[1].value = sumOther > 0 ? String(Math.max(0, 1440 - sumOther)) : "0";
+            const sumOther = vals.reduce((s, v, j) => (j !== 1 ? s + v : s), 0);
+            if (sumOther <= 1440) {
+              inputs[1].value = String(1440 - sumOther);
+            } else {
+              inputs[1].value = "0";
+              const excess = sumOther - 1440;
+              if (idx === 0) {
+                inputs[0].value = String(Math.max(0, vals[0] - excess));
+              } else {
+                const newSleep = Math.max(0, vals[0] - excess);
+                inputs[0].value = String(newSleep);
+                const rem = excess - (vals[0] - newSleep);
+                if (rem > 0) inputs[idx].value = String(Math.max(0, vals[idx] - rem));
+              }
+            }
           } else {
-            let sumNoSleep = 0;
-            inputs.forEach((inp, j) => { if (j !== 0) sumNoSleep += Math.max(0, parseNativeFloat(inp.value) || 0); });
-            inputs[0].value = sumNoSleep > 0 ? String(Math.max(0, 1440 - sumNoSleep)) : "0";
+            const sumNoSleep = vals.reduce((s, v, j) => (j !== 0 ? s + v : s), 0);
+            if (sumNoSleep <= 1440) {
+              inputs[0].value = sumNoSleep > 0 ? String(1440 - sumNoSleep) : "0";
+            } else {
+              inputs[0].value = "0";
+              inputs[1].value = String(Math.max(0, vals[1] - (sumNoSleep - 1440)));
+            }
           }
-          const anyMin = inputs.some((inp) => (parseNativeFloat(inp.value) || 0) > 0);
+          const anyMin = inputs.some((inp) => safeNum(inp.value, 0, 0, 1440) > 0);
           if (anyMin) bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
-          recalc();
+          recalc(true);
         };
       });
       bd.querySelector("#en-info").onclick = () => openMessageModal({
@@ -2292,11 +2317,12 @@ export function openEnergyModal(onApplyTarget) {
       bd.querySelector("#en-loss-btn").onclick = () => {
         if ((ep.weightKg / Math.pow(ep.heightCm / 100, 2)) < 19) {
           openMessageModal({ title: "Notice", message: "Your BMI is already below the optimum range." });
+          return;
         }
         openWeightDiagramModal(ep, false);
       };
       bd.querySelector("#en-gain-btn").onclick = () => openWeightDiagramModal(ep, true);
-      recalc();
+      recalc(false);
     },
   });
 }
