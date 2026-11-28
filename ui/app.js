@@ -635,7 +635,13 @@ window.addEventListener("keydown", (e) => {
   }
   if (ctrl && e.key.toLowerCase() === "p") { e.preventDefault(); if (state.loaded) openPrintoutModal(false); return; }
   if (ctrl && e.key.toLowerCase() === "g") { e.preventDefault(); if (state.loaded) openChartModal(); return; }
-  if (ctrl && e.key.toLowerCase() === "d") { e.preventDefault(); if (state.loaded) openDeficitModal(); return; }
+  if (ctrl && e.key.toLowerCase() === "d") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (!state.loaded) return;
+    openDeficitModal();
+    return;
+  }
   if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
   if (e.key === "F3") { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
   if (e.key === "F1") { e.preventDefault(); openHelpModal("contents"); return; }

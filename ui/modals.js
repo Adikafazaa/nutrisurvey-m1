@@ -2768,23 +2768,54 @@ export async function openRecommendationsModal(onSave) {
 }
 
 export async function openDeficitModal() {
-  const list = await invoke("get_deficit_foods", {
-    rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
-    recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
-    use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
-  });
+  if (!state.loaded) return;
+  let rawList;
+  try {
+    rawList = await invoke("get_deficit_foods", {
+      rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
+      recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
+      use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
+    });
+  } catch (err) {
+    openMessageModal({ title: "Foods for deficit supply", message: String(err) });
+    return;
+  }
+  const list = (Array.isArray(rawList) ? rawList : [])
+    .map((d) => ({ ...d, foods: (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0) }))
+    .filter((d) => d.foods.length > 0);
   if (!list.length) {
     openMessageModal({ title: "Foods for deficit supply", message: "No nutrient deficits (< 100%) with matching deficit-supply entries." });
     return;
   }
+  const wsRows = state.workspaceResult?.rows || [];
+  const wsLabel = (r) => String(state.meta?.[r.index]?.name || r.name || "").trim();
+  const findWsRow = (name) => {
+    const target = String(name || "").trim();
+    const targetLc = target.toLowerCase();
+    return wsRows.find((r) => wsLabel(r) === target) || wsRows.find((r) => wsLabel(r).toLowerCase() === targetLc) || null;
+  };
   const rtf = [
     `${RTF_A4_PREAMBLE}\\pard\\f0\\fs30\\b With the following foods you can fullfill the deficits\\b0\\fs24\\par\\par `,
   ];
   for (const d of list) {
-    rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} (${roundHalfEven(d.pctOfRec)}%)\\b0\\par `);
-    rtf.push(`\\tqr\\tx6200 Food\\tab ${escRtf(d.unit)}/100g\\par\\pard `);
-    for (const f of d.foods) {
-      rtf.push(`${escRtf(f.name)}\\tab ${formatNative(f.amountPer100g, 1)} ${escRtf(d.unit)}\\par `);
+    const ws = findWsRow(d.nutrientName);
+    const rec = ws?.recommended != null ? Number(ws.recommended) : 0;
+    const amt = Number(ws?.amount || 0);
+    const deficit = rec > 0 && rec > amt ? rec - amt : 0;
+    if (deficit > 0 && rec > 0) {
+      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} ${formatNative(deficit, 1)} ${escRtf(d.unit)} (${roundHalfEven(d.pctOfRec)}%, Rec: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day)\\b0\\par `);
+      rtf.push(`\\tqr\\tx6200 Food\\tab Needed (g) / per 100g\\par\\pard `);
+      for (const f of d.foods) {
+        const per100 = Number(f.amountPer100g);
+        const gramsNeeded = roundHalfEven((deficit / per100) * 100);
+        rtf.push(`${escRtf(f.name)}\\tab ~${gramsNeeded} g (${formatNative(per100, 1)} ${escRtf(d.unit)}/100g)\\par `);
+      }
+    } else {
+      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} (${roundHalfEven(d.pctOfRec)}%)\\b0\\par `);
+      rtf.push(`\\tqr\\tx6200 Food\\tab ${escRtf(d.unit)}/100g\\par\\pard `);
+      for (const f of d.foods) {
+        rtf.push(`${escRtf(f.name)}\\tab ${formatNative(f.amountPer100g, 1)} ${escRtf(d.unit)}\\par `);
+      }
     }
     rtf.push("\\par ");
   }
