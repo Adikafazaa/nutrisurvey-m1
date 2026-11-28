@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `12` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `13` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `90` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `89` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -68,7 +68,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `1.2.3` | Paste (`Ctrl+V`) | [1.2.3_paste_ctrl_v.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.3_paste_ctrl_v.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): Insert `splice`, `!state.loaded`, `<input>` guard, reset `selectionRange` |
 | `1.2.4` | Delete contents (`Ctrl+Del`) | [1.2.4_delete_contents_ctrl_del.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.4_delete_contents_ctrl_del.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, boundary `rows`, `<input>` guard `Ctrl+Del`, reset `selectionRange` |
 | `1.2.5` | Insert line (`Ins`) | [1.2.5_insert_line_ins.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.5_insert_line_ins.md) | `[DONE]` | Lolos uji QA 5/5 skenario (`state.js` & `app.js` only): `!state.loaded`, `selectedRowRange()[0]` + clamp, reset `selectionRange`, `<input>`/`<select>` & modifier guard `Insert` |
-| `1.2.6` | Delete empty lines | `02-menu-edit/1.2.6_delete_empty_lines.md` | `[PENDING]` | Hook state only |
+| `1.2.6` | Delete empty lines | [1.2.6_delete_empty_lines.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.6_delete_empty_lines.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`state.js` only): `!state.loaded`, null-safe `r && r.kind !== "empty"`, pertahankan `clipboardRows` & `dirty` snapshot |
 | `1.2.7` | Headings... (`Ctrl+U`) | `02-menu-edit/1.2.7_headings_ctrl_u.md` | `[PENDING]` | — |
 | `1.2.8` | Information for the food record | `02-menu-edit/1.2.8_information_for_the_food_record.md` | `[PENDING]` | — |
 

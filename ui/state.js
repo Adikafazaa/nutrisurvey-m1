@@ -317,8 +317,9 @@ export function deleteSelectedContents() {
 }
 
 export function deleteEmptyLines() {
+  if (!state.loaded) return;
   commitMutation(() => {
-    state.rows = state.rows.filter((r) => r.kind !== "empty");
+    state.rows = state.rows.filter((r) => r && r.kind !== "empty");
     state.activeCell.row = 0;
     state.selectionRange = null;
   });
