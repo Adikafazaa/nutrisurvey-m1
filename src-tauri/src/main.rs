@@ -5,19 +5,20 @@ pub mod core;
 use crate::core::{
     analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
     compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
-    compute_food_group_distribution, compute_nutrient_stats, compute_recipe_nutrients,
-    compute_row_values, decode_cp1252, encode_cp1252, export_diet_epl_grid, export_foods_txt,
-    import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new, parse_anthro_children,
-    parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl, parse_diet_epl_grid,
-    parse_epl_days, parse_epl_rec_and_profile, parse_gruppen, parse_interview, parse_rcd,
-    parse_retention_schemes, parse_rezepte, parse_sprache, parse_sprache_extras,
-    parse_sprache_main_groups, rows_to_diet_items, save_anthro_children, save_bls, save_rcd,
-    save_rezepte, save_sprache_full, search_foods_advanced, simulate_weight_curve,
-    unroll_recipe_items, AnthroChild, AnthroCurvePoint, AnthroResult, DietItem, EnergyInput,
-    EnergyOutput, FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, GridRowKind, InterviewNode,
-    LmsRow, MacroPct, NutrientCriterion, NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption,
-    RecGroup, RecipeEntry, RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput,
-    WhoLmsRow, KCAL_FACTOR,
+    compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_stats,
+    compute_recipe_nutrients, compute_row_values, compute_single_nutrients_report, decode_cp1252,
+    encode_cp1252, export_diet_epl_grid, export_foods_txt, import_foods_txt, macro_energy_pct,
+    nutrient_presets, parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls,
+    parse_deckung, parse_diet_epl, parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile,
+    parse_gruppen, parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes,
+    parse_rezepte, parse_sprache, parse_sprache_extras, parse_sprache_main_groups,
+    rows_to_diet_items, save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
+    search_foods_advanced, simulate_weight_curve, unroll_recipe_items, AnthroChild,
+    AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput,
+    FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
+    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion,
+    NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
+    RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -32,6 +33,7 @@ struct AppState {
     foods: Vec<FoodRecord>,
     by_code: HashMap<String, usize>,
     groups: Vec<(String, String)>,
+    gruppen_tree: Vec<FoodGroupTree>,
     rec_files: HashMap<String, Vec<RecGroup>>,
     headings: Vec<String>,
     activities: Vec<(u32, String)>,
@@ -146,6 +148,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     } else {
         parse_gruppen(&path.join("gruppen.dat")).unwrap_or_default()
     };
+    let gruppen_tree = parse_gruppen_tree(&path.join("gruppen.dat")).unwrap_or_default();
     let deckung = parse_deckung(&path.join("DECKUNG.DAT")).unwrap_or_default();
     let recipes = parse_rezepte(&path.join("rezepte.dat")).unwrap_or_default();
     let retention = parse_retention_schemes(&path.join("Naehrstoff_Erhaltung.dat")).unwrap_or_default();
@@ -211,6 +214,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     st.foods = foods;
     st.by_code = by_code;
     st.groups = groups.clone();
+    st.gruppen_tree = gruppen_tree;
     st.rec_files = rec_files;
     st.headings = headings.clone();
     st.activities = activities.clone();
@@ -505,6 +509,44 @@ fn compute_nutrient_sorting_cmd(
     Ok((bars, name, unit))
 }
 
+#[cfg(target_os = "windows")]
+fn find_spreadsheet_exe() -> Option<String> {
+    const REG_KEYS: [&str; 3] = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+    ];
+    for key in REG_KEYS {
+        let Ok(out) = std::process::Command::new("reg").args(["query", key, "/ve"]).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let Some((_, value)) = line.split_once("REG_SZ") else {
+                continue;
+            };
+            let p = value.trim().trim_matches('"');
+            if p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file() {
+                return Some(p.to_string());
+            }
+        }
+    }
+    const CANDIDATES: [&str; 5] = [
+        r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\Microsoft Office\Office16\EXCEL.EXE",
+        r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\LibreOffice\program\scalc.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\scalc.exe",
+    ];
+    CANDIDATES
+        .iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .map(|p| p.to_string())
+}
+
 fn write_cp1252_and_open(
     path: Option<String>,
     default_name: &str,
@@ -534,7 +576,18 @@ fn write_cp1252_and_open(
     let out_str = target.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
+        let mut launched = false;
+        if default_ext == "txt" {
+            if let Some(exe) = find_spreadsheet_exe() {
+                launched = std::process::Command::new(exe)
+                    .arg(&out_str)
+                    .spawn()
+                    .is_ok();
+            }
+        }
+        if !launched {
+            let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -750,18 +803,30 @@ fn get_food_group_distribution(
     rows: Vec<GridRow>,
     display_indices: Vec<usize>,
     kcal: bool,
+    days: Option<u32>,
     state: State<Mutex<AppState>>,
-) -> Result<Vec<FoodGroupDistRow>, String> {
+) -> Result<FoodGroupDistributionReport, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let items = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-    Ok(compute_food_group_distribution(
+    let mut report = compute_food_group_distribution_detailed(
         &items,
         &st.by_code,
         &st.foods,
-        &st.groups,
+        &st.gruppen_tree,
         &display_indices,
         kcal,
-    ))
+    );
+    let (meal_blocks, total_daily) = compute_single_nutrients_report(
+        &rows,
+        &st.by_code,
+        &st.foods,
+        &display_indices,
+        kcal,
+        days.unwrap_or(1),
+    );
+    report.meal_blocks = meal_blocks;
+    report.total_daily = total_daily;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1290,6 +1355,7 @@ fn main() {
             foods: Vec::new(),
             by_code: HashMap::new(),
             groups: Vec::new(),
+            gruppen_tree: Vec::new(),
             rec_files: HashMap::new(),
             headings: Vec::new(),
             activities: Vec::new(),

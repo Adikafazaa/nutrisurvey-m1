@@ -2959,37 +2959,74 @@ export async function openFoodGroupsModal() {
   const hasName = (ni) => state.meta?.[ni]?.name?.trim();
   const primary = (state.displayIndices || []).filter(hasName);
   const idxs = primary.length ? primary : DEFAULT_DISPLAY_INDICES.filter(hasName);
-  if (!idxs.length) {
-    openMessageModal({ title: "Food group distribution (%)", message: "No nutrients selected to display." });
-    return;
-  }
-  let rows;
+  if (!idxs.length) return;
+  let report;
   try {
-    rows = await invoke("get_food_group_distribution", {
-      rows: state.rows, displayIndices: idxs, kcal: state.kcal,
+    report = await invoke("get_food_group_distribution", {
+      rows: state.rows, displayIndices: idxs, kcal: state.kcal, days: state.days,
     });
   } catch (err) {
     openMessageModal({ title: "Food group distribution (%)", message: String(err) });
     return;
   }
-  const validRows = (Array.isArray(rows) ? rows : []).filter(
-    (r) => r && Number.isFinite(Number(r.totalGrams)) && Number(r.totalGrams) > 0,
-  );
-  if (!validRows.length) {
-    openMessageModal({ title: "Food group distribution (%)", message: "The current food record has no foods to evaluate." });
-    return;
-  }
+  if (!report?.hasEnergy) return;
+  const roundHalfUp = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
+  };
+  const fmtHalfUp = (v, dec = 1) => {
+    if (v == null || Number.isNaN(Number(v))) return "";
+    const scale = 10 ** dec;
+    const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
+    return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+  };
+  const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
+  const fmtUnit = (u) => {
+    const s = String(u || "");
+    return s.length === 1 ? ` ${s}` : s;
+  };
   const tsv = [
     "Distribution of the foods to the food groups",
     "",
-    ["", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
+    ["", " Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
     "",
   ];
-  for (const r of validRows) {
-    tsv.push(r.groupLabel);
-    tsv.push([`Sum of this food group:`, `${roundHalfEven(r.totalGrams)} g`, ...(r.pctValues || []).map((p) => `${formatNative(p, 1)} %`)].join("\t"));
+  for (const grp of report.groups || []) {
+    tsv.push(grp.groupLabel);
+    tsv.push("");
+    for (const sg of grp.subgroups || []) {
+      tsv.push([sg.subLabel, `${String(roundHalfUp(Math.fround(Number(sg.totalGrams)))).padStart(4, " ")} g  `, ...(sg.pctValues || []).map(fmtDistPct)].join("\t"));
+    }
+    if (grp.hasSum) {
+      tsv.push("");
+      tsv.push(["Sum of this food group:", "", ...(grp.pctValues || []).map(fmtDistPct)].join("\t"));
+      tsv.push("");
+    }
+  }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("Single nutrients of the food record: ");
+  tsv.push("");
+  tsv.push(["Food", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"));
+  tsv.push(["", " g", ...idxs.map((ni) => fmtUnit(ni === 0 ? unitEnergyLabel() : state.meta?.[ni]?.unit || ""))].join("\t"));
+  for (const blk of report.mealBlocks || []) {
+    const hs = (blk.headings || []).filter(Boolean);
+    if (hs.length) {
+      for (const h of hs) tsv.push(h);
+      tsv.push("");
+    }
+    for (const it of blk.items || []) {
+      const amt = Math.abs(it.grams - Math.round(it.grams)) < 1e-4 ? String(Math.round(it.grams)) : fmtHalfUp(it.grams, 1);
+      tsv.push([it.name, amt, ...(it.values || []).map((v) => v == null ? "" : fmtHalfUp(v, 1))].join("\t"));
+    }
+    tsv.push("");
+    tsv.push(["Sum for this meal: ", "", ...(blk.sumValues || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
+    tsv.push(["", "", ...(blk.pctValues || []).map((p, i) => blk.hasPctDen?.[i] ? `${fmtHalfUp(p, 1)}%` : " 0%")].join("\t"));
     tsv.push("");
   }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("");
+  tsv.push(["Sum: ", "", ...(report.totalDaily || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 
