@@ -87,6 +87,19 @@ export function unitEnergyLabel() {
   return state.kcal ? "kcal" : "kJ";
 }
 
+const roundHalfUp = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
+};
+
+const fmtHalfUp = (v, dec = 1) => {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const scale = 10 ** dec;
+  const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
+  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+};
+
 function formatStatPair(stats, ni, usePortionScale = false) {
   const fmt = (raw) => {
     if (raw == null || raw < 0) return "0.0";
@@ -1245,18 +1258,27 @@ export function openSortModal() {
     return;
   }
   const nutOpts = nutMeta
-    .map((m) => `<option value="${m.index}">${esc(m.name)}${m.index === 0 ? ` (${unitEnergyLabel()})` : m.unit ? ` (${esc(m.unit)})` : ""}</option>`)
+    .map((m) => `<option value="${m.index}">${esc(m.name)}</option>`)
     .join("");
   let eplPaths = [];
   let mergedEplRows = null;
   let lastBars = [];
-  let lastMeta = { name: "", unit: "" };
+  let lastChartLayout = null;
+  let lastMeta = { name: "" };
+  const currentFileLabel = () => {
+    if (eplPaths.length) return eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+    const p = String(state.currentFilePath || "").trim();
+    const fname = p ? p.split(/[\\/]/).pop() : "noname.epl";
+    const info = String(state.footerLines?.[2] ?? "").replace(/[\r\n]+/g, " ").trim();
+    return info ? `${fname}  ${info}` : fname;
+  };
+  const sortTitlePrefix = () => (eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:");
 
   showModal({
     title: "Chart",
-    width: "700px",
+    width: "760px",
     bodyHtml: `
-      <div class="modal-scroll" style="height:290px;padding:8px" id="gn-plot"></div>
+      <div class="modal-scroll chart-scroll-box" style="max-height:310px;min-height:220px;padding:8px" id="gn-plot"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
         <div class="dlg-col" style="width:210px">
           <select id="gn-nut" tabindex="1">${nutOpts}</select>
@@ -1272,7 +1294,7 @@ export function openSortModal() {
             <button type="button" id="gn-pick" tabindex="7">Select .epl files...</button>
             <button type="button" id="gn-clear" style="display:none">Use current</button>
           </div>
-          <div id="gn-files" style="font-size:11px;color:var(--muted)">Current workspace food record</div>
+          <div id="gn-files" style="font-size:11px;color:var(--muted);word-break:break-word">Current workspace food record</div>
         </div>
         <div class="dlg-vbtns" style="width:94px">
           <button type="button" id="gn-clip" tabindex="4">Clipboard</button>
@@ -1285,51 +1307,107 @@ export function openSortModal() {
       const plotEl = bd.querySelector("#gn-plot");
       const filesEl = bd.querySelector("#gn-files");
       const clearBtn = bd.querySelector("#gn-clear");
+      filesEl.textContent = currentFileLabel();
 
       const refresh = async () => {
         const ni = parseInt(nutEl.value, 10);
         if (!Number.isInteger(ni)) {
           lastBars = [];
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No nutrient selected.</div>`;
           return;
         }
         const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
-        let bars, name, unit;
+        let bars, name;
         try {
-          [bars, name, unit] = await invoke("compute_nutrient_sorting_cmd", {
+          [bars, name] = await invoke("compute_nutrient_sorting_cmd", {
             rows: mergedEplRows || state.rows,
             eplPaths: [],
             nutrientIndex: ni,
             byGroup,
             kcal: state.kcal,
-            days: mergedEplRows ? 1 : state.days,
+            days: 1,
           });
         } catch (err) {
           lastBars = [];
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">${esc(String(err))}</div>`;
           return;
         }
         lastBars = Array.isArray(bars) ? bars : [];
-        lastMeta = { name: name || "", unit: unit || "" };
+        lastMeta = { name: name || "" };
         if (!lastBars.length) {
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(lastMeta.name)}.</div>`;
           return;
         }
-        const W = 640, X0 = 190, BAR_MAX = 330, PITCH = 20, BAR_H = 15, Y_TOP = 42;
+        const LEFT_PAD = 8, LABEL_GAP = 12, MIN_X0 = 180, MAX_LBL_W = 310, BAR_MAX = 400, RIGHT_PAD = 56, PITCH = 22, BAR_H = 20, Y_GUIDE = 32, GUIDE_H = 21, Y_TOP = 58;
+        const measureCtx = document.createElement("canvas").getContext("2d");
+        if (measureCtx) measureCtx.font = '11.5px "Times New Roman", Georgia, serif';
+        const measureLbl = (s) => (measureCtx ? measureCtx.measureText(String(s ?? "")).width : String(s ?? "").length * 6.0);
+        const ellipsizeLbl = (text, maxPx) => {
+          const str = String(text ?? "");
+          if (measureLbl(str) <= maxPx) return str;
+          let lo = 0, hi = str.length;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (measureLbl(`${str.slice(0, mid).trimEnd()}...`) <= maxPx) lo = mid;
+            else hi = mid - 1;
+          }
+          const cut = str.slice(0, lo).trimEnd();
+          return cut ? `${cut}...` : "...";
+        };
+        const maxLblPx = Math.max(0, ...lastBars.map((b) => measureLbl(b.label)));
+        const labelColW = Math.max(MIN_X0 - LEFT_PAD - LABEL_GAP, Math.min(MAX_LBL_W, Math.ceil(maxLblPx)));
+        const X0 = LEFT_PAD + labelColW + LABEL_GAP;
+        const W = X0 + BAR_MAX + RIGHT_PAD;
         const H = Y_TOP + lastBars.length * PITCH + 12;
-        const titlePrefix = eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:";
-        const svgBars = lastBars.map((b, i) => {
+        const titlePrefix = sortTitlePrefix();
+        const fileLbl = currentFileLabel();
+        const dispFileLbl = ellipsizeLbl(fileLbl, BAR_MAX - 12);
+        const fileBoxW = Math.min(BAR_MAX - 6, Math.max(24, Math.ceil(measureLbl(dispFileLbl) + 8)));
+        const renderedItems = lastBars.map((b) => {
+          const pct = Math.fround(Number(b.pctOfTotal)) || 0;
+          const bw = Math.max(1, roundHalfUp((Math.min(100, Math.max(0, pct)) / 100) * BAR_MAX));
+          return {
+            label: b.label,
+            dispLbl: ellipsizeLbl(b.label, labelColW),
+            bw,
+            pctRounded: roundHalfUp(pct),
+          };
+        });
+        const svgBars = renderedItems.map((it, i) => {
           const y = Y_TOP + i * PITCH;
-          const bw = Math.max(1, (Math.min(100, Math.max(0, Number(b.pctOfTotal) || 0)) / 100) * BAR_MAX);
-          const lbl = b.label.length > 26 ? `${b.label.slice(0, 25)}…` : b.label;
-          return `<text x="8" y="${y + 12}" font-size="11" fill="var(--text)">${esc(lbl)}</text>
-            <rect x="${X0}" y="${y}" width="${bw.toFixed(1)}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-opacity="0.4" stroke-width="0.6" />
-            <text x="${(X0 + bw + 5).toFixed(1)}" y="${y + 11}" font-size="10" fill="var(--text)">${formatNative(b.amount, 1)} ${esc(lastMeta.unit)} (${roundHalfEven(b.pctOfTotal)}%)</text>`;
+          return `<text x="${LEFT_PAD}" y="${y + 14}" font-size="11.5" fill="var(--text)"><title>${esc(it.label)}</title>${esc(it.dispLbl)}</text>
+            <rect x="${X0}" y="${y}" width="${it.bw}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-width="0.8" />
+            <text x="${X0 + it.bw + 5}" y="${y + 14}" font-size="11" fill="var(--text)">(${it.pctRounded}%)</text>`;
         }).join("");
-        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="8" y="20" font-size="13" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)} (${esc(lastMeta.unit)})</text>
-          <rect x="${X0}" y="26" width="${BAR_MAX}" height="12" fill="none" stroke="var(--text)" stroke-opacity="0.65" stroke-width="0.8" />
-          <text x="${X0 + BAR_MAX + 5}" y="36" font-size="10" fill="var(--text)">(100 %)</text>
+        lastChartLayout = {
+          W,
+          X0,
+          BAR_MAX,
+          PITCH,
+          BAR_H,
+          GUIDE_H,
+          LEFT_PAD,
+          title: `${titlePrefix} ${lastMeta.name}`,
+          fileLbl,
+          dispFileLbl,
+          fileBoxW,
+          items: renderedItems,
+        };
+        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="'Times New Roman', Georgia, serif">
+          <defs>
+            <pattern id="gn-diag-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-file-clip"><rect x="${X0 + 2}" y="${Y_GUIDE + 1}" width="${BAR_MAX - 4}" height="${GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)}</text>
+          <rect class="chart-100-guide" x="${X0}" y="${Y_GUIDE}" width="${BAR_MAX}" height="${GUIDE_H}" fill="url(#gn-diag-hatch)" stroke="var(--text)" stroke-width="1" />
+          <text x="${X0 + BAR_MAX + 5}" y="${Y_GUIDE + 14}" font-size="11" fill="var(--text)">(100 %)</text>
+          <g clip-path="url(#gn-file-clip)">
+            <rect x="${X0 + 3}" y="${Y_GUIDE + 3}" width="${fileBoxW}" height="15" fill="var(--card)" />
+            <text x="${X0 + 6}" y="${Y_GUIDE + 14}" font-size="11" style="white-space:pre" fill="var(--text)"><title>${esc(fileLbl)}</title>${esc(dispFileLbl)}</text>
+          </g>
           ${svgBars}
         </svg>`;
       };
@@ -1355,7 +1433,7 @@ export function openSortModal() {
           }
           eplPaths = paths;
           mergedEplRows = nextMerged;
-          filesEl.textContent = eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+          filesEl.textContent = currentFileLabel();
           clearBtn.style.display = "";
           refresh();
         } catch (err) {
@@ -1365,7 +1443,7 @@ export function openSortModal() {
       clearBtn.onclick = () => {
         eplPaths = [];
         mergedEplRows = null;
-        filesEl.textContent = "Current workspace food record";
+        filesEl.textContent = currentFileLabel();
         clearBtn.style.display = "none";
         refresh();
       };
@@ -1376,8 +1454,9 @@ export function openSortModal() {
           return;
         }
         const txt = [
-          `Sorted for ${lastMeta.name} (${lastMeta.unit})`,
-          ...lastBars.map((b) => `${b.label}\t${formatNative(b.amount, 1)}\t${roundHalfEven(b.pctOfTotal)}%`),
+          `${sortTitlePrefix()} ${lastMeta.name}`,
+          currentFileLabel(),
+          ...lastBars.map((b) => `${b.label}\t${roundHalfUp(Math.fround(Number(b.pctOfTotal)))}%`),
         ].join("\n");
         const ok = await copySvgToWhiteClipboard(svgEl, txt);
         openMessageModal({
@@ -1387,10 +1466,62 @@ export function openSortModal() {
             : "Failed to copy diagram to clipboard.",
         });
       };
-      bd.querySelector("#gn-print").onclick = () => window.print();
+      bd.querySelector("#gn-print").onclick = () => {
+        if (!lastChartLayout || !lastChartLayout.items.length) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        document.getElementById("gn-print-frame")?.remove();
+        const frame = document.createElement("iframe");
+        frame.id = "gn-print-frame";
+        frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+        document.body.appendChild(frame);
+        const L = lastChartLayout;
+        const headerSvg = `<svg viewBox="0 0 ${L.W} 56">
+          <defs>
+            <pattern id="gn-print-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="#000000" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-print-file-clip"><rect x="${L.X0 + 2}" y="31" width="${L.BAR_MAX - 4}" height="${L.GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="#000000">${esc(L.title)}</text>
+          <rect x="${L.X0}" y="30" width="${L.BAR_MAX}" height="${L.GUIDE_H}" fill="url(#gn-print-hatch)" stroke="#000000" stroke-width="1" />
+          <text x="${L.X0 + L.BAR_MAX + 5}" y="44" font-size="11" fill="#000000">(100 %)</text>
+          <g clip-path="url(#gn-print-file-clip)">
+            <rect x="${L.X0 + 3}" y="33" width="${L.fileBoxW}" height="15" fill="#ffffff" />
+            <text x="${L.X0 + 6}" y="44" font-size="11" style="white-space:pre" fill="#000000">${esc(L.dispFileLbl)}</text>
+          </g>
+        </svg>`;
+        const rowsHtml = L.items.map((it) => `<div class="print-row"><svg viewBox="0 0 ${L.W} ${L.PITCH}">
+          <text x="${L.LEFT_PAD}" y="15" font-size="11.5" fill="#000000">${esc(it.dispLbl)}</text>
+          <rect x="${L.X0}" y="1" width="${it.bw}" height="${L.BAR_H}" fill="#008000" stroke="#000000" stroke-width="0.8" />
+          <text x="${L.X0 + it.bw + 5}" y="15" font-size="11" fill="#000000">(${it.pctRounded}%)</text>
+        </svg></div>`).join("");
+        const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; font-family: 'Times New Roman', Georgia, serif; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-row svg, .print-hdr svg { display: block; width: 100%; height: auto; }`;
+        const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet"><div class="print-hdr">${headerSvg}</div>${rowsHtml}</div></body></html>`;
+        try {
+          const win = frame.contentWindow;
+          if (!win) throw new Error("Print frame unavailable.");
+          const doc = win.document;
+          doc.open();
+          doc.write(html);
+          doc.close();
+          win.addEventListener("afterprint", () => frame.remove(), { once: true });
+          win.focus();
+          win.print();
+        } catch (err) {
+          frame.remove();
+          openMessageModal({ title: "Print", message: String(err) });
+        }
+      };
       bd.querySelector("#gn-close").onclick = closeModal;
       refresh();
     },
+    onClose: () => document.getElementById("gn-print-frame")?.remove(),
   });
 }
 
@@ -2970,17 +3101,6 @@ export async function openFoodGroupsModal() {
     return;
   }
   if (!report?.hasEnergy) return;
-  const roundHalfUp = (v) => {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return 0;
-    return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
-  };
-  const fmtHalfUp = (v, dec = 1) => {
-    if (v == null || Number.isNaN(Number(v))) return "";
-    const scale = 10 ** dec;
-    const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
-    return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
-  };
   const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
   const fmtUnit = (u) => {
     const s = String(u || "");

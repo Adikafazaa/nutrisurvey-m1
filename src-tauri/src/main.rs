@@ -5,19 +5,20 @@ pub mod core;
 use crate::core::{
     analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
     compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
-    compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_stats,
-    compute_recipe_nutrients, compute_row_values, compute_single_nutrients_report, decode_cp1252,
-    encode_cp1252, export_diet_epl_grid, export_foods_txt, import_foods_txt, macro_energy_pct,
-    nutrient_presets, parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls,
-    parse_deckung, parse_diet_epl, parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile,
-    parse_gruppen, parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes,
-    parse_rezepte, parse_sprache, parse_sprache_extras, parse_sprache_main_groups,
-    rows_to_diet_items, save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
+    compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
+    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values,
+    compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
+    export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new,
+    parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
+    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_gruppen,
+    parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
+    parse_sprache, parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items,
+    save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
     search_foods_advanced, simulate_weight_curve, unroll_recipe_items, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
-    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion,
-    NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
+    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion, NutrientMeta,
+    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
@@ -416,15 +417,6 @@ fn get_recipe_composition(
     Ok(st.recipes.get(code.trim()).cloned())
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct NutrientSortBar {
-    label: String,
-    sublabel: String,
-    amount: f32,
-    pct_of_total: f32,
-}
-
 #[tauri::command]
 fn compute_nutrient_sorting_cmd(
     rows: Vec<GridRow>,
@@ -442,70 +434,21 @@ fn compute_nutrient_sorting_cmd(
         st.meta.get(nutrient_index).map(|m| m.unit.clone()).unwrap_or_default()
     };
     let name = st.meta.get(nutrient_index).map(|m| m.name.clone()).unwrap_or_default();
-    let d = days.max(1) as f32;
-
-    let item_val = |code: &str, grams: f32| -> f32 {
-        let Some(&idx) = st.by_code.get(code) else { return 0.0; };
-        let raw = *st.foods[idx].nutrients.get(nutrient_index).unwrap_or(&-1.0);
-        if raw < 0.0 {
-            return 0.0;
-        }
-        let v = if nutrient_index == 0 && kcal { raw / KCAL_FACTOR } else { raw };
-        (v / 100.0) * grams / d
-    };
-
-    let mut bars: Vec<NutrientSortBar> = if !epl_paths.is_empty() {
-        let mut out = Vec::new();
-        for p in &epl_paths {
-            let pb = PathBuf::from(p);
-            if let Ok((_, footers)) = parse_diet_epl_grid(&pb, &st.by_code, &st.foods) {
-                let ext_days = parse_epl_days(&footers) as f32;
-                if let Ok(raw_items) = parse_diet_epl(&pb, &st.by_code, &st.foods) {
-                    let items = unroll_recipe_items(&raw_items, &st.recipes);
-                    let sum: f32 = items.iter().map(|it| item_val(&it.code, it.grams) * d / ext_days).sum();
-                    let fname = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
-                    out.push(NutrientSortBar { label: fname, sublabel: String::new(), amount: sum, pct_of_total: 0.0 });
-                }
-            }
-        }
-        out
-    } else if by_group {
-        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-        let mut map: HashMap<String, f32> = HashMap::new();
-        for it in unrolled {
-            let pfx: String = it.code.chars().take(1).collect::<String>().to_uppercase();
-            if !pfx.is_empty() {
-                *map.entry(pfx).or_insert(0.0) += item_val(&it.code, it.grams);
-            }
-        }
-        map.into_iter()
-            .filter(|(_, v)| *v > 0.0)
-            .map(|(code, amount)| {
-                let lbl = st.groups.iter().find(|(k, _)| k.starts_with(&code)).map(|(_, l)| format!("({code}) {l}")).unwrap_or(code);
-                NutrientSortBar { label: lbl, sublabel: String::new(), amount, pct_of_total: 0.0 }
-            })
-            .collect()
+    let bars = if epl_paths.is_empty() {
+        compute_nutrient_sorting(
+            &st.foods,
+            &st.by_code,
+            &st.recipes,
+            &st.groups,
+            &rows,
+            nutrient_index,
+            by_group,
+            kcal,
+            days,
+        )
     } else {
-        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-        let mut map: HashMap<String, (String, f32)> = HashMap::new();
-        for it in unrolled {
-            let v = item_val(&it.code, it.grams);
-            let e = map.entry(it.code.clone()).or_insert_with(|| (it.name.clone(), 0.0));
-            e.1 += v;
-        }
-        map.into_iter()
-            .filter(|(_, (_, v))| *v > 0.0)
-            .map(|(code, (nm, amount))| NutrientSortBar { label: nm, sublabel: code, amount, pct_of_total: 0.0 })
-            .collect()
+        Vec::new()
     };
-
-    bars.sort_by(|a, b| b.amount.partial_cmp(&a.amount).unwrap_or(std::cmp::Ordering::Equal));
-    let total: f32 = bars.iter().map(|b| b.amount).sum();
-    if total > 0.0 {
-        for b in &mut bars {
-            b.pct_of_total = b.amount / total * 100.0;
-        }
-    }
     Ok((bars, name, unit))
 }
 
