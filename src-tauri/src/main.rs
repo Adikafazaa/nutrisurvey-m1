@@ -108,6 +108,7 @@ struct DeficitFood {
     code: String,
     name: String,
     amount_per_100g: f32,
+    energy_per_100g: f32,
 }
 
 #[derive(serde::Serialize)]
@@ -115,8 +116,17 @@ struct DeficitFood {
 struct DeficitGroup {
     nutrient_name: String,
     unit: String,
+    deficit: f32,
+    recommended: f32,
     pct_of_rec: f32,
     foods: Vec<DeficitFood>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeficitReport {
+    has_deckung: bool,
+    groups: Vec<DeficitGroup>,
 }
 
 #[tauri::command]
@@ -595,9 +605,23 @@ fn get_deficit_foods(
     days: u32,
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
+    custom_deficit_map: Option<HashMap<String, Vec<String>>>,
     state: State<Mutex<AppState>>,
-) -> Result<Vec<DeficitGroup>, String> {
+) -> Result<DeficitReport, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
+    let has_deckung = st
+        .data_dir
+        .as_ref()
+        .is_some_and(|d| d.join("DECKUNG.DAT").exists() || d.join("deckung.dat").exists())
+        || custom_deficit_map
+            .as_ref()
+            .is_some_and(|m| m.values().any(|v| !v.is_empty()));
+    if !has_deckung {
+        return Ok(DeficitReport {
+            has_deckung: false,
+            groups: Vec::new(),
+        });
+    }
     let items = rows_to_diet_items(&rows);
     let rec_group = st
         .rec_files
@@ -615,55 +639,110 @@ fn get_deficit_foods(
         use_12_30_58,
         target_energy_kcal,
     );
-    let mut out = Vec::new();
-    for nr in &analysis.rows {
-        let Some(pct) = nr.pct_of_rec else { continue };
-        if pct >= 100.0 {
-            continue;
-        }
-        let m_lower = st.meta[nr.index].name.to_lowercase();
-        let s_lower = st.meta[nr.index].short_name.to_lowercase();
-        let codes = st
-            .deckung
+    let build_foods = |codes: &[String], ni: usize| -> Vec<DeficitFood> {
+        let mut seen = Vec::new();
+        codes
             .iter()
-            .find(|(title, _)| title == &m_lower || title == &s_lower)
-            .or_else(|| {
-                st.deckung
-                    .iter()
-                    .find(|(title, _)| m_lower.contains(title) || s_lower.contains(title))
-            })
-            .map(|(_, c)| c.clone())
-            .unwrap_or_default();
-        if codes.is_empty() {
-            continue;
-        }
-        let foods = codes
-            .into_iter()
             .filter_map(|c| {
-                st.by_code.get(&c).map(|&idx| {
+                if seen.contains(c) {
+                    return None;
+                }
+                seen.push(c.clone());
+                st.by_code.get(c).and_then(|&idx| {
                     let f = &st.foods[idx];
-                    let raw = f.nutrients[nr.index].max(0.0);
-                    let v = if nr.index == 0 && kcal {
+                    let raw = f.nutrients[ni];
+                    if raw <= 0.0 {
+                        return None;
+                    }
+                    let amount_per_100g = if ni == 0 && kcal {
                         raw / KCAL_FACTOR
                     } else {
                         raw
                     };
-                    DeficitFood {
+                    let raw_e = f.nutrients[0].max(0.0);
+                    let energy_per_100g = if kcal {
+                        raw_e / KCAL_FACTOR
+                    } else {
+                        raw_e
+                    };
+                    Some(DeficitFood {
                         code: f.code.clone(),
                         name: f.name.clone(),
-                        amount_per_100g: v,
-                    }
+                        amount_per_100g,
+                        energy_per_100g,
+                    })
                 })
             })
-            .collect();
+            .collect()
+    };
+    let mut sections: Vec<(String, &NutrientSummaryRow, Vec<String>)> = Vec::new();
+    let mut matched_indices = Vec::new();
+    // Iterate DECKUNG.DAT sections in native file order (TMain__Defizitdeckung1Click)
+    for (title, deck_codes) in &st.deckung {
+        let t_lc = title.to_lowercase();
+        let find_tier = |tier: u8| {
+            analysis.rows.iter().find(|nr| {
+                if matched_indices.contains(&nr.index) {
+                    return false;
+                }
+                let m_lower = st.meta[nr.index].name.to_lowercase();
+                let s_lower = st.meta[nr.index].short_name.to_lowercase();
+                match tier {
+                    0 => m_lower == t_lc || s_lower == t_lc,
+                    1 => m_lower.starts_with(&t_lc),
+                    _ => m_lower.contains(&t_lc) || s_lower.contains(&t_lc),
+                }
+            })
+        };
+        let Some(nr) = find_tier(0).or_else(|| find_tier(1)).or_else(|| find_tier(2)) else {
+            continue;
+        };
+        matched_indices.push(nr.index);
+        let mut codes = deck_codes.clone();
+        if let Some(extra) = custom_deficit_map
+            .as_ref()
+            .and_then(|m| m.get(&nr.index.to_string()))
+        {
+            codes.extend(extra.iter().cloned());
+        }
+        sections.push((title.clone(), nr, codes));
+    }
+    if let Some(ref cmap) = custom_deficit_map {
+        for nr in &analysis.rows {
+            if matched_indices.contains(&nr.index) {
+                continue;
+            }
+            if let Some(ccodes) = cmap.get(&nr.index.to_string()) {
+                if !ccodes.is_empty() {
+                    sections.push((st.meta[nr.index].name.clone(), nr, ccodes.clone()));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (label, nr, codes) in sections {
+        let Some(rec) = nr.recommended else { continue };
+        let deficit = rec - nr.amount;
+        if !(rec > 0.0 && deficit > 0.0) {
+            continue;
+        }
+        let foods = build_foods(&codes, nr.index);
+        if foods.is_empty() {
+            continue;
+        }
         out.push(DeficitGroup {
-            nutrient_name: st.meta[nr.index].name.clone(),
+            nutrient_name: label,
             unit: nr.unit.clone(),
-            pct_of_rec: pct,
+            deficit,
+            recommended: rec,
+            pct_of_rec: nr.pct_of_rec.unwrap_or(0.0),
             foods,
         });
     }
-    Ok(out)
+    Ok(DeficitReport {
+        has_deckung: true,
+        groups: out,
+    })
 }
 
 #[tauri::command]

@@ -1385,7 +1385,8 @@ pub fn parse_deckung(path: &Path) -> Result<Vec<(String, Vec<String>)>, String> 
             continue;
         }
         if let Some(title) = t.strip_prefix('\u{00FE}') {
-            out.push((title.trim().to_lowercase(), Vec::new()));
+            // Preserve original DECKUNG.DAT casing for verbatim deficit report headings
+            out.push((title.trim().to_string(), Vec::new()));
         } else if let Some(last) = out.last_mut() {
             if t.len() == 7 {
                 last.1.push(t.to_string());

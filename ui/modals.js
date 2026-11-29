@@ -2907,55 +2907,48 @@ export async function openRecommendationsModal(onSave) {
 
 export async function openDeficitModal() {
   if (!state.loaded) return;
-  let rawList;
+  let customDeficitMap = null;
   try {
-    rawList = await invoke("get_deficit_foods", {
+    const raw = JSON.parse(localStorage.getItem("nsm1_deficit_foods") || "null");
+    if (raw && typeof raw === "object") {
+      const entries = Object.entries(raw)
+        .map(([k, arr]) => [k, Array.isArray(arr) ? arr.map((x) => String(x?.code || x || "").trim()).filter(Boolean) : []])
+        .filter(([, arr]) => arr.length > 0);
+      if (entries.length) customDeficitMap = Object.fromEntries(entries);
+    }
+  } catch {}
+  let report;
+  try {
+    report = await invoke("get_deficit_foods", {
       rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
       recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
       use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
+      customDeficitMap,
     });
   } catch (err) {
     openMessageModal({ title: "Foods for deficit supply", message: String(err) });
     return;
   }
-  const list = (Array.isArray(rawList) ? rawList : [])
-    .map((d) => ({ ...d, foods: (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0) }))
-    .filter((d) => d.foods.length > 0);
-  if (!list.length) {
-    openMessageModal({ title: "Foods for deficit supply", message: "No nutrient deficits (< 100%) with matching deficit-supply entries." });
-    return;
-  }
-  const wsRows = state.workspaceResult?.rows || [];
-  const wsLabel = (r) => String(state.meta?.[r.index]?.name || r.name || "").trim();
-  const findWsRow = (name) => {
-    const target = String(name || "").trim();
-    const targetLc = target.toLowerCase();
-    return wsRows.find((r) => wsLabel(r) === target) || wsRows.find((r) => wsLabel(r).toLowerCase() === targetLc) || null;
-  };
+  if (!report?.hasDeckung) return;
+  const groups = Array.isArray(report?.groups) ? report.groups : [];
+  const eUnit = unitEnergyLabel();
   const rtf = [
     `${RTF_A4_PREAMBLE}\\pard\\f0\\fs30\\b With the following foods you can fullfill the deficits\\b0\\fs24\\par\\par `,
   ];
-  for (const d of list) {
-    const ws = findWsRow(d.nutrientName);
-    const rec = ws?.recommended != null ? Number(ws.recommended) : 0;
-    const amt = Number(ws?.amount || 0);
-    const deficit = rec > 0 && rec > amt ? rec - amt : 0;
-    if (deficit > 0 && rec > 0) {
-      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} ${formatNative(deficit, 1)} ${escRtf(d.unit)} (${roundHalfEven(d.pctOfRec)}%, Rec: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day)\\b0\\par `);
-      rtf.push(`\\tqr\\tx6200 Food\\tab Needed (g) / per 100g\\par\\pard `);
-      for (const f of d.foods) {
-        const per100 = Number(f.amountPer100g);
-        const gramsNeeded = roundHalfEven((deficit / per100) * 100);
-        rtf.push(`${escRtf(f.name)}\\tab ~${gramsNeeded} g (${formatNative(per100, 1)} ${escRtf(d.unit)}/100g)\\par `);
-      }
-    } else {
-      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} (${roundHalfEven(d.pctOfRec)}%)\\b0\\par `);
-      rtf.push(`\\tqr\\tx6200 Food\\tab ${escRtf(d.unit)}/100g\\par\\pard `);
-      for (const f of d.foods) {
-        rtf.push(`${escRtf(f.name)}\\tab ${formatNative(f.amountPer100g, 1)} ${escRtf(d.unit)}\\par `);
-      }
+  for (const d of groups) {
+    const rec = Number(d.recommended);
+    const deficit = Number(d.deficit);
+    const foods = (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0);
+    if (!(rec > 0 && deficit > 0 && foods.length)) continue;
+    rtf.push(`\\i Deficit in ${escRtf(d.nutrientName)}: ${formatNative(deficit, 1)} ${escRtf(d.unit)}   Recommended: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day\\i0\\par\\par\\tqdec\\tx4000\\tqdec\\tx5500 `);
+    for (const f of foods) {
+      const per100 = Number(f.amountPer100g);
+      const rawGrams = (deficit / per100) * 100;
+      const dispGrams = roundHalfEven(rawGrams);
+      const dispEnergy = (Number(f.energyPer100g || 0) * rawGrams) / 100;
+      rtf.push(`${escRtf(f.name)}\\tab ${dispGrams} g\\tab ${formatNative(dispEnergy, 1)} ${escRtf(eUnit)}\\par `);
     }
-    rtf.push("\\par ");
+    rtf.push("\\pard\\par ");
   }
   rtf.push("}");
   await openRawRtf(rtf.join(""));
