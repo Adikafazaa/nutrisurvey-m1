@@ -3,13 +3,14 @@
 pub mod core;
 
 use crate::core::{
-    analyze_meal, analyze_plan_with_indices, analyze_single_food, compute_anthro_curve_series,
-    compute_anthro_metrics_with_opts, compute_energy_requirement, compute_food_group_distribution,
-    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values, decode_cp1252, encode_cp1252,
-    export_diet_epl_grid, export_foods_txt, import_foods_txt, nutrient_presets, parse_ant_new,
-    parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
-    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_gruppen, parse_interview,
-    parse_rcd, parse_retention_schemes, parse_rezepte, parse_sprache, parse_sprache_extras,
+    analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
+    compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
+    compute_food_group_distribution, compute_nutrient_stats, compute_recipe_nutrients,
+    compute_row_values, decode_cp1252, encode_cp1252, export_diet_epl_grid, export_foods_txt,
+    import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new, parse_anthro_children,
+    parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl, parse_diet_epl_grid,
+    parse_epl_days, parse_epl_rec_and_profile, parse_gruppen, parse_interview, parse_rcd,
+    parse_retention_schemes, parse_rezepte, parse_sprache, parse_sprache_extras,
     parse_sprache_main_groups, rows_to_diet_items, save_anthro_children, save_bls, save_rcd,
     save_rezepte, save_sprache_full, search_foods_advanced, simulate_weight_curve,
     unroll_recipe_items, AnthroChild, AnthroCurvePoint, AnthroResult, DietItem, EnergyInput,
@@ -872,15 +873,28 @@ struct MultiRecordProfile {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MultiRecordItem {
+    meal: String,
+    grams: f32,
+    code: String,
+    name: String,
+    missing: bool,
+    amounts: Vec<f32>,
+    macro_pct: MacroPct,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct MultiAnalysisRecord {
     file_name: String,
     days: u32,
     rows: Vec<NutrientSummaryRow>,
     macro_pct: MacroPct,
     missing_pcts: Vec<f32>,
+    missing_foods: Vec<String>,
     meals: Vec<MultiRecordMeal>,
-    items_raw: Vec<DietItem>,
-    items_unrolled: Vec<DietItem>,
+    items_raw: Vec<MultiRecordItem>,
+    items_unrolled: Vec<MultiRecordItem>,
     group_rows: Vec<FoodGroupDistRow>,
     profile: Option<MultiRecordProfile>,
 }
@@ -897,6 +911,33 @@ fn run_multi_analysis_cmd(
 ) -> Result<Vec<MultiAnalysisRecord>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let rec_list = st.rec_files.get(&rec_file);
+    let eval_items = |src: &[DietItem]| -> Vec<MultiRecordItem> {
+        src.iter()
+            .map(|it| {
+                let in_foods = st.by_code.contains_key(&it.code);
+                let unrolled;
+                let calc_src = if in_foods {
+                    std::slice::from_ref(it)
+                } else if st.recipes.contains_key(&it.code) {
+                    unrolled = unroll_recipe_items(std::slice::from_ref(it), &st.recipes);
+                    unrolled.as_slice()
+                } else {
+                    std::slice::from_ref(it)
+                };
+                let totals = calculate_totals(calc_src, &st.by_code, &st.foods, kcal, 1);
+                let amounts = display_indices.iter().map(|&ni| totals.get(ni).copied().unwrap_or(0.0)).collect();
+                MultiRecordItem {
+                    meal: it.meal.clone(),
+                    grams: it.grams,
+                    code: it.code.clone(),
+                    name: it.name.clone(),
+                    missing: !in_foods && !st.recipes.contains_key(&it.code),
+                    amounts,
+                    macro_pct: macro_energy_pct(&totals),
+                }
+            })
+            .collect()
+    };
     let mut out = Vec::new();
     for p in &paths {
         let pb = PathBuf::from(p);
@@ -907,7 +948,8 @@ fn run_multi_analysis_cmd(
         let rec_group = rec_list.and_then(|v| v.get(eff_rg_idx).or_else(|| v.get(rec_group_index)));
         let (target_energy_kcal, profile) = if let Some(ref ei) = prof.energy_input {
             let eo = compute_energy_requirement(ei);
-            let tk = (eo.recommended_kj > 0.0).then_some(eo.recommended_kj / KCAL_FACTOR);
+            // Native FUN_0048d6ec('B') uses Sum (kJ) of the record's actual profile, not BMI ideal weight.
+            let tk = (eo.total_kj > 0.0).then_some(eo.total_kj / KCAL_FACTOR);
             let pmeta = MultiRecordProfile {
                 name: prof.name.clone(),
                 age: ei.age,
@@ -923,10 +965,10 @@ fn run_multi_analysis_cmd(
             (None, None)
         };
 
-        let items_raw = rows_to_diet_items(&grid_rows);
-        let items_unrolled = unroll_recipe_items(&items_raw, &st.recipes);
+        let raw_diet = rows_to_diet_items(&grid_rows);
+        let unrolled_diet = unroll_recipe_items(&raw_diet, &st.recipes);
         let plan = analyze_plan_with_indices(
-            &items_raw,
+            &raw_diet,
             &st.by_code,
             &st.foods,
             &st.meta,
@@ -938,8 +980,19 @@ fn run_multi_analysis_cmd(
             target_energy_kcal,
         );
 
+        let mut missing_foods = Vec::new();
+        for it in &raw_diet {
+            if it.grams.abs() > f32::EPSILON
+                && !st.by_code.contains_key(&it.code)
+                && !st.recipes.contains_key(&it.code)
+                && !missing_foods.contains(&it.name)
+            {
+                missing_foods.push(it.name.clone());
+            }
+        }
+
         // Native TManalys Nicht_Berechenbar: sum((100/total_kj) * food_kj * grams / 100) where food[u] < 0
-        let total_kj: f32 = items_raw
+        let total_kj: f32 = raw_diet
             .iter()
             .filter_map(|it| st.by_code.get(&it.code).map(|&i| st.foods[i].nutrients[0].max(0.0) * it.grams / 100.0))
             .sum();
@@ -951,7 +1004,7 @@ fn run_multi_analysis_cmd(
                 if total_kj <= 0.0 {
                     return 0.0;
                 }
-                items_raw
+                raw_diet
                     .iter()
                     .filter_map(|it| st.by_code.get(&it.code).map(|&i| (it, &st.foods[i])))
                     .filter(|(_, f)| *f.nutrients.get(ni).unwrap_or(&-1.0) < 0.0)
@@ -963,7 +1016,7 @@ fn run_multi_analysis_cmd(
         // Per-meal blocks (preserving heading order, normalized per day like TManalys meals.txt)
         let mut meal_order: Vec<String> = Vec::new();
         let mut by_meal: HashMap<String, Vec<DietItem>> = HashMap::new();
-        for it in &items_raw {
+        for it in &raw_diet {
             if !by_meal.contains_key(&it.meal) {
                 meal_order.push(it.meal.clone());
             }
@@ -985,8 +1038,10 @@ fn run_multi_analysis_cmd(
             .collect();
 
         let group_rows = compute_food_group_distribution(
-            &items_unrolled, &st.by_code, &st.foods, &st.groups, &display_indices, kcal,
+            &unrolled_diet, &st.by_code, &st.foods, &st.groups, &display_indices, kcal,
         );
+        let items_raw = eval_items(&raw_diet);
+        let items_unrolled = eval_items(&unrolled_diet);
         let file_name = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
         out.push(MultiAnalysisRecord {
             file_name,
@@ -994,6 +1049,7 @@ fn run_multi_analysis_cmd(
             rows: plan.rows,
             macro_pct: plan.macro_pct,
             missing_pcts,
+            missing_foods,
             meals,
             items_raw,
             items_unrolled,
