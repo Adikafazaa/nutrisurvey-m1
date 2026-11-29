@@ -2661,23 +2661,52 @@ function chartBarColor(idx) {
 
 function buildMainChartSvg(analysis) {
   const rows = (analysis?.rows || []).filter((r) => r.pctOfRec != null);
-  if (!rows.length) return { rows: [], svgHtml: "" };
+  if (!rows.length) return { rows: [], svgHtml: "", printHtml: "" };
   const W = 630;
-  const X0 = 114;
   const Y_TOP = 64;
   const PITCH = 22;
   const BAR_H = 19;
   const H = Y_TOP + rows.length * PITCH + 12;
 
+  const measureCanvas = document.createElement("canvas").getContext("2d");
+  const measureName = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 6.0;
+    measureCanvas.font = "11px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const measurePct = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 5.2;
+    measureCanvas.font = "9.5px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const ellipsizeName = (s, maxPx) => {
+    const str = String(s ?? "");
+    if (measureName(str) <= maxPx) return str;
+    let lo = 0, hi = str.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (measureName(`${str.slice(0, mid).trimEnd()}…`) <= maxPx) lo = mid;
+      else hi = mid - 1;
+    }
+    const cut = str.slice(0, lo).trimEnd();
+    return cut ? `${cut}…` : "…";
+  };
+  const pctLabels = rows.map((r) => `(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`);
+  const maxNameW = Math.max(0, ...rows.map((r) => measureName(r.name)));
+  const maxPctLblW = Math.max(0, ...pctLabels.map((s) => measurePct(s)));
+  const X0 = Math.min(165, Math.max(114, Math.ceil(maxNameW + 18)));
+  const rightReserve = Math.max(58, Math.ceil(maxPctLblW + 10));
+  const availW = W - X0 - rightReserve;
+  const maxNameArea = X0 - 18;
   const maxPct = Math.max(120, ...rows.map((r) => Math.max(0, r.pctOfRec)));
-  const availW = W - X0 - 58;
-  const pxPer100 = Math.min(200, availW / (maxPct / 100));
+  const miniX = 415;
+  const pxPer100 = Math.min(200, availW / (maxPct / 100), Math.max(40, miniX - 50 - X0));
   const sx100 = X0 + pxPer100;
+  const lightVars = (s) => s.replaceAll("var(--text)", "#000000").replaceAll("var(--card)", "#ffffff");
 
   const mp = analysis?.macroPct || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
   const macroSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
   const hasMacros = macroSum > 0;
-  const miniX = 415;
   const miniScale = 1.45;
   const macroPairs = [
     { label: "protein", rec: 12, actual: mp.protein || 0, y: 6 },
@@ -2702,23 +2731,28 @@ function buildMainChartSvg(analysis) {
       <text x="561" y="25" font-size="10.5" fill="var(--text)">actual%</text>
     </g>`;
 
-  const barsSvg = rows.map((r, i) => {
+  const renderBarRow = (r, i, y, guideRowH) => {
     const pct = Math.max(0, r.pctOfRec);
     const pctRound = roundHalfEven(pct);
-    const y = Y_TOP + i * PITCH;
     const wBar = Math.max(1, (pct / 100) * pxPer100);
     const color = chartBarColor(r.index);
     const lblTxt = `(${pctRound}%)`;
-    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
-    return `
-      <g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
-        <title>${esc(r.name)}: ${pctRound}%</title>
-        <text x="10" y="${y + 13}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
-        <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
-        <text x="${(X0 + wBar + 3).toFixed(1)}" y="${y + 10}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
-      </g>`;
-  }).join("");
+    const dispName = ellipsizeName(r.name, maxNameArea);
+    const isPrint = guideRowH != null;
+    const labelY = y + 13;
+    const pctY = y + 10;
+    const guide = isPrint
+      ? `<rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="${y}" width="2.2" height="${guideRowH}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />`
+      : "";
+    return `<g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
+      <title>${esc(r.name)}: ${pctRound}%</title>
+      <text x="10" y="${labelY}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
+      <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
+      <text x="${(X0 + wBar + 3).toFixed(1)}" y="${pctY}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
+    </g>${guide}`;
+  };
 
+  const barsSvg = rows.map((r, i) => renderBarRow(r, i, Y_TOP + i * PITCH, null)).join("");
   const guideHeight = rows.length * PITCH - (PITCH - BAR_H);
   const svgHtml = `<svg id="chart-svg-canvas" class="svg-chart chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <text x="10" y="22" font-size="14" font-weight="600" fill="var(--text)">% fulfillment of the recommended nutrient intake</text>
@@ -2728,13 +2762,27 @@ function buildMainChartSvg(analysis) {
     ${barsSvg}
     <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="${guideHeight}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />
   </svg>`;
-  return { rows, svgHtml };
+
+  const printMini = lightVars(`${miniBarsSvg}${miniLegendSvg}`);
+  const printHeader = `<div class="print-hdr" style="margin-bottom:0;width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} 64" width="${W}" height="64" style="display:block;width:100%;height:auto">
+    <text x="10" y="22" font-size="14" font-weight="600" fill="#000000">% fulfillment of the recommended nutrient intake</text>
+    ${printMini}
+    <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="#000000" stroke-opacity="0.7" stroke-width="1" />
+    <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="#000000">(100 %)</text>
+    <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="2" fill="#ffffff" stroke="#000000" stroke-opacity="0.75" stroke-width="0.9" />
+  </svg></div>`;
+  const printRows = rows.map((r, i) => {
+    const guideRowH = i === rows.length - 1 ? BAR_H : PITCH;
+    return `<div class="print-row" style="width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} ${PITCH}" width="${W}" height="${PITCH}" style="display:block;width:100%;height:auto">${lightVars(renderBarRow(r, i, 0, guideRowH))}</svg></div>`;
+  }).join("");
+  const printHtml = `${printHeader}${printRows}`;
+  return { rows, svgHtml, printHtml };
 }
 
 // 9. TGrafikForm (Diagram Ctrl+G — 627x416 native HORIZONTAL bar chart + mini macro chart + Help/Clipboard/Print/Close)
 export function openChartModal() {
   const analysis = state.workspaceResult?.analysis;
-  const { rows, svgHtml } = buildMainChartSvg(analysis);
+  const { rows, svgHtml, printHtml } = buildMainChartSvg(analysis);
   const chartHtml = rows.length
     ? `<div class="chart-scroll-box">${svgHtml}</div>`
     : `<div style="padding:24px;text-align:center;color:var(--muted)">No recommendation values for selected nutrients.</div>`;
@@ -2746,13 +2794,29 @@ export function openChartModal() {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 6) },
       { label: "Clipboard", onClick: async (bd) => {
+        const svg = bd.querySelector("#chart-svg-canvas");
+        if (!svg || !rows.length) {
+          openMessageModal({ title: "Clipboard", message: "No chart data to copy." });
+          return;
+        }
         const txt = rows.map((r) => `${r.name}\t(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`).join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#chart-svg-canvas"), txt);
+        const ok = await copySvgToWhiteClipboard(svg, txt);
+        if (!ok) {
+          openMessageModal({ title: "Clipboard", message: "Failed to copy diagram to clipboard." });
+          return;
+        }
         openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
       }},
-      { label: "Print", onClick: () => window.print() },
+      { label: "Print", onClick: () => {
+        if (!printHtml) {
+          openMessageModal({ title: "Print", message: "No chart data to print." });
+          return;
+        }
+        printIsolatedHtml(printHtml);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
