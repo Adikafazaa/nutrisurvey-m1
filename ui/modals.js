@@ -119,20 +119,24 @@ export function escRtf(s) {
   return String(s ?? "").replace(/\\/g, "\\\\").replace(/[{}]/g, (m) => `\\${m}`);
 }
 
+export function serializeLightSvg(svgEl) {
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  return new XMLSerializer().serializeToString(clone)
+    .replaceAll("var(--text)", "#000000")
+    .replaceAll("var(--card)", "#ffffff")
+    .replaceAll("var(--surface)", "#ffffff")
+    .replaceAll("var(--surface-sub)", "#e5e7eb")
+    .replaceAll("var(--muted)", "#374151")
+    .replaceAll("var(--border)", "#6b7280")
+    .replaceAll("currentColor", "#000000");
+}
+
 export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
   let copied = false;
   if (svgEl && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
     try {
-      const clone = svgEl.cloneNode(true);
-      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-      const rawSvg = new XMLSerializer().serializeToString(clone)
-        .replaceAll("var(--text)", "#000000")
-        .replaceAll("var(--card)", "#ffffff")
-        .replaceAll("var(--surface)", "#ffffff")
-        .replaceAll("var(--surface-sub)", "#e5e7eb")
-        .replaceAll("var(--muted)", "#374151")
-        .replaceAll("var(--border)", "#6b7280")
-        .replaceAll("currentColor", "#000000");
+      const rawSvg = serializeLightSvg(svgEl);
       const blob = new Blob([rawSvg], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const img = await new Promise((res, rej) => {
@@ -163,6 +167,36 @@ export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
     await navigator.clipboard?.writeText(fallbackText).catch(() => {});
   }
   return copied;
+}
+
+export function printIsolatedHtml(innerHtml) {
+  document.getElementById("ns-print-frame")?.remove();
+  const frame = document.createElement("iframe");
+  frame.id = "ns-print-frame";
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+  document.body.appendChild(frame);
+  const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet svg { display: block; width: 100%; height: auto; }`;
+  const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet">${innerHtml}</div></body></html>`;
+  try {
+    const win = frame.contentWindow;
+    if (!win) throw new Error("Print frame unavailable.");
+    const doc = win.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    win.addEventListener("afterprint", () => frame.remove(), { once: true });
+    win.focus();
+    win.print();
+  } catch (err) {
+    frame.remove();
+    openMessageModal({ title: "Print", message: String(err) });
+  }
 }
 
 export function buildNutrientResultRtf(analysis, use123058 = state.use123058, opts = {}) {
@@ -2272,13 +2306,31 @@ function openWeightDiagramModal(baseProfile, isGain) {
       });
       bd.querySelectorAll('input[name="gg-pal"]').forEach((r) => { r.onchange = redraw; });
       bd.querySelector("#gg-clip").onclick = async () => {
-        await copySvgToWhiteClipboard(bd.querySelector("#gg-svg-canvas"), lastSummary);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+          return;
+        }
+        const ok = await copySvgToWhiteClipboard(svg, lastSummary);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Failed to copy diagram to clipboard.",
+        });
       };
-      bd.querySelector("#gg-print").onclick = () => window.print();
+      bd.querySelector("#gg-print").onclick = () => {
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        printIsolatedHtml(`<div class="print-row">${serializeLightSvg(svg)}</div>`);
+      };
       bd.querySelector("#gg-close").onclick = closeModal;
       redraw();
     },
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
