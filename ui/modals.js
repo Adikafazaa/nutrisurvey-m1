@@ -45,6 +45,7 @@ export function showModal({ title, width = "640px", footerAlign = "end", hideClo
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = b.label;
+      if (b.id) btn.id = b.id;
       if (b.tabindex != null) btn.tabIndex = b.tabindex;
       if (b.primary) btn.className = "btn-primary";
       btn.onclick = () => b.onClick?.(bd);
@@ -1956,21 +1957,27 @@ export function openChooseNutrientsModal(onApply) {
 
 // 8. TEnergy (706x397 native 2-col layout) + Sub-Modal TGrafikFormG (686x473)
 function openWeightDiagramModal(baseProfile, isGain) {
+  const hm = baseProfile.heightCm / 100;
+  const bmiOptMid = baseProfile.age < 70 ? (0.1 * baseProfile.age + 19.5) : 26.5;
+  const bmiOptLow = baseProfile.age < 70 ? (0.1 * baseProfile.age + 17.0) : 24.0;
+  const defaultTargetW = isGain
+    ? Math.round(baseProfile.weightKg + 10)
+    : Math.max(1, Math.round(baseProfile.weightKg > bmiOptMid * hm * hm ? bmiOptMid * hm * hm : bmiOptLow * hm * hm));
   let d1 = isGain ? 2500 : 1000;
   let d2 = isGain ? 3000 : 1500;
-  let targetW = Math.round(isGain ? Math.max(baseProfile.weightKg + 5, 65) : Math.max(40, Math.min(baseProfile.weightKg - 5, 60)));
-  let pal = baseProfile.palIndex <= 4 ? baseProfile.palIndex : 1;
-  let sportIdx = baseProfile.activityChoices?.[0] >= 0 ? baseProfile.activityChoices[0] : 0;
-  let sportMin = 0;
+  let targetW = defaultTargetW;
+  let pal = baseProfile.palIndex <= 4 ? baseProfile.palIndex : 99;
+  const defCbIdx = Math.min(2, Math.max(0, state.activities.length - 1));
+  let sportIdx = baseProfile.activityChoices?.[6] >= 0 ? baseProfile.activityChoices[6] : defCbIdx;
+  let sportMin = Math.round(baseProfile.activityMinutes?.[8] || 0);
   let lastSummary = "";
 
-  const actOpts = state.activities.map((a, idx) => `<option value="${idx}">[${a[0]}] ${esc(a[1])}</option>`).join("");
+  const actOpts = state.activities.map((a, idx) => `<option value="${idx}">[${String(a[0]).padStart(2, " ")}] ${esc(a[1])}</option>`).join("");
 
   showModal({
     title: "Chart",
     width: "700px",
     bodyHtml: `
-      <div id="gg-summary" style="font-size:11.5px;color:var(--muted)"></div>
       <div id="gg-svg-wrap"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
         <div class="dlg-col" style="width:186px;flex-shrink:0">
@@ -1995,11 +2002,12 @@ function openWeightDiagramModal(baseProfile, isGain) {
               <label class="dlg-radio"><input type="radio" name="gg-pal" value="4" ${pal === 4 ? "checked" : ""} /> very heavy</label>
               <label class="dlg-radio"><input type="radio" name="gg-pal" value="2" ${pal === 2 ? "checked" : ""} /> medium</label>
             </div>
-            <div class="dlg-col" style="flex:1;min-width:0">
+            <div class="dlg-col" style="flex:1;min-width:0;gap:4px">
+              <label for="gg-sport" style="font-size:11px;color:var(--muted)">Activities (kJ/(kg*h))</label>
               <select id="gg-sport" class="en-act-sel" style="width:100%">${actOpts || `<option value="0">[20] Sport</option>`}</select>
               <div class="flex-row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px">
-                <div style="width:74px">${spinInputHtml(`id="gg-smin" type="number" min="0" max="1440" step="1" value="0"`)}</div>
                 <span style="font-size:11.5px;color:var(--muted)">min</span>
+                <div style="width:74px">${spinInputHtml(`id="gg-smin" type="number" min="0" max="1440" step="1" value="${sportMin}"`)}</div>
               </div>
             </div>
           </div>
@@ -2014,16 +2022,23 @@ function openWeightDiagramModal(baseProfile, isGain) {
       const sportEl = bd.querySelector("#gg-sport");
       if (sportEl.options.length > sportIdx) sportEl.value = String(sportIdx);
       const wrap = bd.querySelector("#gg-svg-wrap");
-      const sumEl = bd.querySelector("#gg-summary");
 
       const redraw = async () => {
         d1 = Math.max(100, Math.min(10000, parseFloat(bd.querySelector("#gg-d1").value) || d1));
         d2 = Math.max(100, Math.min(10000, parseFloat(bd.querySelector("#gg-d2").value) || d2));
         targetW = Math.max(1, Math.min(500, parseFloat(bd.querySelector("#gg-tw").value) || targetW));
-        pal = parseInt(bd.querySelector('input[name="gg-pal"]:checked')?.value || String(pal), 10);
+        const palChecked = bd.querySelector('input[name="gg-pal"]:checked');
+        pal = palChecked ? parseInt(palChecked.value, 10) : 99;
         sportIdx = parseInt(sportEl.value || "0", 10);
         sportMin = Math.max(0, Math.min(1440, parseFloat(bd.querySelector("#gg-smin").value) || 0));
         const sportRate = state.activities[sportIdx]?.[0] ?? 20;
+
+        // Preserve TEnergy rows 0..7 and map diagram combo + min to row 8 (TGrafikFormG__sehrleichtClick)
+        const actRates = [...(baseProfile.activityRates || [0, 2, 4, 8, 15, 25, 35, 45, 60])];
+        const actMins = [...(baseProfile.activityMinutes || [420, 1020, 0, 0, 0, 0, 0, 0, 0])];
+        if (pal <= 4) actMins[1] = 0;
+        actRates[8] = sportRate;
+        actMins[8] = sportMin;
 
         const sim = await invoke("simulate_weight_curve_cmd", {
           input: {
@@ -2033,8 +2048,8 @@ function openWeightDiagramModal(baseProfile, isGain) {
               heightCm: baseProfile.heightCm,
               weightKg: baseProfile.weightKg,
               palIndex: pal,
-              activityRates: sportMin > 0 ? [sportRate] : [],
-              activityMinutes: sportMin > 0 ? [sportMin] : [],
+              activityRates: actRates,
+              activityMinutes: actMins,
             },
             diet1Kcal: d1,
             diet2Kcal: d2,
@@ -2046,41 +2061,77 @@ function openWeightDiagramModal(baseProfile, isGain) {
         const chartTitle = isGain
           ? "Expected weight gain calculated for two diets"
           : "Expected weight reduction calculated for two diets";
-        const palLbl = ["very light", "light", "medium", "heavy", "very heavy"][pal] || "light";
+        const palLbl = ["very light", "light", "medium", "heavy", "very heavy"][pal] || "";
         const sportLbl = sportMin > 0 ? ` + ${sportMin} min ${state.activities[sportIdx]?.[1] || "Sport"}` : "";
-        lastSummary = `${chartTitle} (${d1} vs ${d2} kcal -> ${targetW} kg, ${palLbl}${sportLbl}): `
-          + `Diet 1: ${sim.weeks1.toFixed(1)} wks · Diet 2: ${sim.weeks2.toFixed(1)} wks · Est. requirement at target: ${sim.endReqKcal.toFixed(0)} kcal/day`;
-        sumEl.textContent = lastSummary;
+        lastSummary = `${chartTitle} (${d1} vs ${d2} kcal -> ${targetW} kg${palLbl ? ", " + palLbl : ""}${sportLbl}): `
+          + `Diet 1: ${sim.weeks1.toFixed(1)} wks · Diet 2: ${sim.weeks2.toFixed(1)} wks`;
 
-        const W = 620, H = 250, ML = 52, MR = 24, MT = 34, MB = 38;
-        const maxWks = Math.max(sim.weeks1, sim.weeks2, 4);
-        const allY = [sim.startWeightKg, sim.targetWeightKg, ...sim.points1.map((p) => p[1]), ...sim.points2.map((p) => p[1])];
-        const minY = Math.floor(Math.min(...allY) - 2);
-        const maxY = Math.ceil(Math.max(...allY) + 2);
-        const sx = (wk) => ML + (wk / maxWks) * (W - ML - MR);
-        const sy = (kg) => H - MB - ((kg - minY) / Math.max(1, maxY - minY)) * (H - MT - MB);
-        const toPoly = (pts) => pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(" ");
-        const yTicks = [minY, Math.round((minY + maxY) / 2), maxY];
-        const xTicks = [0, Math.round(maxWks / 2), Math.ceil(maxWks)];
+        // Native TGrafikFormG__DrawSign (0x4f0b38) 613x369 geometry
+        const W = 613, H = 369, ML = 36, MR = 26, MT = 36, MB = 26;
+        const plotW = W - ML - MR;
+        const plotH = H - MT - MB;
+        const d1Days = Math.round(sim.weeks1 * 7);
+        const d2Days = Math.round(sim.weeks2 * 7);
+        const maxDays = Math.max(d1Days, d2Days, 7);
+        const numWeeks = Math.max(1, Math.trunc(maxDays / 7));
+        const weekLabelStep = Math.max(1, Math.trunc(numWeeks / 10));
+
+        const yMin = isGain ? Math.min(sim.startWeightKg, sim.targetWeightKg) : Math.min(sim.targetWeightKg, sim.startWeightKg);
+        const yMax = Math.max(yMin + 1, isGain ? Math.max(sim.startWeightKg, sim.targetWeightKg) : Math.max(sim.startWeightKg, sim.targetWeightKg));
+        const yDiff = Math.max(1, Math.round(yMax - yMin));
+        const yLabelStep = Math.max(1, Math.trunc(yDiff / 10));
+
+        const sxDay = (wk) => ML + ((wk * 7) / maxDays) * plotW;
+        const txWeek = (w) => ML + (w / numWeeks) * plotW;
+        const sy = (kg) => H - MB - ((kg - yMin) / (yMax - yMin)) * plotH;
+        const clampY = (kg) => Math.max(yMin, Math.min(yMax, kg));
+        const toPoly = (pts) => pts.map(([wk, kg]) => `${sxDay(wk).toFixed(1)},${sy(clampY(kg)).toFixed(1)}`).join(" ");
+
+        const yTicksHtml = Array.from({ length: yDiff + 1 }, (_, k) => {
+          const wv = Math.round(yMin) + k;
+          const yp = sy(wv).toFixed(1);
+          const lbl = ((k + 1) % yLabelStep === 0 || (yDiff <= 10))
+            ? `<text x="${ML - 7}" y="${(parseFloat(yp) + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--text)">${wv}</text>`
+            : "";
+          return `<line x1="${ML - 3}" y1="${yp}" x2="${ML + 3}" y2="${yp}" stroke="var(--text)" stroke-width="1"/>${lbl}`;
+        }).join("");
+
+        const xTicksHtml = Array.from({ length: numWeeks }, (_, i) => {
+          const w = i + 1;
+          const xp = txWeek(w).toFixed(1);
+          const lbl = w % weekLabelStep === 0
+            ? `<text x="${xp}" y="${H - MB + 15}" text-anchor="middle" font-size="10.5" fill="var(--text)">${w}</text>`
+            : "";
+          return `<line x1="${xp}" y1="${H - MB - 3}" x2="${xp}" y2="${H - MB + 3}" stroke="var(--text)" stroke-width="1"/>${lbl}`;
+        }).join("");
+
+        const legX = W - 148;
+        const legY = MT + 12;
+        const workLines = [];
+        if (pal <= 4) {
+          workLines.push("Kind of work");
+          workLines.push(palLbl);
+        }
+        if (sportMin > 0) {
+          workLines.push(state.activities[sportIdx]?.[1] || "Sport");
+          workLines.push(`${sportMin} min`);
+        }
 
         wrap.innerHTML = `<svg id="gg-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="${W / 2}" y="16" text-anchor="middle" font-size="13" font-weight="700" fill="var(--text)">${esc(chartTitle)}</text>
-          ${yTicks.map((yv) => `<line x1="${ML}" y1="${sy(yv).toFixed(1)}" x2="${W - MR}" y2="${sy(yv).toFixed(1)}" stroke="currentColor" opacity="0.14"/>
-            <text x="${ML - 6}" y="${(sy(yv) + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--text)">${yv} kg</text>`).join("")}
-          ${xTicks.map((xv) => `<line x1="${sx(xv).toFixed(1)}" y1="${MT}" x2="${sx(xv).toFixed(1)}" y2="${H - MB}" stroke="currentColor" opacity="0.14"/>
-            <text x="${sx(xv).toFixed(1)}" y="${H - MB + 13}" text-anchor="middle" font-size="10" fill="var(--text)">${xv}</text>`).join("")}
-          <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-          <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-          <line x1="${ML}" y1="${sy(sim.targetWeightKg).toFixed(1)}" x2="${W - MR}" y2="${sy(sim.targetWeightKg).toFixed(1)}" stroke="#22c55e" stroke-dasharray="5,4" stroke-width="1.5"/>
-          <polyline fill="none" stroke="#0000ff" stroke-width="2.2" points="${toPoly(sim.points1)}"/>
-          <polyline fill="none" stroke="#ff0000" stroke-width="2.2" points="${toPoly(sim.points2)}"/>
-          <rect x="${W - MR - 185}" y="${MT + 4}" width="180" height="36" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.8" />
-          <line x1="${W - MR - 177}" y1="${MT + 15}" x2="${W - MR - 157}" y2="${MT + 15}" stroke="#0000ff" stroke-width="2.2"/>
-          <text x="${W - MR - 152}" y="${MT + 19}" font-size="10.5" fill="var(--text)">${d1} Kcal (${sim.weeks1.toFixed(1)} wks)</text>
-          <line x1="${W - MR - 177}" y1="${MT + 30}" x2="${W - MR - 157}" y2="${MT + 30}" stroke="#ff0000" stroke-width="2.2"/>
-          <text x="${W - MR - 152}" y="${MT + 34}" font-size="10.5" fill="var(--text)">${d2} Kcal (${sim.weeks2.toFixed(1)} wks)</text>
-          <text x="${ML}" y="${H - 6}" font-size="10" fill="var(--text)">Kind of work: ${esc(palLbl)}${esc(sportLbl)}</text>
-          <text x="${W - MR}" y="${H - 6}" text-anchor="end" font-size="10" fill="var(--text)">Weeks (0..${Math.ceil(maxWks)})</text>
+          <text x="${W / 2}" y="20" text-anchor="middle" font-size="15" font-weight="700" fill="var(--text)">${esc(chartTitle)}</text>
+          <text x="${ML + 6}" y="${MT - 10}" font-size="12" fill="var(--text)">kg</text>
+          <line x1="${ML}" y1="${MT - 6}" x2="${ML}" y2="${H - MB + 6}" stroke="var(--text)" stroke-width="1.2"/>
+          <line x1="${ML - 16}" y1="${H - MB}" x2="${W - 8}" y2="${H - MB}" stroke="var(--text)" stroke-width="1.2"/>
+          ${yTicksHtml}
+          ${xTicksHtml}
+          <text x="${W - 10}" y="${H - 5}" text-anchor="end" font-size="12" fill="var(--text)">Weeks</text>
+          <polyline fill="none" stroke="#0000ff" stroke-width="2" points="${toPoly(sim.points1)}"/>
+          <polyline fill="none" stroke="#ff0000" stroke-width="2" points="${toPoly(sim.points2)}"/>
+          <rect x="${legX}" y="${legY - 8}" width="9" height="9" fill="#0000ff"/>
+          <text x="${legX + 14}" y="${legY}" font-size="13" fill="#0000ff">${Math.round(d1)} Kcal</text>
+          <circle cx="${legX + 4.5}" cy="${legY + 12.5}" r="4.5" fill="#ff0000"/>
+          <text x="${legX + 14}" y="${legY + 17}" font-size="13" fill="#ff0000">${Math.round(d2)} Kcal</text>
+          ${workLines.map((ln, idx) => `<text x="${legX}" y="${legY + 38 + idx * 14}" font-size="11" fill="var(--text)">${esc(ln)}</text>`).join("")}
         </svg>`;
       };
 
@@ -2117,8 +2168,12 @@ export function openEnergyModal(onApplyTarget) {
   const uLbl = `${unitEnergyLabel()}/day`;
   const actOpts = (slotIdx, selectedIdx) => {
     const [defRate, defLbl] = DEFAULT_OPT_ACTIVITIES[slotIdx];
-    const head = `<option value="-1" ${selectedIdx < 0 ? "selected" : ""}>[${defRate}] ${esc(defLbl)}</option>`;
-    return head + state.activities.map((a, idx) => `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>[${a[0]}] ${esc(a[1])}</option>`).join("");
+    const opt = (a, idx) => `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>[${a[0]}] ${esc(a[1])}</option>`;
+    const occ = state.activities.slice(0, 31).map((a, idx) => opt(a, idx)).join("");
+    const spr = state.activities.slice(31).map((a, idx) => opt(a, idx + 31)).join("");
+    return `<option value="-1" ${selectedIdx < 0 ? "selected" : ""}>[${defRate}] ${esc(defLbl)}</option>`
+      + (occ ? `<optgroup label="Activities (kJ/(kg*h))">${occ}</optgroup>` : "")
+      + (spr ? `<optgroup label="Sport">${spr}</optgroup>` : "");
   };
 
   showModal({
@@ -2156,26 +2211,24 @@ export function openEnergyModal(onApplyTarget) {
 
           <fieldset class="dlg-groupbox">
             <legend>Result</legend>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:11.5px">
-              <div><div style="color:var(--muted)">Basal</div><b id="en-bmr">—</b></div>
-              <div><div style="color:var(--muted)">Additional</div><b id="en-act">—</b></div>
-              <div><div style="color:var(--muted)">Sum</div><b id="en-tot" style="color:var(--accent)">—</b></div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11.5px;margin-top:4px;align-items:start">
-              <div>
-                <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px">
+            <div class="en-result-grid">
+              <div><div style="color:var(--muted)">Basal</div><b class="en-val-badge" id="en-bmr">—</b></div>
+              <div><div style="color:var(--muted)">Additional</div><b class="en-val-badge" id="en-act">—</b></div>
+              <div><div style="color:var(--muted)">Sum</div><b class="en-val-badge" id="en-tot">—</b></div>
+              <div style="grid-column:1 / 3">
+                <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px;margin-bottom:6px">
                   <span id="en-bmi-range" style="color:var(--muted);white-space:nowrap">BMI (19- 24)</span>
                   <b class="en-bmi-badge" id="en-bmi">—</b>
                 </div>
-                <div class="bmi-track" style="margin-top:4px"><div class="bmi-marker" id="en-bmi-mk"></div></div>
+                <div class="bmi-track" id="en-bmi-track"><div class="bmi-marker" id="en-bmi-mk"></div></div>
               </div>
-              <div>
+              <div class="dlg-col" style="gap:2px">
                 <div style="color:var(--muted)">Recommended:</div>
                 <div style="font-size:10.5px;color:var(--muted)" id="en-bmi-rec">(BMI = 21.0)</div>
-                <b id="en-rec">—</b>
+                <b class="en-val-badge" id="en-rec" style="margin-top:2px">—</b>
               </div>
             </div>
-            <div class="flex-row" style="justify-content:space-between;margin-top:4px">
+            <div class="flex-row" style="justify-content:space-between;margin-top:6px">
               <button type="button" id="en-loss-btn" style="flex:1">Weight reduction diagram</button>
               <button type="button" id="en-gain-btn" style="flex:1">Weight gain diagram</button>
             </div>
@@ -2203,7 +2256,7 @@ export function openEnergyModal(onApplyTarget) {
         </fieldset>
       </div>`,
     buttons: [
-      { label: "Reset", left: true, onClick: (bd) => {
+      { id: "en-reset-btn", label: "Reset", left: true, onClick: (bd) => {
         openMessageModal({
           title: "Confirm",
           message: "The modified energy costs will be deleted?",
@@ -2212,6 +2265,7 @@ export function openEnergyModal(onApplyTarget) {
             { label: "Yes", primary: true, onClick: () => {
               bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
               bd.querySelectorAll(".en-act-sel").forEach((sel) => { sel.value = "-1"; });
+              ep.activityRates = [0, 2, ...DEFAULT_OPT_ACTIVITIES.map(([r]) => r)];
               const defMins = [420, 1020, 0, 0, 0, 0, 0, 0, 0];
               bd.querySelectorAll(".en-act-min").forEach((inp, idx) => { inp.value = String(defMins[idx]); });
               bd.dispatchEvent(new CustomEvent("en-recalc"));
@@ -2250,11 +2304,24 @@ export function openEnergyModal(onApplyTarget) {
           }
         }
         const fVal = (k, j) => `${roundHalfEven(state.kcal ? k : j)} ${uLbl}`;
+        const normW = ep.heightCm - 100;
+        const diffW = ep.weightKg - normW;
+        const pctDiff = normW > 0 ? Math.round((Math.abs(diffW) * 100) / normW) : 0;
+        const dirLbl = diffW < 0 ? "% below" : "% over";
+        const midBmiVal = formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1);
+        const sexNoun = ep.sex === "m" ? "year old man" : "year old woman";
         rtf.push(`\\par\\par\\f0\\fs26\\b Result\\b0\\fs24 \\par\\par `);
         rtf.push(`Basal metabolic rate: \\tab ${fVal(res.bmrKcal, res.bmrKj)}\\par `);
         rtf.push(`Additional (activity): \\tab ${fVal(res.activityKcal, res.activityKj)}\\par `);
         rtf.push(`Sum (Total requirement): \\tab ${fVal(res.totalKcal, res.totalKj)}\\par `);
-        rtf.push(`Recommended (Opt. BMI ${formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1)}, ${formatNative(res.idealWeightKg, 1)} kg): \\tab ${fVal(res.recommendedKcal, res.recommendedKj)}\\par\\pard\\par }`);
+        rtf.push(`Recommended (Opt. BMI ${midBmiVal}, ${formatNative(res.idealWeightKg, 1)} kg): \\tab ${fVal(res.recommendedKcal, res.recommendedKj)}\\par\\par `);
+        rtf.push(`\\f0\\fs26\\b Comment to your body weight and energy requirement\\b0\\fs24\\par\\par `);
+        rtf.push(`With ${ep.weightKg} kg you are ${pctDiff}${dirLbl} your normal weight of ${roundHalfEven(normW)} kg. `);
+        rtf.push(`Normal weight is calculated as height minus 100. A better indicator for overweight is the BMI (body mass index) which is ${formatNative(res.bmi, 1)}. `);
+        rtf.push(`The BMI is calculated as weight/(height*height). The optimum BMI is age dependent and would be ${midBmiVal} (${formatNative(res.idealWeightKg, 1)} kg). `);
+        rtf.push(`In general a value below 18.5 is regarded as underweight, a value above 25 as overweight and a value above 30 as obesity. More important for the assessment of overweight is the distribution of body fat. The negative effect of overweight is mainly due to fat depots at the belly. Elsewhere fat depots are not so important.\\par\\par `);
+        rtf.push(`As ${ep.age} ${sexNoun}, you have approximately an energy requirement of ${fVal(res.totalKcal, res.totalKj)}. `);
+        rtf.push(`For the optimum BMI the recommended energy intake would be approx. ${fVal(res.recommendedKcal, res.recommendedKj)}.\\pard\\par }`);
         await openRawRtf(rtf.join(""));
       }},
       { label: "Help", onClick: () => openHelpModal("contents", 3) },
@@ -2282,9 +2349,11 @@ export function openEnergyModal(onApplyTarget) {
           activityRates: [
             0,
             2,
-            ...choices.map((ci, j) => (ci >= 0 && state.activities[ci]) ? state.activities[ci][0] : DEFAULT_OPT_ACTIVITIES[j][0]),
+            ...choices.map((ci, j) => (ci >= 0 && state.activities[ci])
+              ? state.activities[ci][0]
+              : (Number.isFinite(ep.activityRates?.[j + 2]) ? ep.activityRates[j + 2] : DEFAULT_OPT_ACTIVITIES[j][0])),
           ],
-          activityMinutes: Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => safeNum(inp.value, 0, 0, 1440)),
+          activityMinutes: Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => safeNum(inp.value, 0, 0, 1440, true)),
         };
 
         for (let r = 0; r < 9; r++) {
@@ -2311,53 +2380,69 @@ export function openEnergyModal(onApplyTarget) {
         const midBmi = formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1);
         bd.querySelector("#en-bmi-rec").textContent = `(BMI = ${midBmi})`;
         bd.querySelector("#en-rec").textContent = fmtVal(res.recommendedKcal, res.recommendedKj);
-        const pct = Math.max(2, Math.min(98, ((res.bmi - 14) / 24) * 100));
-        bd.querySelector("#en-bmi-mk").style.left = `${pct}%`;
+        // Native TEnergy__DrawSign (0x5733e4): 160x20px Red | Green | Red mapped to BMI 10..50
+        const lowPct = Math.max(0, Math.min(100, ((res.bmiOptLow - 10) / 40) * 100));
+        const highPct = Math.max(lowPct, Math.min(100, ((res.bmiOptHigh - 10) / 40) * 100));
+        bd.querySelector("#en-bmi-track").style.background =
+          `linear-gradient(90deg, #ff0000 0%, #ff0000 ${lowPct.toFixed(2)}%, #00ff00 ${lowPct.toFixed(2)}%, #00ff00 ${highPct.toFixed(2)}%, #ff0000 ${highPct.toFixed(2)}%, #ff0000 100%)`;
+        const pct = Math.max(1, Math.min(99, ((res.bmi - 10) / 40) * 100));
+        bd.querySelector("#en-bmi-mk").style.left = `${pct.toFixed(2)}%`;
       };
 
       bd.addEventListener("en-recalc", () => recalc(true));
       ["#en-name", "#en-age", "#en-h", "#en-w"].forEach((s) => { bd.querySelector(s).oninput = () => recalc(true); });
-      bd.querySelectorAll('input[name="en-sex"], .en-act-sel').forEach((el) => { el.onchange = () => recalc(true); });
-      // Native sehrleichtClick clears Optional 24h minutes so Kind of work & 24h activities override cleanly
-      bd.querySelectorAll('input[name="en-pal"]').forEach((el) => {
-        el.onchange = () => {
-          bd.querySelectorAll(".en-act-min").forEach((inp) => { inp.value = "0"; });
+      bd.querySelectorAll('input[name="en-sex"]').forEach((el) => { el.onchange = () => recalc(true); });
+      bd.querySelectorAll(".en-act-sel").forEach((sel, j) => {
+        sel.onchange = () => {
+          const ci = parseInt(sel.value ?? "-1", 10);
+          if (ci < 0) ep.activityRates[j + 2] = DEFAULT_OPT_ACTIVITIES[j][0];
           recalc(true);
         };
       });
-      // Editing optional activity minutes balances Sitting/Sleeping within 1440 min and clears PAL radio
-      bd.querySelectorAll(".en-act-min").forEach((el) => {
-        el.oninput = () => {
-          const idx = parseInt(el.dataset.idx, 10);
-          const inputs = Array.from(bd.querySelectorAll(".en-act-min"));
-          const vals = inputs.map((inp) => safeNum(inp.value, 0, 0, Infinity));
-          if (idx !== 1) {
-            const sumOther = vals.reduce((s, v, j) => (j !== 1 ? s + v : s), 0);
-            if (sumOther <= 1440) {
-              inputs[1].value = String(1440 - sumOther);
-            } else {
-              inputs[1].value = "0";
-              const excess = sumOther - 1440;
-              if (idx === 0) {
-                inputs[0].value = String(Math.max(0, vals[0] - excess));
-              } else {
-                const newSleep = Math.max(0, vals[0] - excess);
-                inputs[0].value = String(newSleep);
-                const rem = excess - (vals[0] - newSleep);
-                if (rem > 0) inputs[idx].value = String(Math.max(0, vals[idx] - rem));
-              }
-            }
+      // Native TEnergy__WertChange 1440-min balancing: when PAL != 100 or Sitting changed -> Sleeping = 1440 - sum; else Sitting = 1440 - sum
+      const balance1440 = (changedIdx) => {
+        const inputs = Array.from(bd.querySelectorAll(".en-act-min"));
+        const vals = inputs.map((inp) => safeNum(inp.value, 0, 0, Infinity, true));
+        const hasPal = !!bd.querySelector('input[name="en-pal"]:checked');
+        if (!hasPal && changedIdx !== 1) {
+          const sumOther = vals.reduce((s, v, j) => (j !== 1 ? s + v : s), 0);
+          if (sumOther <= 1440) {
+            inputs[1].value = String(1440 - sumOther);
           } else {
-            const sumNoSleep = vals.reduce((s, v, j) => (j !== 0 ? s + v : s), 0);
-            if (sumNoSleep <= 1440) {
-              inputs[0].value = sumNoSleep > 0 ? String(1440 - sumNoSleep) : "0";
+            inputs[1].value = "0";
+            const excess = sumOther - 1440;
+            if (changedIdx === 0) {
+              inputs[0].value = String(Math.max(0, vals[0] - excess));
             } else {
-              inputs[0].value = "0";
-              inputs[1].value = String(Math.max(0, vals[1] - (sumNoSleep - 1440)));
+              const newSleep = Math.max(0, vals[0] - excess);
+              inputs[0].value = String(newSleep);
+              const rem = excess - (vals[0] - newSleep);
+              if (rem > 0) inputs[changedIdx].value = String(Math.max(0, vals[changedIdx] - rem));
             }
           }
-          const anyMin = inputs.some((inp) => safeNum(inp.value, 0, 0, 1440) > 0);
-          if (anyMin) bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
+        } else {
+          const sumNoSleep = vals.reduce((s, v, j) => (j !== 0 ? s + v : s), 0);
+          if (sumNoSleep <= 1440) {
+            inputs[0].value = String(1440 - sumNoSleep);
+          } else {
+            inputs[0].value = "0";
+            const clampIdx = hasPal && changedIdx === 0 ? 1 : changedIdx;
+            inputs[clampIdx].value = String(Math.max(0, vals[clampIdx] - (sumNoSleep - 1440)));
+          }
+        }
+      };
+      // Native sehrleichtClick clears Sitting (row 1), keeps rows 0 & 2..8 intact, and triggers WertChange (balances Sleeping)
+      bd.querySelectorAll('input[name="en-pal"]').forEach((el) => {
+        el.onchange = () => {
+          const inputs = bd.querySelectorAll(".en-act-min");
+          if (inputs[1]) inputs[1].value = "0";
+          balance1440(1);
+          recalc(true);
+        };
+      });
+      bd.querySelectorAll(".en-act-min").forEach((el) => {
+        el.oninput = () => {
+          balance1440(parseInt(el.dataset.idx, 10));
           recalc(true);
         };
       });
@@ -2366,8 +2451,10 @@ export function openEnergyModal(onApplyTarget) {
         message: "very light: only sitting or staying in bed\nlight: only sitting work with less leisure activity\nmedium: partly standing or walking work\nheavy: mainly standing or walking work\nvery heavy: strenous work",
       });
       bd.querySelector("#en-loss-btn").onclick = () => {
-        if ((ep.weightKg / Math.pow(ep.heightCm / 100, 2)) < 19) {
-          openMessageModal({ title: "Notice", message: "Your BMI is already below the optimum range." });
+        const bmiOptLow = ep.age < 70 ? (0.1 * ep.age + 17.0) : 24.0;
+        const bmi = ep.weightKg / Math.pow(ep.heightCm / 100, 2);
+        if (bmi <= bmiOptLow) {
+          openMessageModal({ title: "Notice", message: "The current weight is already below the optimum BMI" });
           return;
         }
         openWeightDiagramModal(ep, false);
@@ -2820,55 +2907,48 @@ export async function openRecommendationsModal(onSave) {
 
 export async function openDeficitModal() {
   if (!state.loaded) return;
-  let rawList;
+  let customDeficitMap = null;
   try {
-    rawList = await invoke("get_deficit_foods", {
+    const raw = JSON.parse(localStorage.getItem("nsm1_deficit_foods") || "null");
+    if (raw && typeof raw === "object") {
+      const entries = Object.entries(raw)
+        .map(([k, arr]) => [k, Array.isArray(arr) ? arr.map((x) => String(x?.code || x || "").trim()).filter(Boolean) : []])
+        .filter(([, arr]) => arr.length > 0);
+      if (entries.length) customDeficitMap = Object.fromEntries(entries);
+    }
+  } catch {}
+  let report;
+  try {
+    report = await invoke("get_deficit_foods", {
       rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
       recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
       use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
+      customDeficitMap,
     });
   } catch (err) {
     openMessageModal({ title: "Foods for deficit supply", message: String(err) });
     return;
   }
-  const list = (Array.isArray(rawList) ? rawList : [])
-    .map((d) => ({ ...d, foods: (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0) }))
-    .filter((d) => d.foods.length > 0);
-  if (!list.length) {
-    openMessageModal({ title: "Foods for deficit supply", message: "No nutrient deficits (< 100%) with matching deficit-supply entries." });
-    return;
-  }
-  const wsRows = state.workspaceResult?.rows || [];
-  const wsLabel = (r) => String(state.meta?.[r.index]?.name || r.name || "").trim();
-  const findWsRow = (name) => {
-    const target = String(name || "").trim();
-    const targetLc = target.toLowerCase();
-    return wsRows.find((r) => wsLabel(r) === target) || wsRows.find((r) => wsLabel(r).toLowerCase() === targetLc) || null;
-  };
+  if (!report?.hasDeckung) return;
+  const groups = Array.isArray(report?.groups) ? report.groups : [];
+  const eUnit = unitEnergyLabel();
   const rtf = [
     `${RTF_A4_PREAMBLE}\\pard\\f0\\fs30\\b With the following foods you can fullfill the deficits\\b0\\fs24\\par\\par `,
   ];
-  for (const d of list) {
-    const ws = findWsRow(d.nutrientName);
-    const rec = ws?.recommended != null ? Number(ws.recommended) : 0;
-    const amt = Number(ws?.amount || 0);
-    const deficit = rec > 0 && rec > amt ? rec - amt : 0;
-    if (deficit > 0 && rec > 0) {
-      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} ${formatNative(deficit, 1)} ${escRtf(d.unit)} (${roundHalfEven(d.pctOfRec)}%, Rec: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day)\\b0\\par `);
-      rtf.push(`\\tqr\\tx6200 Food\\tab Needed (g) / per 100g\\par\\pard `);
-      for (const f of d.foods) {
-        const per100 = Number(f.amountPer100g);
-        const gramsNeeded = roundHalfEven((deficit / per100) * 100);
-        rtf.push(`${escRtf(f.name)}\\tab ~${gramsNeeded} g (${formatNative(per100, 1)} ${escRtf(d.unit)}/100g)\\par `);
-      }
-    } else {
-      rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} (${roundHalfEven(d.pctOfRec)}%)\\b0\\par `);
-      rtf.push(`\\tqr\\tx6200 Food\\tab ${escRtf(d.unit)}/100g\\par\\pard `);
-      for (const f of d.foods) {
-        rtf.push(`${escRtf(f.name)}\\tab ${formatNative(f.amountPer100g, 1)} ${escRtf(d.unit)}\\par `);
-      }
+  for (const d of groups) {
+    const rec = Number(d.recommended);
+    const deficit = Number(d.deficit);
+    const foods = (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0);
+    if (!(rec > 0 && deficit > 0 && foods.length)) continue;
+    rtf.push(`\\i Deficit in ${escRtf(d.nutrientName)}: ${formatNative(deficit, 1)} ${escRtf(d.unit)}   Recommended: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day\\i0\\par\\par\\tqdec\\tx4000\\tqdec\\tx5500 `);
+    for (const f of foods) {
+      const per100 = Number(f.amountPer100g);
+      const rawGrams = (deficit / per100) * 100;
+      const dispGrams = roundHalfEven(rawGrams);
+      const dispEnergy = (Number(f.energyPer100g || 0) * rawGrams) / 100;
+      rtf.push(`${escRtf(f.name)}\\tab ${dispGrams} g\\tab ${formatNative(dispEnergy, 1)} ${escRtf(eUnit)}\\par `);
     }
-    rtf.push("\\par ");
+    rtf.push("\\pard\\par ");
   }
   rtf.push("}");
   await openRawRtf(rtf.join(""));
@@ -2879,37 +2959,74 @@ export async function openFoodGroupsModal() {
   const hasName = (ni) => state.meta?.[ni]?.name?.trim();
   const primary = (state.displayIndices || []).filter(hasName);
   const idxs = primary.length ? primary : DEFAULT_DISPLAY_INDICES.filter(hasName);
-  if (!idxs.length) {
-    openMessageModal({ title: "Food group distribution (%)", message: "No nutrients selected to display." });
-    return;
-  }
-  let rows;
+  if (!idxs.length) return;
+  let report;
   try {
-    rows = await invoke("get_food_group_distribution", {
-      rows: state.rows, displayIndices: idxs, kcal: state.kcal,
+    report = await invoke("get_food_group_distribution", {
+      rows: state.rows, displayIndices: idxs, kcal: state.kcal, days: state.days,
     });
   } catch (err) {
     openMessageModal({ title: "Food group distribution (%)", message: String(err) });
     return;
   }
-  const validRows = (Array.isArray(rows) ? rows : []).filter(
-    (r) => r && Number.isFinite(Number(r.totalGrams)) && Number(r.totalGrams) > 0,
-  );
-  if (!validRows.length) {
-    openMessageModal({ title: "Food group distribution (%)", message: "The current food record has no foods to evaluate." });
-    return;
-  }
+  if (!report?.hasEnergy) return;
+  const roundHalfUp = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return n < 0 ? -Math.floor(-n + 0.5 + 1e-9) : Math.floor(n + 0.5 + 1e-9);
+  };
+  const fmtHalfUp = (v, dec = 1) => {
+    if (v == null || Number.isNaN(Number(v))) return "";
+    const scale = 10 ** dec;
+    const r = roundHalfUp(Number(v) * scale) / scale;
+    return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+  };
+  const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
+  const fmtUnit = (u) => {
+    const s = String(u || "");
+    return s.length === 1 ? ` ${s}` : s;
+  };
   const tsv = [
     "Distribution of the foods to the food groups",
     "",
-    ["", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
+    ["", " Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
     "",
   ];
-  for (const r of validRows) {
-    tsv.push(r.groupLabel);
-    tsv.push([`Sum of this food group:`, `${roundHalfEven(r.totalGrams)} g`, ...(r.pctValues || []).map((p) => `${formatNative(p, 1)} %`)].join("\t"));
+  for (const grp of report.groups || []) {
+    tsv.push(grp.groupLabel);
+    tsv.push("");
+    for (const sg of grp.subgroups || []) {
+      tsv.push([sg.subLabel, `${String(roundHalfUp(sg.totalGrams)).padStart(4, " ")} g  `, ...(sg.pctValues || []).map(fmtDistPct)].join("\t"));
+    }
+    if (grp.hasSum) {
+      tsv.push("");
+      tsv.push(["Sum of this food group:", "", ...(grp.pctValues || []).map(fmtDistPct)].join("\t"));
+      tsv.push("");
+    }
+  }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("Single nutrients of the food record: ");
+  tsv.push("");
+  tsv.push(["Food", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"));
+  tsv.push(["", " g", ...idxs.map((ni) => fmtUnit(ni === 0 ? unitEnergyLabel() : state.meta?.[ni]?.unit || ""))].join("\t"));
+  for (const blk of report.mealBlocks || []) {
+    const hs = (blk.headings || []).filter(Boolean);
+    if (hs.length) {
+      for (const h of hs) tsv.push(h);
+      tsv.push("");
+    }
+    for (const it of blk.items || []) {
+      const amt = Math.abs(it.grams - Math.round(it.grams)) < 1e-4 ? String(Math.round(it.grams)) : fmtHalfUp(it.grams, 1);
+      tsv.push([it.name, amt, ...(it.values || []).map((v) => v == null ? "" : fmtHalfUp(v, 1))].join("\t"));
+    }
+    tsv.push("");
+    tsv.push(["Sum for this meal: ", "", ...(blk.sumValues || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
+    tsv.push(["", "", ...(blk.pctValues || []).map((p, i) => blk.hasPctDen?.[i] ? `${fmtHalfUp(p, 1)}%` : " 0%")].join("\t"));
     tsv.push("");
   }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("");
+  tsv.push(["Sum: ", "", ...(report.totalDaily || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 

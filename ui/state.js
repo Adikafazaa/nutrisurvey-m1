@@ -94,9 +94,9 @@ export const state = {
   energyProfile: {
     name: "",
     sex: "w",
-    age: 15,
-    heightCm: 120,
-    weightKg: 30,
+    age: 37,
+    heightCm: 170,
+    weightKg: 65,
     palIndex: 99,
     activityChoices: [-1, -1, -1, -1, -1, -1, -1],
     activityRates: [0, 2, 4, 8, 15, 25, 35, 45, 60],

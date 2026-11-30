@@ -236,6 +236,42 @@ pub fn parse_gruppen(path: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(if !main_groups.is_empty() { main_groups } else { sub_groups })
 }
 
+#[derive(Debug, Clone)]
+pub struct FoodGroupTree {
+    pub code: String,
+    pub label: String,
+    pub subgroups: Vec<(String, String)>,
+}
+
+pub fn parse_gruppen_tree(path: &Path) -> Result<Vec<FoodGroupTree>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading gruppen.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut out: Vec<FoodGroupTree> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with('(') && t.len() >= 4 && t.as_bytes()[2] == b')' {
+            out.push(FoodGroupTree {
+                code: t[1..2].to_string(),
+                label: t.to_string(),
+                subgroups: Vec::new(),
+            });
+        } else if let Some(grp) = out.last_mut() {
+            let b = t.as_bytes();
+            if b.len() >= 2
+                && b[0].is_ascii_alphabetic()
+                && b[1].is_ascii_digit()
+                && grp.subgroups.len() < 10
+            {
+                grp.subgroups.push((t[..2].to_string(), t.to_string()));
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn parse_sprache_main_groups(path: &Path) -> Result<Vec<(String, String)>, String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading sprache.dat: {e}"))?;
     let text = decode_cp1252(&raw);
@@ -1385,7 +1421,8 @@ pub fn parse_deckung(path: &Path) -> Result<Vec<(String, Vec<String>)>, String> 
             continue;
         }
         if let Some(title) = t.strip_prefix('\u{00FE}') {
-            out.push((title.trim().to_lowercase(), Vec::new()));
+            // Preserve original DECKUNG.DAT casing for verbatim deficit report headings
+            out.push((title.trim().to_string(), Vec::new()));
         } else if let Some(last) = out.last_mut() {
             if t.len() == 7 {
                 last.1.push(t.to_string());
@@ -1472,6 +1509,269 @@ pub fn compute_food_group_distribution(
         .collect();
     rows.sort_by(|a, b| a.group_code.cmp(&b.group_code));
     rows
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoodSubgroupDistRow {
+    pub sub_code: String,
+    pub sub_label: String,
+    pub total_grams: f32,
+    pub pct_values: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoodGroupDetailRow {
+    pub group_code: String,
+    pub group_label: String,
+    pub has_sum: bool,
+    pub pct_values: Vec<f32>,
+    pub subgroups: Vec<FoodSubgroupDistRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoodGroupDistributionReport {
+    pub has_energy: bool,
+    pub groups: Vec<FoodGroupDetailRow>,
+    pub meal_blocks: Vec<SingleNutrientMealBlock>,
+    pub total_daily: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleNutrientItemRow {
+    pub name: String,
+    pub grams: f32,
+    pub values: Vec<Option<f32>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleNutrientMealBlock {
+    pub headings: Vec<String>,
+    pub items: Vec<SingleNutrientItemRow>,
+    pub sum_values: Vec<f32>,
+    pub pct_values: Vec<f32>,
+    pub has_pct_den: Vec<bool>,
+}
+
+pub fn compute_food_group_distribution_detailed(
+    items: &[DietItem],
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+    tree: &[FoodGroupTree],
+    indices: &[usize],
+    kcal: bool,
+) -> FoodGroupDistributionReport {
+    let totals = calculate_totals(items, foods_by_code, foods, kcal, 1);
+    let has_energy = totals.first().copied().unwrap_or(0.0) > 0.0;
+    if !has_energy || tree.is_empty() {
+        return FoodGroupDistributionReport {
+            has_energy: false,
+            groups: Vec::new(),
+            meal_blocks: Vec::new(),
+            total_daily: Vec::new(),
+        };
+    }
+    let mut groups = Vec::with_capacity(tree.len());
+    for grp in tree {
+        let mut group_vals = vec![0.0_f32; indices.len()];
+        let mut subgroups = Vec::new();
+        for (sub_code, sub_label) in &grp.subgroups {
+            let mut sub_grams = 0.0_f32;
+            let mut sub_vals = vec![0.0_f32; indices.len()];
+            for it in items {
+                let Some(&fidx) = foods_by_code.get(&it.code) else {
+                    continue;
+                };
+                let f = &foods[fidx];
+                let code = if f.code.starts_with('Z') || f.code.starts_with('z') {
+                    "Z000000"
+                } else {
+                    f.code.as_str()
+                };
+                if !code.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(sub_code)) {
+                    continue;
+                }
+                sub_grams += it.grams;
+                let scale = it.grams / 100.0;
+                for (pos, &ni) in indices.iter().enumerate() {
+                    let raw = *f.nutrients.get(ni).unwrap_or(&-1.0);
+                    if raw >= 0.0 {
+                        let v = if ni == 0 && kcal {
+                            (raw / KCAL_FACTOR) * scale
+                        } else {
+                            raw * scale
+                        };
+                        sub_vals[pos] += v;
+                        group_vals[pos] += v;
+                    }
+                }
+            }
+            if sub_grams != 0.0 {
+                let pct_values = sub_vals
+                    .iter()
+                    .zip(indices.iter())
+                    .map(|(&v, &ni)| {
+                        let t = totals[ni];
+                        if t > 0.0 && v != 0.0 {
+                            v / t * 100.0
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                subgroups.push(FoodSubgroupDistRow {
+                    sub_code: sub_code.clone(),
+                    sub_label: sub_label.clone(),
+                    total_grams: sub_grams,
+                    pct_values,
+                });
+            }
+        }
+        let pct_values = group_vals
+            .iter()
+            .zip(indices.iter())
+            .map(|(&v, &ni)| {
+                let t = totals[ni];
+                if t > 0.0 && v != 0.0 {
+                    v / t * 100.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let has_sum = group_vals.first().copied().unwrap_or(0.0) != 0.0;
+        groups.push(FoodGroupDetailRow {
+            group_code: grp.code.clone(),
+            group_label: grp.label.clone(),
+            has_sum,
+            pct_values,
+            subgroups,
+        });
+    }
+    FoodGroupDistributionReport {
+        has_energy,
+        groups,
+        meal_blocks: Vec::new(),
+        total_daily: Vec::new(),
+    }
+}
+
+pub fn compute_single_nutrients_report(
+    rows: &[GridRow],
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+    indices: &[usize],
+    kcal: bool,
+    days: u32,
+) -> (Vec<SingleNutrientMealBlock>, Vec<f32>) {
+    let d = days.max(1);
+    let raw_items = rows_to_diet_items(rows);
+    let daily_totals = calculate_totals(&raw_items, foods_by_code, foods, kcal, d);
+    let Some(last_idx) = rows
+        .iter()
+        .rposition(|r| r.kind == GridRowKind::Food && r.grams != 0.0)
+    else {
+        return (Vec::new(), Vec::new());
+    };
+
+    let d_f = d as f32;
+    let mut blocks: Vec<SingleNutrientMealBlock> = Vec::new();
+    let mut headings: Vec<String> = Vec::new();
+    let mut items: Vec<SingleNutrientItemRow> = Vec::new();
+    let mut meal_sums = vec![0.0_f32; indices.len()];
+
+    let flush = |blocks: &mut Vec<SingleNutrientMealBlock>,
+                 headings: &mut Vec<String>,
+                 items: &mut Vec<SingleNutrientItemRow>,
+                 meal_sums: &mut Vec<f32>| {
+        if items.is_empty() {
+            headings.clear();
+            return;
+        }
+        let pct_values = meal_sums
+            .iter()
+            .zip(indices.iter())
+            .map(|(&v, &ni)| {
+                if daily_totals[ni] > 0.0 {
+                    v / (d_f * daily_totals[ni]) * 100.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let has_pct_den = indices.iter().map(|&ni| daily_totals[ni] > 0.0).collect();
+        blocks.push(SingleNutrientMealBlock {
+            headings: std::mem::take(headings),
+            items: std::mem::take(items),
+            sum_values: std::mem::take(meal_sums),
+            pct_values,
+            has_pct_den,
+        });
+        meal_sums.resize(indices.len(), 0.0);
+    };
+
+    for r in &rows[..=last_idx] {
+        match r.kind {
+            GridRowKind::Heading => {
+                let h = r.name.trim();
+                if h.is_empty() {
+                    if !items.is_empty() {
+                        flush(&mut blocks, &mut headings, &mut items, &mut meal_sums);
+                    }
+                    continue;
+                }
+                if !items.is_empty() {
+                    flush(&mut blocks, &mut headings, &mut items, &mut meal_sums);
+                }
+                headings.push(h.to_string());
+            }
+            GridRowKind::Food if r.grams != 0.0 => {
+                let mut values = Vec::with_capacity(indices.len());
+                if let Some(&fidx) = foods_by_code.get(&r.code) {
+                    let f = &foods[fidx];
+                    let scale = r.grams / 100.0;
+                    for (pos, &ni) in indices.iter().enumerate() {
+                        let raw = *f.nutrients.get(ni).unwrap_or(&-1.0);
+                        if raw >= 0.0 {
+                            let v = if ni == 0 && kcal {
+                                (raw / KCAL_FACTOR) * scale
+                            } else {
+                                raw * scale
+                            };
+                            values.push(Some(v));
+                            meal_sums[pos] += v;
+                        } else {
+                            values.push(None);
+                        }
+                    }
+                } else {
+                    values.resize(indices.len(), None);
+                }
+                items.push(SingleNutrientItemRow {
+                    name: r.name.clone(),
+                    grams: r.grams,
+                    values,
+                });
+            }
+            GridRowKind::Empty => {
+                if !items.is_empty() {
+                    flush(&mut blocks, &mut headings, &mut items, &mut meal_sums);
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(&mut blocks, &mut headings, &mut items, &mut meal_sums);
+
+    let total_daily = indices
+        .iter()
+        .map(|&ni| daily_totals.get(ni).copied().unwrap_or(0.0))
+        .collect();
+    (blocks, total_daily)
 }
 
 pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
@@ -2999,5 +3299,100 @@ mod tests {
         assert!((len_gt2.haz.unwrap() - st_gt2.haz.unwrap()).abs() < 1e-4);
         let nchs = compute_anthro_metrics_with_opts(&lms, None, "m", 1460.0, 16.6, 100.0, false, None, true);
         assert!(nchs.waz.is_some() && nchs.haz.is_some() && nchs.whz.is_some() && nchs.waz.unwrap().abs() < 2.0);
+    }
+
+    #[test]
+    fn food_group_tree_and_detailed_distribution() {
+        let path = std::env::temp_dir().join(format!("ns_gruppen_tree_{}.dat", std::process::id()));
+        let mut text = String::new();
+        for c in "BCDEFGHJKLMNPQRSTUVWXYZ".chars() {
+            text.push_str(&format!("({c}) Group {c}\n\n"));
+            for i in 0..10 {
+                text.push_str(&format!("{c}{i} Sub {c}{i}\n"));
+            }
+            text.push('\n');
+        }
+        fs::write(&path, text).unwrap();
+        let tree = parse_gruppen_tree(&path).unwrap();
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(tree.len(), 23);
+        assert_eq!(tree[0].code, "B");
+        assert_eq!(tree[0].label, "(B) Group B");
+        assert_eq!(tree[0].subgroups.len(), 10);
+        assert_eq!(tree[0].subgroups[0].0, "B0");
+        assert_eq!(tree[0].subgroups[9].0, "B9");
+
+        let mk = |code: &str, energy: f32, protein: f32| FoodRecord {
+            code: code.into(),
+            name: code.into(),
+            nutrients: {
+                let mut n = vec![0.0_f32; NUM_NUTRIENTS];
+                n[0] = energy;
+                n[2] = protein;
+                n
+            },
+            default_portion_g: 100.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+        };
+        let foods = vec![mk("B1", 627.6, 10.0), mk("Z999999", 418.4, -1.0)];
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let items = vec![
+            DietItem { meal: "BREAKFAST".into(), grams: 100.0, code: "B1".into(), name: "B1".into() },
+            DietItem { meal: "BREAKFAST".into(), grams: 50.0, code: "Z999999".into(), name: "Z".into() },
+        ];
+        let report = compute_food_group_distribution_detailed(&items, &by_code, &foods, &tree, &[0, 2], true);
+        assert!(report.has_energy);
+        assert_eq!(report.groups.len(), 23);
+
+        let b = &report.groups[0];
+        assert_eq!(b.subgroups.len(), 1);
+        assert_eq!(b.subgroups[0].sub_code, "B1");
+        assert!((b.subgroups[0].total_grams - 100.0).abs() < 1e-4);
+        assert!((b.subgroups[0].pct_values[0] - 75.0).abs() < 0.05);
+        assert!((b.subgroups[0].pct_values[1] - 100.0).abs() < 0.05);
+        assert!(b.has_sum);
+
+        let z = report.groups.iter().find(|g| g.group_code == "Z").unwrap();
+        assert_eq!(z.subgroups.len(), 1);
+        assert_eq!(z.subgroups[0].sub_code, "Z0");
+        assert!((z.subgroups[0].total_grams - 50.0).abs() < 1e-4);
+        assert!((z.subgroups[0].pct_values[0] - 25.0).abs() < 0.05);
+        assert_eq!(z.subgroups[0].pct_values[1], 0.0); // -1 unknown ignored
+        assert!(z.has_sum);
+
+        let c = report.groups.iter().find(|g| g.group_code == "C").unwrap();
+        assert!(!c.has_sum && c.subgroups.is_empty());
+
+        let rows = vec![
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "1. BREAK".into(), grams: 0.0, portion: String::new(), meal: "1. BREAK".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: "1. BREAK".into() },
+            GridRow { kind: GridRowKind::Food, code: "B1".into(), name: "Bread".into(), grams: 100.0, portion: String::new(), meal: "1. BREAK".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "LUNCH".into(), grams: 0.0, portion: String::new(), meal: "LUNCH".into() },
+            GridRow { kind: GridRowKind::Food, code: "Z999999".into(), name: "Z food".into(), grams: 50.0, portion: String::new(), meal: "LUNCH".into() },
+        ];
+        let (blocks, total_daily) =
+            compute_single_nutrients_report(&rows, &by_code, &foods, &[0, 2], true, 1);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].headings, vec!["1. BREAK"]);
+        assert_eq!(blocks[0].items.len(), 1);
+        assert_eq!(blocks[0].items[0].name, "Bread");
+        assert!((blocks[0].items[0].values[0].unwrap() - 150.0).abs() < 0.01);
+        assert!((blocks[0].items[0].values[1].unwrap() - 10.0).abs() < 0.01);
+        assert!((blocks[0].sum_values[0] - 150.0).abs() < 0.01);
+        assert!((blocks[0].pct_values[0] - 75.0).abs() < 0.01);
+        assert!((blocks[0].pct_values[1] - 100.0).abs() < 0.01);
+        assert_eq!(blocks[0].has_pct_den, vec![true, true]);
+        assert_eq!(blocks[1].headings, vec!["LUNCH"]);
+        assert_eq!(blocks[1].items[0].values[1], None); // -1 unknown -> empty cell
+        assert!((blocks[1].sum_values[0] - 50.0).abs() < 0.01);
+        assert_eq!(blocks[1].sum_values[1], 0.0);
+        assert!((total_daily[0] - 200.0).abs() < 0.01);
+        assert!((total_daily[1] - 10.0).abs() < 0.01);
+
+        let empty = compute_food_group_distribution_detailed(&[], &by_code, &foods, &tree, &[0, 2], true);
+        assert!(!empty.has_energy && empty.groups.is_empty());
     }
 }
