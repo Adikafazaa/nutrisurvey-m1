@@ -706,6 +706,60 @@ pub fn parse_diet_epl_grid(
     Ok((rows, footer_lines))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfqPrintLine {
+    pub kind: String, // "heading" | "food" | "empty"
+    pub text: String,
+    pub portion_g: f32,
+}
+
+pub fn parse_foodfreq_print_lines(
+    path: &Path,
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+) -> Result<Vec<FfqPrintLine>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+    let text = decode_cp1252(&raw);
+    let all_lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    // Native TMain__Ausdrucken1Click @ 0x5640bc-0x56410c:
+    // Readln(F, s) at bottom of repeat..until -> stops as soon as next Readln hits EOF or starts with 'a'.
+    for i in 0..all_lines.len().saturating_sub(1) {
+        let line = all_lines[i];
+        let cols: Vec<&str> = line.split('\t').collect();
+        let col0 = cols.first().copied().unwrap_or("");
+        let col1 = cols.get(1).copied().unwrap_or("");
+        let col2 = cols.get(2).copied().unwrap_or("");
+        let col3 = cols.get(3).copied().unwrap_or("");
+        if col2.is_empty() {
+            out.push(FfqPrintLine { kind: "empty".into(), text: String::new(), portion_g: 0.0 });
+        } else if col0 == "0" && !col1.trim().is_empty() {
+            let portion_g = foods_by_code
+                .get(col1.trim())
+                .map(|&idx| foods[idx].default_portion_g)
+                .unwrap_or(0.0);
+            let label = if !col3.is_empty() { col3 } else { col2 };
+            out.push(FfqPrintLine {
+                kind: "food".into(),
+                text: label.to_string(),
+                portion_g,
+            });
+        } else {
+            out.push(FfqPrintLine {
+                kind: "heading".into(),
+                text: col2.to_string(),
+                portion_g: 0.0,
+            });
+        }
+        let next = all_lines[i + 1];
+        if next.starts_with('a') {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 fn format_epl_grams(g: f32) -> String {
     if (g - g.round()).abs() < 1e-4 {
         format!("{}", g.round() as i64)
@@ -3651,5 +3705,36 @@ mod tests {
         assert!((half_day[1].amount - 2.5).abs() < 1e-4);
         assert!((half_day[3].amount - 0.5).abs() < 1e-4);
         assert!((half_day[0].pct_of_total - 57.69231).abs() < 0.01);
+    }
+
+    #[test]
+    fn ffq_print_lines_match_native_columns_and_skip_last() {
+        let tmp = std::env::temp_dir().join(format!("nutrisurvey_ffq_print_{}.dat", std::process::id()));
+        let sample = "\t       \tBREAKFAST\n\
+0\tB101000\tMixed sausage\tMixed sausage (30 g)\n\
+0\tV416111\tLettuce salad with dressing (R)\tLettuce salad with dressing (R) (70 g)\n\
+0\t       \tLUNCH\n\
+0\tP123456\tPotato crisps\tPotato crisps (25 g)\n";
+        fs::write(&tmp, sample.as_bytes()).unwrap();
+        let foods = vec![
+            FoodRecord { code: "B101000".into(), name: "Mixed sausage".into(), nutrients: vec![], default_portion_g: 30.0, portions: vec![], kitchen_waste: 0.0 },
+            FoodRecord { code: "V416111".into(), name: "Lettuce salad with dressing (R)".into(), nutrients: vec![], default_portion_g: 65.0, portions: vec![], kitchen_waste: 0.0 },
+            FoodRecord { code: "P123456".into(), name: "Potato crisps".into(), nutrients: vec![], default_portion_g: 25.0, portions: vec![], kitchen_waste: 0.0 },
+        ];
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let lines = parse_foodfreq_print_lines(&tmp, &by_code, &foods).unwrap();
+        let _ = fs::remove_file(&tmp);
+
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].kind, "heading");
+        assert_eq!(lines[0].text, "BREAKFAST");
+        assert_eq!(lines[1].kind, "food");
+        assert_eq!(lines[1].text, "Mixed sausage (30 g)");
+        assert!((lines[1].portion_g - 30.0).abs() < 1e-6);
+        assert_eq!(lines[2].text, "Lettuce salad with dressing (R) (70 g)");
+        assert!((lines[2].portion_g - 65.0).abs() < 1e-6);
+        assert_eq!(lines[3].kind, "heading");
+        assert_eq!(lines[3].text, "LUNCH");
+        assert!(lines.iter().all(|l| !l.text.contains("Potato crisps")));
     }
 }

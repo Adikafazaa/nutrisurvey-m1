@@ -10,12 +10,12 @@ use crate::core::{
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
     export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new,
     parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
-    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_gruppen,
+    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items,
     save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
     search_foods_advanced, simulate_weight_curve, unroll_recipe_items, AnthroChild,
-    AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput,
+    AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
     GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion, NutrientMeta,
     NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
@@ -84,6 +84,8 @@ struct LoadedGridPlan {
     rows: Vec<GridRow>,
     footer_lines: Vec<String>,
     missing_foods: Vec<MissingFoodLine>,
+    #[serde(default)]
+    print_lines: Vec<FfqPrintLine>,
 }
 
 #[derive(serde::Serialize)]
@@ -301,6 +303,7 @@ fn import_epl_grid(path: String, state: State<Mutex<AppState>>) -> Result<Loaded
         rows,
         footer_lines,
         missing_foods,
+        print_lines: Vec::new(),
     })
 }
 
@@ -1183,10 +1186,12 @@ fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, St
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let (rows, footer_lines) = parse_diet_epl_grid(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
+    let print_lines = parse_foodfreq_print_lines(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
     Ok(LoadedGridPlan {
         rows,
         footer_lines,
         missing_foods: Vec::new(),
+        print_lines,
     })
 }
 

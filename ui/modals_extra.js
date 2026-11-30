@@ -572,33 +572,49 @@ export async function openFfqModal(mode, onLoadedPlan) {
     });
   };
   if (mode === "enter") {
-    replaceGrid(() => {
-      state.ffqMode = true;
-      state.currentFilePath = null;
-      state.footerLines = loaded.footerLines || [];
-      state.rows = padRows(loaded.rows || []);
-      state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
-      state.dirty = false;
-      onLoadedPlan?.();
+    if (!state.loaded) return;
+    // Q2=A: reset metadata sebelum load
+    state.days = 1;
+    state.recGroupIndex = 0;
+    state.targetEnergyKcal = null;
+    state.selectionRange = null;
+    state.ffqMode = true;
+    state.currentFilePath = null; // Q1=A: no disk write
+    state.footerLines = loaded.footerLines || [];
+    state.rows = padRows(loaded.rows || []);
+    const firstFoodIdx = state.rows.findIndex((r) => r.kind === "food");
+    state.activeCell = {
+      row: firstFoodIdx >= 0 ? firstFoodIdx : 0,
+      col: state.showCodeCol ? 3 : 2, // Amount column (Native L155530-531)
+    };
+    state.dirty = false;
+    onLoadedPlan?.(); // triggers populateRecGroups() + syncWorkspace() via app.js callback
+    openMessageModal({
+      title: "Information",
+      message:
+        "To enter portions please double click in the column of portions or enter p in the same column and afterwards the number of portions",
     });
     return;
   }
   if (mode === "print") {
+    // No trailing \par after 0404 instruction: 0x5642e0 (\par \pard \par\qc \b ) starts heading with 1 blank line
     const rtf = [
-      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.\\par `,
+      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.`,
     ];
-    for (const r of (loaded.rows || [])) {
+    for (const r of (loaded.printLines || [])) {
       if (r.kind === "empty") {
         rtf.push("\\par ");
       } else if (r.kind === "heading") {
-        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.name)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Date / Name: \\tab\\par `);
+        // Matches 0x56406d-0x5640b5: no trailing \par here (closed by the empty row right below each heading)
+        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.text)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Frequency \\tab             daily         weekly    monthly`);
       } else if (r.kind === "food") {
-        const nm = escRtf(r.name);
-        const por = r.grams > 0 ? ` (${Math.round(r.grams)} g)` : "";
-        rtf.push(`\\tqr\\tx9500\\ ${nm}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
+        // A1=Opsi A: strict 1:1 raw cols[2] from foodfreq.dat + default_portion_g from bls.dat
+        const por = r.portionG > 0 ? ` (${roundHalfEven(r.portionG)} g)` : "";
+        rtf.push(`\\tqr\\tx9500\\ ${escRtf(r.text)}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
       }
     }
-    rtf.push(" \\par }\\pard \\par \\pard\\par \\pard\\par ");
+    // Native 0x564119-0x564152 footer (0407, 0408, 0409) + closing
+    rtf.push("For calculation of the energy requirement we need the following data:\\line Age:            Height:            Sex:            Weight:\\line Activity (sport, occupation,..): \\par }\\pard \\par \\pard\\par \\pard\\par ");
     await openRawRtf(rtf.join(""));
     return;
   }
@@ -624,7 +640,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 13) },
       { label: "Cancel", onClick: closeModal },
-      { label: "Load into grid", onClick: () => { closeModal(); openFfqModal("enter", onLoadedPlan); } },
+      { label: "Load into grid", onClick: () => replaceGrid(() => { closeModal(); openFfqModal("enter", onLoadedPlan); }) },
       { label: "Apply to grid", primary: true, onClick: () => replaceGrid(applyToGrid) },
     ],
     onMount: (bd) => {
