@@ -3,20 +3,23 @@
 pub mod core;
 
 use crate::core::{
-    analyze_meal, analyze_plan_with_indices, analyze_single_food, compute_anthro_curve_series,
-    compute_anthro_metrics_with_opts, compute_energy_requirement, compute_food_group_distribution,
-    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values, decode_cp1252, encode_cp1252,
-    export_diet_epl_grid, export_foods_txt, import_foods_txt, nutrient_presets, parse_ant_new,
+    analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
+    compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
+    compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
+    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values,
+    compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
+    export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new,
     parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
-    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_gruppen, parse_interview,
-    parse_rcd, parse_retention_schemes, parse_rezepte, parse_sprache, parse_sprache_extras,
-    parse_sprache_main_groups, rows_to_diet_items, save_anthro_children, save_bls, save_rcd,
-    save_rezepte, save_sprache_full, search_foods_advanced, simulate_weight_curve,
-    unroll_recipe_items, AnthroChild, AnthroCurvePoint, AnthroResult, DietItem, EnergyInput,
-    EnergyOutput, FoodGroupDistRow, FoodRecord, FoodSearchHit, GridRow, GridRowKind, InterviewNode,
-    LmsRow, MacroPct, NutrientCriterion, NutrientMeta, NutrientSummaryRow, PlanAnalysis, PortionOption,
-    RecGroup, RecipeEntry, RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput,
-    WhoLmsRow, KCAL_FACTOR,
+    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_foodfreq_print_lines,
+    parse_gruppen, parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes,
+    parse_rezepte, parse_sprache, parse_sprache_extras, parse_sprache_main_groups,
+    rows_to_diet_items, save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
+    search_foods_advanced, simulate_weight_curve, unroll_recipe_items, AnthroChild,
+    AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
+    FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
+    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion, NutrientMeta,
+    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
+    RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -31,6 +34,7 @@ struct AppState {
     foods: Vec<FoodRecord>,
     by_code: HashMap<String, usize>,
     groups: Vec<(String, String)>,
+    gruppen_tree: Vec<FoodGroupTree>,
     rec_files: HashMap<String, Vec<RecGroup>>,
     headings: Vec<String>,
     activities: Vec<(u32, String)>,
@@ -80,6 +84,8 @@ struct LoadedGridPlan {
     rows: Vec<GridRow>,
     footer_lines: Vec<String>,
     missing_foods: Vec<MissingFoodLine>,
+    #[serde(default)]
+    print_lines: Vec<FfqPrintLine>,
 }
 
 #[derive(serde::Serialize)]
@@ -107,6 +113,7 @@ struct DeficitFood {
     code: String,
     name: String,
     amount_per_100g: f32,
+    energy_per_100g: f32,
 }
 
 #[derive(serde::Serialize)]
@@ -114,8 +121,17 @@ struct DeficitFood {
 struct DeficitGroup {
     nutrient_name: String,
     unit: String,
+    deficit: f32,
+    recommended: f32,
     pct_of_rec: f32,
     foods: Vec<DeficitFood>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeficitReport {
+    has_deckung: bool,
+    groups: Vec<DeficitGroup>,
 }
 
 #[tauri::command]
@@ -135,6 +151,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     } else {
         parse_gruppen(&path.join("gruppen.dat")).unwrap_or_default()
     };
+    let gruppen_tree = parse_gruppen_tree(&path.join("gruppen.dat")).unwrap_or_default();
     let deckung = parse_deckung(&path.join("DECKUNG.DAT")).unwrap_or_default();
     let recipes = parse_rezepte(&path.join("rezepte.dat")).unwrap_or_default();
     let retention = parse_retention_schemes(&path.join("Naehrstoff_Erhaltung.dat")).unwrap_or_default();
@@ -200,6 +217,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     st.foods = foods;
     st.by_code = by_code;
     st.groups = groups.clone();
+    st.gruppen_tree = gruppen_tree;
     st.rec_files = rec_files;
     st.headings = headings.clone();
     st.activities = activities.clone();
@@ -285,6 +303,7 @@ fn import_epl_grid(path: String, state: State<Mutex<AppState>>) -> Result<Loaded
         rows,
         footer_lines,
         missing_foods,
+        print_lines: Vec::new(),
     })
 }
 
@@ -401,15 +420,6 @@ fn get_recipe_composition(
     Ok(st.recipes.get(code.trim()).cloned())
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct NutrientSortBar {
-    label: String,
-    sublabel: String,
-    amount: f32,
-    pct_of_total: f32,
-}
-
 #[tauri::command]
 fn compute_nutrient_sorting_cmd(
     rows: Vec<GridRow>,
@@ -427,71 +437,60 @@ fn compute_nutrient_sorting_cmd(
         st.meta.get(nutrient_index).map(|m| m.unit.clone()).unwrap_or_default()
     };
     let name = st.meta.get(nutrient_index).map(|m| m.name.clone()).unwrap_or_default();
-    let d = days.max(1) as f32;
-
-    let item_val = |code: &str, grams: f32| -> f32 {
-        let Some(&idx) = st.by_code.get(code) else { return 0.0; };
-        let raw = *st.foods[idx].nutrients.get(nutrient_index).unwrap_or(&-1.0);
-        if raw < 0.0 {
-            return 0.0;
-        }
-        let v = if nutrient_index == 0 && kcal { raw / KCAL_FACTOR } else { raw };
-        (v / 100.0) * grams / d
-    };
-
-    let mut bars: Vec<NutrientSortBar> = if !epl_paths.is_empty() {
-        let mut out = Vec::new();
-        for p in &epl_paths {
-            let pb = PathBuf::from(p);
-            if let Ok((_, footers)) = parse_diet_epl_grid(&pb, &st.by_code, &st.foods) {
-                let ext_days = parse_epl_days(&footers) as f32;
-                if let Ok(raw_items) = parse_diet_epl(&pb, &st.by_code, &st.foods) {
-                    let items = unroll_recipe_items(&raw_items, &st.recipes);
-                    let sum: f32 = items.iter().map(|it| item_val(&it.code, it.grams) * d / ext_days).sum();
-                    let fname = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
-                    out.push(NutrientSortBar { label: fname, sublabel: String::new(), amount: sum, pct_of_total: 0.0 });
-                }
-            }
-        }
-        out
-    } else if by_group {
-        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-        let mut map: HashMap<String, f32> = HashMap::new();
-        for it in unrolled {
-            let pfx: String = it.code.chars().take(1).collect::<String>().to_uppercase();
-            if !pfx.is_empty() {
-                *map.entry(pfx).or_insert(0.0) += item_val(&it.code, it.grams);
-            }
-        }
-        map.into_iter()
-            .filter(|(_, v)| *v > 0.0)
-            .map(|(code, amount)| {
-                let lbl = st.groups.iter().find(|(k, _)| k.starts_with(&code)).map(|(_, l)| format!("({code}) {l}")).unwrap_or(code);
-                NutrientSortBar { label: lbl, sublabel: String::new(), amount, pct_of_total: 0.0 }
-            })
-            .collect()
+    let bars = if epl_paths.is_empty() {
+        compute_nutrient_sorting(
+            &st.foods,
+            &st.by_code,
+            &st.recipes,
+            &st.groups,
+            &rows,
+            nutrient_index,
+            by_group,
+            kcal,
+            days,
+        )
     } else {
-        let unrolled = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-        let mut map: HashMap<String, (String, f32)> = HashMap::new();
-        for it in unrolled {
-            let v = item_val(&it.code, it.grams);
-            let e = map.entry(it.code.clone()).or_insert_with(|| (it.name.clone(), 0.0));
-            e.1 += v;
-        }
-        map.into_iter()
-            .filter(|(_, (_, v))| *v > 0.0)
-            .map(|(code, (nm, amount))| NutrientSortBar { label: nm, sublabel: code, amount, pct_of_total: 0.0 })
-            .collect()
+        Vec::new()
     };
+    Ok((bars, name, unit))
+}
 
-    bars.sort_by(|a, b| b.amount.partial_cmp(&a.amount).unwrap_or(std::cmp::Ordering::Equal));
-    let total: f32 = bars.iter().map(|b| b.amount).sum();
-    if total > 0.0 {
-        for b in &mut bars {
-            b.pct_of_total = b.amount / total * 100.0;
+#[cfg(target_os = "windows")]
+fn find_spreadsheet_exe() -> Option<String> {
+    const REG_KEYS: [&str; 3] = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+    ];
+    for key in REG_KEYS {
+        let Ok(out) = std::process::Command::new("reg").args(["query", key, "/ve"]).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let Some((_, value)) = line.split_once("REG_SZ") else {
+                continue;
+            };
+            let p = value.trim().trim_matches('"');
+            if p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file() {
+                return Some(p.to_string());
+            }
         }
     }
-    Ok((bars, name, unit))
+    const CANDIDATES: [&str; 5] = [
+        r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\Microsoft Office\Office16\EXCEL.EXE",
+        r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\LibreOffice\program\scalc.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\scalc.exe",
+    ];
+    CANDIDATES
+        .iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .map(|p| p.to_string())
 }
 
 fn write_cp1252_and_open(
@@ -523,7 +522,18 @@ fn write_cp1252_and_open(
     let out_str = target.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
+        let mut launched = false;
+        if default_ext == "txt" {
+            if let Some(exe) = find_spreadsheet_exe() {
+                launched = std::process::Command::new(exe)
+                    .arg(&out_str)
+                    .spawn()
+                    .is_ok();
+            }
+        }
+        if !launched {
+            let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -594,9 +604,23 @@ fn get_deficit_foods(
     days: u32,
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
+    custom_deficit_map: Option<HashMap<String, Vec<String>>>,
     state: State<Mutex<AppState>>,
-) -> Result<Vec<DeficitGroup>, String> {
+) -> Result<DeficitReport, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
+    let has_deckung = st
+        .data_dir
+        .as_ref()
+        .is_some_and(|d| d.join("DECKUNG.DAT").exists() || d.join("deckung.dat").exists())
+        || custom_deficit_map
+            .as_ref()
+            .is_some_and(|m| m.values().any(|v| !v.is_empty()));
+    if !has_deckung {
+        return Ok(DeficitReport {
+            has_deckung: false,
+            groups: Vec::new(),
+        });
+    }
     let items = rows_to_diet_items(&rows);
     let rec_group = st
         .rec_files
@@ -614,55 +638,110 @@ fn get_deficit_foods(
         use_12_30_58,
         target_energy_kcal,
     );
-    let mut out = Vec::new();
-    for nr in &analysis.rows {
-        let Some(pct) = nr.pct_of_rec else { continue };
-        if pct >= 100.0 {
-            continue;
-        }
-        let m_lower = st.meta[nr.index].name.to_lowercase();
-        let s_lower = st.meta[nr.index].short_name.to_lowercase();
-        let codes = st
-            .deckung
+    let build_foods = |codes: &[String], ni: usize| -> Vec<DeficitFood> {
+        let mut seen = Vec::new();
+        codes
             .iter()
-            .find(|(title, _)| title == &m_lower || title == &s_lower)
-            .or_else(|| {
-                st.deckung
-                    .iter()
-                    .find(|(title, _)| m_lower.contains(title) || s_lower.contains(title))
-            })
-            .map(|(_, c)| c.clone())
-            .unwrap_or_default();
-        if codes.is_empty() {
-            continue;
-        }
-        let foods = codes
-            .into_iter()
             .filter_map(|c| {
-                st.by_code.get(&c).map(|&idx| {
+                if seen.contains(c) {
+                    return None;
+                }
+                seen.push(c.clone());
+                st.by_code.get(c).and_then(|&idx| {
                     let f = &st.foods[idx];
-                    let raw = f.nutrients[nr.index].max(0.0);
-                    let v = if nr.index == 0 && kcal {
+                    let raw = f.nutrients[ni];
+                    if raw <= 0.0 {
+                        return None;
+                    }
+                    let amount_per_100g = if ni == 0 && kcal {
                         raw / KCAL_FACTOR
                     } else {
                         raw
                     };
-                    DeficitFood {
+                    let raw_e = f.nutrients[0].max(0.0);
+                    let energy_per_100g = if kcal {
+                        raw_e / KCAL_FACTOR
+                    } else {
+                        raw_e
+                    };
+                    Some(DeficitFood {
                         code: f.code.clone(),
                         name: f.name.clone(),
-                        amount_per_100g: v,
-                    }
+                        amount_per_100g,
+                        energy_per_100g,
+                    })
                 })
             })
-            .collect();
+            .collect()
+    };
+    let mut sections: Vec<(String, &NutrientSummaryRow, Vec<String>)> = Vec::new();
+    let mut matched_indices = Vec::new();
+    // Iterate DECKUNG.DAT sections in native file order (TMain__Defizitdeckung1Click)
+    for (title, deck_codes) in &st.deckung {
+        let t_lc = title.to_lowercase();
+        let find_tier = |tier: u8| {
+            analysis.rows.iter().find(|nr| {
+                if matched_indices.contains(&nr.index) {
+                    return false;
+                }
+                let m_lower = st.meta[nr.index].name.to_lowercase();
+                let s_lower = st.meta[nr.index].short_name.to_lowercase();
+                match tier {
+                    0 => m_lower == t_lc || s_lower == t_lc,
+                    1 => m_lower.starts_with(&t_lc),
+                    _ => m_lower.contains(&t_lc) || s_lower.contains(&t_lc),
+                }
+            })
+        };
+        let Some(nr) = find_tier(0).or_else(|| find_tier(1)).or_else(|| find_tier(2)) else {
+            continue;
+        };
+        matched_indices.push(nr.index);
+        let mut codes = deck_codes.clone();
+        if let Some(extra) = custom_deficit_map
+            .as_ref()
+            .and_then(|m| m.get(&nr.index.to_string()))
+        {
+            codes.extend(extra.iter().cloned());
+        }
+        sections.push((title.clone(), nr, codes));
+    }
+    if let Some(ref cmap) = custom_deficit_map {
+        for nr in &analysis.rows {
+            if matched_indices.contains(&nr.index) {
+                continue;
+            }
+            if let Some(ccodes) = cmap.get(&nr.index.to_string()) {
+                if !ccodes.is_empty() {
+                    sections.push((st.meta[nr.index].name.clone(), nr, ccodes.clone()));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (label, nr, codes) in sections {
+        let Some(rec) = nr.recommended else { continue };
+        let deficit = rec - nr.amount;
+        if !(rec > 0.0 && deficit > 0.0) {
+            continue;
+        }
+        let foods = build_foods(&codes, nr.index);
+        if foods.is_empty() {
+            continue;
+        }
         out.push(DeficitGroup {
-            nutrient_name: st.meta[nr.index].name.clone(),
+            nutrient_name: label,
             unit: nr.unit.clone(),
-            pct_of_rec: pct,
+            deficit,
+            recommended: rec,
+            pct_of_rec: nr.pct_of_rec.unwrap_or(0.0),
             foods,
         });
     }
-    Ok(out)
+    Ok(DeficitReport {
+        has_deckung: true,
+        groups: out,
+    })
 }
 
 #[tauri::command]
@@ -670,18 +749,30 @@ fn get_food_group_distribution(
     rows: Vec<GridRow>,
     display_indices: Vec<usize>,
     kcal: bool,
+    days: Option<u32>,
     state: State<Mutex<AppState>>,
-) -> Result<Vec<FoodGroupDistRow>, String> {
+) -> Result<FoodGroupDistributionReport, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let items = unroll_recipe_items(&rows_to_diet_items(&rows), &st.recipes);
-    Ok(compute_food_group_distribution(
+    let mut report = compute_food_group_distribution_detailed(
         &items,
         &st.by_code,
         &st.foods,
-        &st.groups,
+        &st.gruppen_tree,
         &display_indices,
         kcal,
-    ))
+    );
+    let (meal_blocks, total_daily) = compute_single_nutrients_report(
+        &rows,
+        &st.by_code,
+        &st.foods,
+        &display_indices,
+        kcal,
+        days.unwrap_or(1),
+    );
+    report.meal_blocks = meal_blocks;
+    report.total_daily = total_daily;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -872,15 +963,28 @@ struct MultiRecordProfile {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MultiRecordItem {
+    meal: String,
+    grams: f32,
+    code: String,
+    name: String,
+    missing: bool,
+    amounts: Vec<f32>,
+    macro_pct: MacroPct,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct MultiAnalysisRecord {
     file_name: String,
     days: u32,
     rows: Vec<NutrientSummaryRow>,
     macro_pct: MacroPct,
     missing_pcts: Vec<f32>,
+    missing_foods: Vec<String>,
     meals: Vec<MultiRecordMeal>,
-    items_raw: Vec<DietItem>,
-    items_unrolled: Vec<DietItem>,
+    items_raw: Vec<MultiRecordItem>,
+    items_unrolled: Vec<MultiRecordItem>,
     group_rows: Vec<FoodGroupDistRow>,
     profile: Option<MultiRecordProfile>,
 }
@@ -897,6 +1001,33 @@ fn run_multi_analysis_cmd(
 ) -> Result<Vec<MultiAnalysisRecord>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let rec_list = st.rec_files.get(&rec_file);
+    let eval_items = |src: &[DietItem]| -> Vec<MultiRecordItem> {
+        src.iter()
+            .map(|it| {
+                let in_foods = st.by_code.contains_key(&it.code);
+                let unrolled;
+                let calc_src = if in_foods {
+                    std::slice::from_ref(it)
+                } else if st.recipes.contains_key(&it.code) {
+                    unrolled = unroll_recipe_items(std::slice::from_ref(it), &st.recipes);
+                    unrolled.as_slice()
+                } else {
+                    std::slice::from_ref(it)
+                };
+                let totals = calculate_totals(calc_src, &st.by_code, &st.foods, kcal, 1);
+                let amounts = display_indices.iter().map(|&ni| totals.get(ni).copied().unwrap_or(0.0)).collect();
+                MultiRecordItem {
+                    meal: it.meal.clone(),
+                    grams: it.grams,
+                    code: it.code.clone(),
+                    name: it.name.clone(),
+                    missing: !in_foods && !st.recipes.contains_key(&it.code),
+                    amounts,
+                    macro_pct: macro_energy_pct(&totals),
+                }
+            })
+            .collect()
+    };
     let mut out = Vec::new();
     for p in &paths {
         let pb = PathBuf::from(p);
@@ -907,7 +1038,8 @@ fn run_multi_analysis_cmd(
         let rec_group = rec_list.and_then(|v| v.get(eff_rg_idx).or_else(|| v.get(rec_group_index)));
         let (target_energy_kcal, profile) = if let Some(ref ei) = prof.energy_input {
             let eo = compute_energy_requirement(ei);
-            let tk = (eo.recommended_kj > 0.0).then_some(eo.recommended_kj / KCAL_FACTOR);
+            // Native FUN_0048d6ec('B') uses Sum (kJ) of the record's actual profile, not BMI ideal weight.
+            let tk = (eo.total_kj > 0.0).then_some(eo.total_kj / KCAL_FACTOR);
             let pmeta = MultiRecordProfile {
                 name: prof.name.clone(),
                 age: ei.age,
@@ -923,10 +1055,10 @@ fn run_multi_analysis_cmd(
             (None, None)
         };
 
-        let items_raw = rows_to_diet_items(&grid_rows);
-        let items_unrolled = unroll_recipe_items(&items_raw, &st.recipes);
+        let raw_diet = rows_to_diet_items(&grid_rows);
+        let unrolled_diet = unroll_recipe_items(&raw_diet, &st.recipes);
         let plan = analyze_plan_with_indices(
-            &items_raw,
+            &raw_diet,
             &st.by_code,
             &st.foods,
             &st.meta,
@@ -938,8 +1070,19 @@ fn run_multi_analysis_cmd(
             target_energy_kcal,
         );
 
+        let mut missing_foods = Vec::new();
+        for it in &raw_diet {
+            if it.grams.abs() > f32::EPSILON
+                && !st.by_code.contains_key(&it.code)
+                && !st.recipes.contains_key(&it.code)
+                && !missing_foods.contains(&it.name)
+            {
+                missing_foods.push(it.name.clone());
+            }
+        }
+
         // Native TManalys Nicht_Berechenbar: sum((100/total_kj) * food_kj * grams / 100) where food[u] < 0
-        let total_kj: f32 = items_raw
+        let total_kj: f32 = raw_diet
             .iter()
             .filter_map(|it| st.by_code.get(&it.code).map(|&i| st.foods[i].nutrients[0].max(0.0) * it.grams / 100.0))
             .sum();
@@ -951,7 +1094,7 @@ fn run_multi_analysis_cmd(
                 if total_kj <= 0.0 {
                     return 0.0;
                 }
-                items_raw
+                raw_diet
                     .iter()
                     .filter_map(|it| st.by_code.get(&it.code).map(|&i| (it, &st.foods[i])))
                     .filter(|(_, f)| *f.nutrients.get(ni).unwrap_or(&-1.0) < 0.0)
@@ -963,7 +1106,7 @@ fn run_multi_analysis_cmd(
         // Per-meal blocks (preserving heading order, normalized per day like TManalys meals.txt)
         let mut meal_order: Vec<String> = Vec::new();
         let mut by_meal: HashMap<String, Vec<DietItem>> = HashMap::new();
-        for it in &items_raw {
+        for it in &raw_diet {
             if !by_meal.contains_key(&it.meal) {
                 meal_order.push(it.meal.clone());
             }
@@ -985,8 +1128,10 @@ fn run_multi_analysis_cmd(
             .collect();
 
         let group_rows = compute_food_group_distribution(
-            &items_unrolled, &st.by_code, &st.foods, &st.groups, &display_indices, kcal,
+            &unrolled_diet, &st.by_code, &st.foods, &st.groups, &display_indices, kcal,
         );
+        let items_raw = eval_items(&raw_diet);
+        let items_unrolled = eval_items(&unrolled_diet);
         let file_name = pb.file_name().and_then(|s| s.to_str()).unwrap_or(p).to_string();
         out.push(MultiAnalysisRecord {
             file_name,
@@ -994,6 +1139,7 @@ fn run_multi_analysis_cmd(
             rows: plan.rows,
             macro_pct: plan.macro_pct,
             missing_pcts,
+            missing_foods,
             meals,
             items_raw,
             items_unrolled,
@@ -1040,10 +1186,12 @@ fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, St
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let (rows, footer_lines) = parse_diet_epl_grid(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
+    let print_lines = parse_foodfreq_print_lines(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
     Ok(LoadedGridPlan {
         rows,
         footer_lines,
         missing_foods: Vec::new(),
+        print_lines,
     })
 }
 
@@ -1155,6 +1303,7 @@ fn main() {
             foods: Vec::new(),
             by_code: HashMap::new(),
             groups: Vec::new(),
+            gruppen_tree: Vec::new(),
             rec_files: HashMap::new(),
             headings: Vec::new(),
             activities: Vec::new(),

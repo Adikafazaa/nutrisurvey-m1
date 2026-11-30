@@ -15,6 +15,8 @@ import {
   escRtf,
   buildNutrientResultRtf,
   copySvgToWhiteClipboard,
+  serializeLightSvg,
+  printIsolatedHtml,
   openRawRtf,
   openGeneratedTsvPublic,
 } from "./modals.js";
@@ -27,7 +29,44 @@ function baseName(p) {
 }
 
 // B8. TManalys — Analysis of several food records
+const MA_MACRO_INDICES = new Set([2, 3, 4, 8]);
+
+function macroPctFromAmounts(rows, amounts, fallbackList) {
+  const getA = (ni) => {
+    const j = rows.findIndex((r) => r.index === ni);
+    return j >= 0 ? Math.max(0, amounts[j] || 0) : null;
+  };
+  const p = getA(2), f = getA(3), c = getA(4);
+  if (p != null && f != null && c != null) {
+    const eP = p * 17, eF = f * 37, eC = c * 17, eA = (getA(8) ?? 0) * 29;
+    const tot = eP + eF + eC + eA;
+    if (tot > 0) return { protein: (eP / tot) * 100, fat: (eF / tot) * 100, carb: (eC / tot) * 100, alcohol: (eA / tot) * 100 };
+    return { protein: 0, fat: 0, carb: 0, alcohol: 0 };
+  }
+  let sumW = 0, sP = 0, sF = 0, sC = 0, sA = 0;
+  for (const x of fallbackList) {
+    const mp = x.macroPct || {};
+    const mpSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
+    const w = x.weight > 0 ? x.weight : (mpSum > 0.0001 ? 1 : 0);
+    if (w > 0 && mpSum > 0.0001) {
+      sumW += w; sP += w * (mp.protein || 0); sF += w * (mp.fat || 0); sC += w * (mp.carb || 0); sA += w * (mp.alcohol || 0);
+    }
+  }
+  return sumW > 0 ? { protein: sP / sumW, fat: sF / sumW, carb: sC / sumW, alcohol: sA / sumW } : { protein: 0, fat: 0, carb: 0, alcohol: 0 };
+}
+
+function maChartBarColor(idx) {
+  if (idx === 0) return "#FF0000";
+  if (idx === 1 || idx === 6 || idx === 8 || (idx >= 28 && idx <= 40) || idx === 133) return "#0000FF";
+  if (idx === 2 || (idx >= 68 && idx <= 92)) return "#008000";
+  if (idx === 3 || (idx >= 93 && idx <= 131)) return "#FFFF00";
+  if (idx === 4 || idx === 5 || (idx >= 41 && idx <= 67) || idx === 132) return "#800000";
+  if ((idx >= 9 && idx <= 27) || idx === 134 || idx === 135) return "#FF00FF";
+  return "#0000FF";
+}
+
 export function openMultiAnalysisModal() {
+  if (!state.loaded) return;
   const selPaths = state.currentFilePath ? [state.currentFilePath] : [];
   showModal({
     title: "Analysis of several food records",
@@ -58,7 +97,6 @@ export function openMultiAnalysisModal() {
           </fieldset>
           <label class="dlg-radio"><input type="checkbox" id="ma-meal" /> Meal evaluation</label>
           <label class="dlg-radio"><input type="checkbox" id="ma-miss" /> % of Foods which couldn't be calculated</label>
-          <label class="dlg-radio"><input type="checkbox" id="ma-comment" /> Comment</label>
           <label class="dlg-radio"><input type="radio" name="ma-out" value="text" /> Text</label>
           <label class="dlg-radio" style="padding-left:18px"><input type="checkbox" id="ma-txt-rec" /> Food records</label>
           <label class="dlg-radio"><input type="radio" name="ma-out" value="diagram" /> Only diagram</label>
@@ -76,23 +114,28 @@ export function openMultiAnalysisModal() {
         const detailed = bd.querySelector('input[name="ma-det"]:checked')?.value === "detailed";
         const incExcelRec = bd.querySelector("#ma-ex-rec").checked;
         const incRecipeUnroll = bd.querySelector("#ma-ex-unr").checked;
-        const incMealEval = bd.querySelector("#ma-meal").checked;
-        const incMissing = bd.querySelector("#ma-miss").checked;
-        const incComment = bd.querySelector("#ma-comment").checked;
-        const incTextRec = bd.querySelector("#ma-txt-rec").checked;
-        const res = await invoke("run_multi_analysis_cmd", {
-          paths: selPaths,
-          displayIndices: state.displayIndices,
-          recFile: state.recFile,
-          recGroupIndex: state.recGroupIndex,
-          kcal: state.kcal,
-          use123058: state.use123058,
-        });
-        closeModal();
-        if (outMode === "diagram") {
-          openMultiDiagramModal(res);
+        const incMealEval = outMode === "excel" && bd.querySelector("#ma-meal").checked;
+        const incMissing = outMode === "excel" && bd.querySelector("#ma-miss").checked;
+        const incTextRec = outMode === "text" && bd.querySelector("#ma-txt-rec").checked;
+        let res;
+        try {
+          res = await invoke("run_multi_analysis_cmd", {
+            paths: selPaths,
+            displayIndices: state.displayIndices,
+            recFile: state.recFile,
+            recGroupIndex: state.recGroupIndex,
+            kcal: state.kcal,
+            use123058: state.use123058,
+          });
+        } catch (err) {
+          openMessageModal({ title: "Analysis of several food records", message: String(err) });
           return;
         }
+        if (!Array.isArray(res) || !res.length) {
+          openMessageModal({ title: "Analysis of several food records", message: "No food records could be analyzed." });
+          return;
+        }
+        closeModal();
 
         const firstRows = res[0]?.rows || [];
         const nCount = Math.max(1, res.length);
@@ -107,126 +150,134 @@ export function openMultiAnalysisModal() {
             pctOfRec: avgRec != null && avgRec > 0 ? (100.0 / avgRec) * avgAmt : null,
           };
         });
-        const avgMacro = {
-          protein: res.reduce((a, r) => a + (r.macroPct?.protein || 0), 0) / nCount,
-          fat: res.reduce((a, r) => a + (r.macroPct?.fat || 0), 0) / nCount,
-          carb: res.reduce((a, r) => a + (r.macroPct?.carb || 0), 0) / nCount,
-          alcohol: res.reduce((a, r) => a + (r.macroPct?.alcohol || 0), 0) / nCount,
-        };
+        const avgMacro = macroPctFromAmounts(
+          avgRows,
+          avgRows.map((r) => r.amount),
+          res.map((rec) => ({ macroPct: rec.macroPct, weight: Math.max(0, rec.rows?.find((x) => x.index === 0)?.amount || 0) })),
+        );
+
+        if (outMode === "diagram") {
+          openMultiDiagramModal(res, avgRows, avgMacro);
+          return;
+        }
+
+        const macroCols = (amounts, mp) => firstRows.flatMap((r, j) => {
+          const v = formatNative(amounts[j] || 0, 1);
+          if (!MA_MACRO_INDICES.has(r.index)) return [v];
+          const pctMap = { 2: mp?.protein || 0, 3: mp?.fat || 0, 4: mp?.carb || 0, 8: mp?.alcohol || 0 };
+          return [v, String(roundHalfEven(pctMap[r.index]))];
+        });
+        const nutMacroHdr = firstRows.flatMap((r) => (MA_MACRO_INDICES.has(r.index) ? [`${r.name} (${r.unit})`, "%"] : [`${r.name} (${r.unit})`]));
 
         if (outMode === "excel") {
           // Native TManalys 4-part Excel TSV (result.txt + meals.txt + lm.txt + group.txt) -> excel.txt
-          const nutHdr = firstRows.flatMap((r) => detailed ? [`${r.name} (${r.unit})`, `${r.name} (%)`] : [r.name]);
           const tsv = [
             "Tabulated evaluation of several food records",
-            ["Record", "Days", "Name", "Age", "Height (cm)", "Weight (kg)", "Sex", "Basal (kJ)", "Additional (kJ)", "Sum (kJ)", ...nutHdr].join("\t"),
+            ["Plan", "days", ...nutMacroHdr, "Name", "Age", "Height (cm)", "Weight (kg)", "Sex", "Basal (kJ)", "Additional (kJ)", "Sum (kJ)"].join("\t"),
           ];
           for (const rec of res) {
             const p = rec.profile;
             const pCols = p
               ? [p.name, String(p.age), String(p.heightCm), String(p.weightKg), p.sex, formatNative(p.bmrKj, 0), formatNative(p.activityKj, 0), formatNative(p.totalKj, 0)]
               : ["", "", "", "", "", "", "", ""];
-            const nCols = rec.rows.flatMap((nr) => {
-              const a = formatNative(nr.amount, 1);
-              const pct = nr.pctOfRec != null ? `${roundHalfEven(nr.pctOfRec)}%` : "-";
-              return detailed ? [a, pct] : [nr.pctOfRec != null ? `${a} (${pct})` : a];
-            });
-            tsv.push([rec.fileName, String(rec.days), ...pCols, ...nCols].join("\t"));
-          }
-          if (res.length > 1) {
-            const meanCols = avgRows.flatMap((nr) => {
-              const a = formatNative(nr.amount, 1);
-              const pct = nr.pctOfRec != null ? `${roundHalfEven(nr.pctOfRec)}%` : "-";
-              return detailed ? [a, pct] : [nr.pctOfRec != null ? `${a} (${pct})` : a];
-            });
-            tsv.push(["Mean", "-", "", "", "", "", "", "", "", "", ...meanCols].join("\t"));
-          }
-          if (incMissing) {
-            for (const rec of res) {
-              const mCols = rec.missingPcts.flatMap((p) => detailed ? [formatNative(p, 1), "-"] : [`${formatNative(p, 1)}%`]);
-              tsv.push([`${rec.fileName} (% not calculated)`, String(rec.days), "", "", "", "", "", "", "", "", ...mCols].join("\t"));
+            tsv.push([rec.fileName, String(rec.days), ...macroCols(rec.rows.map((nr) => nr.amount), rec.macroPct), ...pCols].join("\t"));
+            if (incMissing) {
+              const mCols = firstRows.flatMap((r, j) => (MA_MACRO_INDICES.has(r.index) ? [formatNative(rec.missingPcts?.[j] || 0, 1), ""] : [formatNative(rec.missingPcts?.[j] || 0, 1)]));
+              tsv.push([`${rec.fileName} (% not calculated)`, String(rec.days), ...mCols, "", "", "", "", "", "", "", ""].join("\t"));
             }
           }
+          if (res.length > 1) {
+            tsv.push(["Mean", "-", ...macroCols(avgRows.map((nr) => nr.amount), avgMacro), "", "", "", "", "", "", "", ""].join("\t"));
+          }
           if (incMealEval) {
-            tsv.push("", "Meal evaluation", ["Record", "Meal", ...firstRows.map((r) => `${r.name} (${r.unit})`), "P%", "F%", "C%"].join("\t"));
+            tsv.push("", "Meal evaluation", ["Plan", "Meal", ...nutMacroHdr].join("\t"));
             for (const rec of res) {
               for (const m of rec.meals || []) {
-                const mp = m.macroPct || {};
-                tsv.push([rec.fileName, m.meal, ...m.amounts.map((v) => formatNative(v, 1)), String(roundHalfEven(mp.protein || 0)), String(roundHalfEven(mp.fat || 0)), String(roundHalfEven(mp.carb || 0))].join("\t"));
+                tsv.push([rec.fileName, m.meal, ...macroCols(m.amounts || [], m.macroPct)].join("\t"));
               }
             }
           }
           if (incExcelRec) {
             tsv.push("", "Food records");
             if (detailed) {
-              tsv.push(["Record", "Code", "Food", "Amount (g)"].join("\t"));
+              tsv.push(["Plan", "Code", "Food", "Amount (g)", ...nutMacroHdr].join("\t"));
               for (const rec of res) {
                 const list = incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw;
-                for (const it of list || []) tsv.push([rec.fileName, it.code, it.name, formatNative(it.grams, 1)].join("\t"));
+                for (const it of list || []) {
+                  tsv.push([rec.fileName, it.code, it.name, formatNative(it.grams, 1), ...macroCols(it.amounts || [], it.macroPct)].join("\t"));
+                }
               }
             } else {
               const agg = new Map();
               for (const rec of res) {
                 for (const it of (incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw) || []) {
-                  const prev = agg.get(it.code) || { name: it.name, grams: 0 };
+                  const prev = agg.get(it.code) || {
+                    name: it.name,
+                    grams: 0,
+                    amounts: new Array(firstRows.length).fill(0),
+                    parts: [],
+                  };
                   prev.grams += it.grams;
+                  (it.amounts || []).forEach((a, j) => { prev.amounts[j] = (prev.amounts[j] || 0) + a; });
+                  prev.parts.push({ macroPct: it.macroPct, weight: Math.max(0, it.amounts?.[0] || it.grams || 0) });
                   agg.set(it.code, prev);
                 }
               }
-              tsv.push(["Code", "Food", "Total Amount (g)"].join("\t"));
-              for (const [c, v] of agg.entries()) tsv.push([c, v.name, formatNative(v.grams, 1)].join("\t"));
+              tsv.push(["Code", "Food", "Total Amount (g)", ...nutMacroHdr].join("\t"));
+              for (const [c, v] of agg.entries()) {
+                const mp = macroPctFromAmounts(firstRows, v.amounts, v.parts);
+                tsv.push([c, v.name, formatNative(v.grams, 1), ...macroCols(v.amounts, mp)].join("\t"));
+              }
             }
           }
-          tsv.push("", "Distribution of the foods to the following food groups:", ["Record", "Food group", "Amount (g)", ...firstRows.map((r) => `${r.name}%`)].join("\t"));
+          tsv.push("", "Distribution of the foods to the following food groups:", ["Plan", "Food group", "Amount (g)", ...firstRows.map((r) => `${r.name}%`)].join("\t"));
           for (const rec of res) {
+            const recDays = Math.max(1, rec.days || 1);
             for (const g of rec.groupRows || []) {
-              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
+              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams / recDays, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
             }
+          }
+          const missNotes = res.flatMap((rec) => (rec.missingFoods || []).map((mf) => [rec.fileName, mf]));
+          if (missNotes.length) {
+            tsv.push("", "Missing foods in food table", "Plan\tFood");
+            for (const [fn, mf] of missNotes) tsv.push(`${fn}\t${mf}`);
           }
           await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
           return;
         }
 
-        // Native TManalys Text RTF Mode
+        // Native TManalys Text RTF Mode (only Food records optional + missing foods warning + Result table)
         const rtf = [
           `${RTF_A4_PREAMBLE}\\f0\\fs24 ${RTF_RULE_EQ69}\\par \\b\\fs30\\qc Total analysis of several food records\\fs24\\b0\\par\\ql ${RTF_RULE_EQ69}\\par `,
         ];
-        if (incComment && state.footerLines?.[2]) {
-          rtf.push(`\\b Comment to the food record\\b0\\par ${escRtf(state.footerLines[2])}\\par\\par `);
-        }
         if (incTextRec) {
+          const eUnit = escRtf(firstRows[0]?.unit || "kcal");
+          const eName = escRtf(firstRows[0]?.name || "energy");
           for (const rec of res) {
             rtf.push(`\\b ${escRtf(rec.fileName)} (${rec.days} day/s)\\b0\\par `);
-            rtf.push(`\\tqc\\tx5670\\tqc\\tx7938 Food\\tab Amount\\tab ${escRtf(firstRows[0]?.name || "energy")} \\par\\pard ${RTF_RULE_US78}\\par \\tqdec\\tx5670\\tqdec\\tx7938 `);
+            rtf.push(`\\tqc\\tx4300\\tqc\\tx6000\\tqc\\tx7900 Food\\tab Amount\\tab ${eName} (${eUnit})\\tab P/F/C %\\par\\pard ${RTF_RULE_US78}\\par \\tql\\tx4300\\tqdec\\tx6000\\tqdec\\tx7900 `);
             let lastMeal = "";
             for (const it of rec.itemsRaw || []) {
               if (it.meal && it.meal !== lastMeal) {
                 lastMeal = it.meal;
                 rtf.push(`\\par\\b ${escRtf(lastMeal)}\\b0\\par `);
               }
-              rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab \\par `);
+              if (it.missing) {
+                rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab -\\tab -\\par `);
+              } else {
+                const mp = it.macroPct || {};
+                rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab ${formatNative(it.amounts?.[0] || 0, 1)} ${eUnit}\\tab ${roundHalfEven(mp.protein || 0)}/${roundHalfEven(mp.fat || 0)}/${roundHalfEven(mp.carb || 0)} %\\par `);
+              }
             }
             rtf.push("\\par\\pard ");
           }
         } else {
-          rtf.push(`Number of food records: ${res.length}\\par\\par `);
+          rtf.push(`Number of food records: ${res.length} (${escRtf(res.map((r) => r.fileName).join(", "))})\\par\\par `);
         }
-        if (incMealEval) {
-          for (const rec of res) {
-            rtf.push(`\\b Meal evaluation: ${escRtf(rec.fileName)}\\b0\\par `);
-            for (const m of rec.meals || []) {
-              rtf.push(`${escRtf(m.meal)}\\tab ${formatNative(m.amounts?.[0] || 0, 1)} ${escRtf(firstRows[0]?.unit || "kcal")}\\par `);
-            }
-            rtf.push("\\par ");
-          }
-        }
-        if (incMissing) {
-          rtf.push(`\\b % of Foods which couldn't be calculated (by food energy)\\b0\\par `);
-          firstRows.forEach((nr, j) => {
-            const avgMiss = res.reduce((acc, rec) => acc + (rec.missingPcts?.[j] || 0), 0) / nCount;
-            if (avgMiss > 0.05) rtf.push(`${escRtf(nr.name)}\\tab ${formatNative(avgMiss, 1)} %\\par `);
-          });
-          rtf.push("\\par ");
+        const missingWarnings = res.flatMap((rec) => (rec.missingFoods || []).map((mf) => `${escRtf(mf)} missing in ${escRtf(rec.fileName)}`));
+        if (missingWarnings.length) {
+          for (const w of missingWarnings) rtf.push(`${w}\\par `);
+          rtf.push("\\pard\\par ");
         }
         rtf.push(buildNutrientResultRtf({ rows: avgRows, macroPct: avgMacro }, state.use123058));
         rtf.push("}");
@@ -236,17 +287,26 @@ export function openMultiAnalysisModal() {
     onMount: (bd) => {
       let cur = 0;
       const box = bd.querySelector("#ma-files");
+      const exRec = bd.querySelector("#ma-ex-rec");
+      const exUnr = bd.querySelector("#ma-ex-unr");
+      const mealEl = bd.querySelector("#ma-meal");
+      const missEl = bd.querySelector("#ma-miss");
+      exUnr.onchange = () => { if (exUnr.checked) exRec.checked = true; };
+      exRec.onchange = () => { if (!exRec.checked) exUnr.checked = false; };
       const syncOutMode = () => {
         const mode = bd.querySelector('input[name="ma-out"]:checked')?.value || "excel";
         const isExcel = mode === "excel";
         const isText = mode === "text";
-        bd.querySelector("#ma-ex-rec").disabled = !isExcel;
-        bd.querySelector("#ma-ex-unr").disabled = !isExcel;
+        exRec.disabled = !isExcel;
+        exUnr.disabled = !isExcel;
         bd.querySelectorAll('input[name="ma-det"]').forEach((r) => { r.disabled = !isExcel; });
         bd.querySelector("#ma-txt-rec").disabled = !isText;
-        bd.querySelector("#ma-meal").disabled = mode === "diagram";
-        bd.querySelector("#ma-miss").disabled = mode === "diagram";
-        bd.querySelector("#ma-comment").disabled = mode === "diagram";
+        if (!isExcel) {
+          mealEl.checked = false;
+          missEl.checked = false;
+        }
+        mealEl.disabled = !isExcel;
+        missEl.disabled = !isExcel;
       };
       bd.querySelectorAll('input[name="ma-out"]').forEach((r) => { r.onchange = syncOutMode; });
       syncOutMode();
@@ -279,43 +339,110 @@ export function openMultiAnalysisModal() {
   });
 }
 
-function openMultiDiagramModal(res) {
-  const firstCols = (res[0]?.rows || []).filter((r) => r.pctOfRec != null);
-  const W = 620, H = 260, ML = 46, MR = 16, MT = 24, MB = 74;
-  const maxPct = Math.max(120, Math.ceil(Math.max(100, ...firstCols.map((c) => c.pctOfRec || 0)) / 50) * 50);
-  const step = firstCols.length ? (W - ML - MR) / firstCols.length : 40;
-  const bw = Math.max(8, Math.min(26, step * 0.6));
-  const sy = (pct) => MT + (H - MT - MB) * (1 - Math.min(maxPct, Math.max(0, pct)) / maxPct);
-  const bars = firstCols.map((col, i) => {
-    const avgPct = res.reduce((acc, r) => acc + (r.rows.find((x) => x.name === col.name)?.pctOfRec || 0), 0) / Math.max(1, res.length);
-    const cx = ML + step * (i + 0.5);
-    const yTop = sy(avgPct);
-    const lblY = H - MB + 10;
-    return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, H - MB - yTop).toFixed(1)}" rx="2" fill="var(--accent)"/>
-      <text x="${cx.toFixed(1)}" y="${lblY}" text-anchor="end" font-size="9.5" fill="var(--text)" transform="rotate(-40 ${cx.toFixed(1)} ${lblY})">${esc(col.name)}</text>`;
+function openMultiDiagramModal(res, avgRows, avgMacro) {
+  const rows = (avgRows || []).filter((r) => r.pctOfRec != null);
+  const W = 630, X0 = 114, Y_TOP = 64, PITCH = 22, BAR_H = 19;
+  const H = Math.max(120, Y_TOP + rows.length * PITCH + 12);
+  const maxPct = rows.length ? Math.max(120, ...rows.map((r) => Math.max(0, r.pctOfRec))) : 120;
+  const pxPer100 = Math.min(200, (W - X0 - 58) / (maxPct / 100));
+  const sx100 = X0 + pxPer100;
+
+  const mp = avgMacro || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
+  const hasMacros = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0) > 0;
+  const miniX = 415, miniScale = 1.45;
+  const macroPairs = [
+    { label: "protein", rec: 12, actual: mp.protein || 0, y: 6 },
+    { label: "fat", rec: 30, actual: mp.fat || 0, y: 25 },
+    { label: "carbohydr.", rec: 58, actual: mp.carb || 0, y: 44 },
+  ];
+  const miniBarsSvg = macroPairs.map((m) => {
+    const wRec = m.rec * miniScale;
+    const wAct = hasMacros ? Math.min(92, Math.max(0, m.actual)) * miniScale : 0;
+    return `
+      <rect x="${miniX}" y="${m.y}" width="${wRec.toFixed(1)}" height="6" fill="#008000" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.6" />
+      <text x="${(miniX + wRec + 4).toFixed(1)}" y="${m.y + 6}" font-size="10" fill="var(--text)">${m.label}</text>
+      ${hasMacros ? `<rect x="${miniX}" y="${m.y + 8}" width="${wAct.toFixed(1)}" height="6" fill="#FF0000" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.6" />` : ""}`;
   }).join("");
+  const miniLegendSvg = `
+    <g class="chart-mini-legend">
+      <rect x="550" y="6" width="7" height="7" fill="#008000" stroke="var(--text)" stroke-opacity="0.55" stroke-width="0.6" />
+      <text x="561" y="13" font-size="10.5" fill="var(--text)">recom.%</text>
+      <rect x="550" y="18" width="7" height="7" fill="#FF0000" stroke="var(--text)" stroke-opacity="0.55" stroke-width="0.6" />
+      <text x="561" y="25" font-size="10.5" fill="var(--text)">actual%</text>
+    </g>`;
+
+  const barsSvg = rows.map((r, i) => {
+    const pctRound = roundHalfEven(Math.max(0, r.pctOfRec));
+    const y = Y_TOP + i * PITCH;
+    const wBar = Math.max(1, (Math.max(0, r.pctOfRec) / 100) * pxPer100);
+    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
+    return `
+      <g class="chart-bar-row">
+        <title>${esc(r.name)}: ${pctRound}%</title>
+        <text x="10" y="${y + 13}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
+        <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${maChartBarColor(r.index)}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
+        <text x="${(X0 + wBar + 3).toFixed(1)}" y="${y + 10}" font-size="9.5" fill="var(--text)">(${pctRound}%)</text>
+      </g>`;
+  }).join("");
+
+  const guideHeight = rows.length ? rows.length * PITCH - (PITCH - BAR_H) : 40;
+  const chartHtml = rows.length
+    ? `<div class="chart-scroll-box"><svg id="ma-svg-canvas" class="svg-chart chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+        <text x="10" y="22" font-size="13.5" font-weight="600" fill="var(--text)">Comparison with recommendations (${res.length} record/s)</text>
+        <g class="chart-mini-macro">${miniBarsSvg}${miniLegendSvg}</g>
+        <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="var(--text)" stroke-opacity="0.7" stroke-width="1" />
+        <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="var(--text)">(100 %)</text>
+        ${barsSvg}
+        <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="${guideHeight}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />
+      </svg></div>`
+    : `<div style="padding:24px;text-align:center;color:var(--muted)">No recommendation values for selected nutrients.</div>`;
+
+  const printMini = `${miniBarsSvg}${miniLegendSvg}`.replaceAll("var(--text)", "#000000");
+  const printHeader = `<div class="print-hdr"><svg viewBox="0 0 ${W} 64">
+    <text x="10" y="22" font-size="13.5" font-weight="600" fill="#000000">Comparison with recommendations (${res.length} record/s)</text>
+    ${printMini}
+    <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="#000000" stroke-width="1" />
+    <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="#000000">(100 %)</text>
+  </svg></div>`;
+  const printRows = rows.map((r) => {
+    const pctRound = roundHalfEven(Math.max(0, r.pctOfRec));
+    const wBar = Math.max(1, (Math.max(0, r.pctOfRec) / 100) * pxPer100);
+    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
+    return `<div class="print-row"><svg viewBox="0 0 ${W} ${PITCH}">
+      <text x="10" y="14" font-size="11" fill="#000000">${esc(dispName)}</text>
+      <rect x="${X0}" y="1" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${maChartBarColor(r.index)}" stroke="#000000" stroke-width="0.8" />
+      <line x1="${sx100.toFixed(1)}" y1="0" x2="${sx100.toFixed(1)}" y2="${PITCH}" stroke="#000000" stroke-width="1.2" />
+      <text x="${(X0 + wBar + 3).toFixed(1)}" y="11" font-size="9.5" fill="#000000">(${pctRound}%)</text>
+    </svg></div>`;
+  }).join("");
+
   showModal({
     title: "Chart",
     width: "660px",
-    bodyHtml: `<svg id="ma-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-      <text x="${ML}" y="15" font-size="11.5" font-weight="600" fill="var(--text)">% fulfillment (Mean of ${res.length} food record/s)</text>
-      <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="currentColor" opacity="0.35"/>
-      <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="currentColor" opacity="0.35"/>
-      <line x1="${ML}" y1="${sy(100).toFixed(1)}" x2="${W - MR}" y2="${sy(100).toFixed(1)}" stroke="#ef4444" stroke-dasharray="4,3"/>
-      ${bars}
-    </svg>`,
+    bodyHtml: chartHtml,
     buttons: [
       { label: "Clipboard", onClick: async (bd) => {
-        const txt = firstCols.map((col) => {
-          const avgPct = res.reduce((acc, r) => acc + (r.rows.find((x) => x.name === col.name)?.pctOfRec || 0), 0) / Math.max(1, res.length);
-          return `${col.name}\t(${roundHalfEven(avgPct)}%)`;
-        }).join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#ma-svg-canvas"), txt);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svg = bd.querySelector("#ma-svg-canvas");
+        if (!svg) return;
+        const txt = rows.map((r) => `${r.name}\t(${roundHalfEven(r.pctOfRec)}%)`).join("\n");
+        const ok = await copySvgToWhiteClipboard(svg, txt);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Could not copy the diagram to the clipboard.",
+        });
       }},
-      { label: "Print", onClick: () => window.print() },
+      { label: "Print", onClick: () => {
+        if (!rows.length) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        printIsolatedHtml(`${printHeader}${printRows}`);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -347,7 +474,14 @@ export function openShoppingListModal() {
         const rawF = parseNativeFloat(bd.querySelector("#sh-factor").value);
         const factor = Number.isFinite(rawF) && rawF >= 0 && rawF <= 10000 ? rawF : 1;
         const asExcel = bd.querySelector("#sh-excel").checked;
-        const list = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
+        let rawList;
+        try {
+          rawList = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
+        } catch (err) {
+          openMessageModal({ title: "Shopping list", message: String(err) });
+          return;
+        }
+        const list = Array.isArray(rawList) ? rawList : [];
         closeModal();
         const fileNames = selPaths.map(baseName).join(", ");
         const titleTxt = factor === 1
@@ -403,7 +537,13 @@ export function openShoppingListModal() {
         });
       };
       bd.querySelector("#sh-add").onclick = async () => {
-        const picked = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+        let picked;
+        try {
+          picked = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+        } catch (err) {
+          openMessageModal({ title: "Shopping list", message: String(err) });
+          return;
+        }
         (Array.isArray(picked) ? picked : picked ? [picked] : []).forEach((p) => { if (!selPaths.includes(p)) selPaths.push(p); });
         render();
       };
@@ -415,37 +555,80 @@ export function openShoppingListModal() {
 
 // Calculations > Food Frequency (&Change structure, &Print, &Enter data)
 export async function openFfqModal(mode, onLoadedPlan) {
-  const loaded = await invoke("load_foodfreq_cmd");
+  let loaded;
+  try {
+    loaded = await invoke("load_foodfreq_cmd");
+    if (!Array.isArray(loaded?.rows)) throw new Error("foodfreq.dat has no rows");
+  } catch (err) {
+    openMessageModal({ title: "Food Frequency", message: String(err) });
+    return;
+  }
+  const replaceGrid = (fn) => {
+    if (!state.dirty) return fn();
+    openMessageModal({
+      title: "Food Frequency",
+      message: "Discard the changes in the current grid and replace it?",
+      buttons: [{ label: "Cancel" }, { label: "Replace", primary: true, onClick: fn }],
+    });
+  };
   if (mode === "enter") {
+    if (!state.loaded) return;
+    // Q2=A: reset metadata sebelum load
+    state.days = 1;
+    state.recGroupIndex = 0;
+    state.targetEnergyKcal = null;
+    state.selectionRange = null;
     state.ffqMode = true;
-    state.currentFilePath = null;
+    state.currentFilePath = null; // Q1=A: no disk write
     state.footerLines = loaded.footerLines || [];
     state.rows = padRows(loaded.rows || []);
-    state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+    const firstFoodIdx = state.rows.findIndex((r) => r.kind === "food");
+    state.activeCell = {
+      row: firstFoodIdx >= 0 ? firstFoodIdx : 0,
+      col: state.showCodeCol ? 3 : 2, // Amount column (Native L155530-531)
+    };
     state.dirty = false;
-    onLoadedPlan?.();
+    onLoadedPlan?.(); // triggers populateRecGroups() + syncWorkspace() via app.js callback
+    openMessageModal({
+      title: "Information",
+      message:
+        "To enter portions please double click in the column of portions or enter p in the same column and afterwards the number of portions",
+    });
     return;
   }
   if (mode === "print") {
+    // No trailing \par after 0404 instruction: 0x5642e0 (\par \pard \par\qc \b ) starts heading with 1 blank line
     const rtf = [
-      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b Food Frequency Questionnaire\\b0\\par\\par \\pard \\qc How often do you eat the following foods? (per week / per month)\\par `,
+      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.`,
     ];
-    for (const r of (loaded.rows || [])) {
+    for (const r of (loaded.printLines || [])) {
       if (r.kind === "empty") {
         rtf.push("\\par ");
       } else if (r.kind === "heading") {
-        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.name)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Date / Name: \\tab\\par `);
+        // Matches 0x56406d-0x5640b5: no trailing \par here (closed by the empty row right below each heading)
+        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.text)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Frequency \\tab             daily         weekly    monthly`);
       } else if (r.kind === "food") {
-        const nm = escRtf(r.name);
-        const por = r.grams > 0 ? ` (${Math.round(r.grams)} g)` : "";
-        rtf.push(`\\tqr\\tx9500\\ ${nm}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
+        // A1=Opsi A: strict 1:1 raw cols[2] from foodfreq.dat + default_portion_g from bls.dat
+        const por = r.portionG > 0 ? ` (${roundHalfEven(r.portionG)} g)` : "";
+        rtf.push(`\\tqr\\tx9500\\ ${escRtf(r.text)}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
       }
     }
-    rtf.push(" \\par }\\pard \\par \\pard\\par \\pard\\par ");
+    // Native 0x564119-0x564152 footer (0407, 0408, 0409) + closing
+    rtf.push("For calculation of the energy requirement we need the following data:\\line Age:            Height:            Sex:            Weight:\\line Activity (sport, occupation,..): \\par }\\pard \\par \\pard\\par \\pard\\par ");
     await openRawRtf(rtf.join(""));
     return;
   }
   const ffqRows = (loaded.rows || []).filter((r) => r.kind !== "empty");
+  const applyToGrid = () => {
+    state.rows = padRows(loaded.rows);
+    state.footerLines = loaded.footerLines || [];
+    state.ffqMode = false;
+    state.currentFilePath = null;
+    state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+    state.dirty = true;
+    closeModal();
+    onLoadedPlan?.();
+  };
   showModal({
     title: "Food Frequency — Change structure",
     width: "620px",
@@ -457,20 +640,24 @@ export async function openFfqModal(mode, onLoadedPlan) {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 13) },
       { label: "Cancel", onClick: closeModal },
-      { label: "Load into grid", onClick: () => { closeModal(); openFfqModal("enter", onLoadedPlan); } },
-      { label: "Save", primary: true, onClick: async () => {
-        const baseDir = String(state.dataDir || "").replace(/[\\/]+$/, "");
-        const sep = baseDir.includes("\\") ? "\\" : "/";
-        await invoke("save_epl_grid", { path: `${baseDir}${sep}foodfreq.dat`, rows: ffqRows, footerLines: loaded.footerLines || [] });
-        closeModal();
-      }},
+      { label: "Load into grid", onClick: () => replaceGrid(() => { closeModal(); openFfqModal("enter", onLoadedPlan); }) },
+      { label: "Apply to grid", primary: true, onClick: () => replaceGrid(applyToGrid) },
     ],
     onMount: (bd) => {
       const tb = bd.querySelector("#ffq-tb");
       ffqRows.forEach((r) => {
         const tr = document.createElement("tr");
         tr.innerHTML = `<td>${esc(r.kind)}</td><td><code>${esc(r.code)}</code></td><td>${esc(r.name)}</td><td class="num"><input type="number" step="1" value="${r.grams || 0}" style="width:68px;text-align:right"/></td>`;
-        tr.querySelector("input").onchange = (e) => { r.grams = parseFloat(e.target.value) || 0; };
+        tr.querySelector("input").onchange = (e) => {
+          const raw = e.target.value.trim();
+          const v = raw === "" ? NaN : Number(raw);
+          if (!Number.isFinite(v) || v < 0) {
+            openMessageModal({ title: "Food Frequency — Change structure", message: "Please enter a non-negative number for Std g." });
+            e.target.value = String(r.grams || 0);
+            return;
+          }
+          r.grams = v;
+        };
         tb.appendChild(tr);
       });
     },
@@ -1822,11 +2009,28 @@ export async function openAnthroModal() {
             </div>`,
           buttons: [
             { label: "Clipboard", onClick: async (cbd) => {
+              const svg = cbd.querySelector("#ga-svg-canvas");
+              if (!svg) {
+                openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+                return;
+              }
               const txt = pts.map((p) => `${p.label}\tWt:${p.weightKg}\tHt:${p.heightCm}\t${metric.toUpperCase()}:${p[metric].toFixed(2)}`).join("\n");
-              await copySvgToWhiteClipboard(cbd.querySelector("#ga-svg-canvas"), txt);
-              openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+              const ok = await copySvgToWhiteClipboard(svg, txt);
+              openMessageModal({
+                title: "Clipboard",
+                message: ok
+                  ? "The diagram is saved in the clipboard and can be integrated in another application."
+                  : "Failed to copy diagram to clipboard.",
+              });
             }},
-            { label: "Print", onClick: () => window.print() },
+            { label: "Print", onClick: (cbd) => {
+              const svg = cbd.querySelector("#ga-svg-canvas");
+              if (!svg) {
+                openMessageModal({ title: "Print", message: "No chart data available to print." });
+                return;
+              }
+              printIsolatedHtml(`<div class="print-row">${serializeLightSvg(svg)}</div>`);
+            }},
             { label: "Close", primary: true, onClick: closeModal },
           ],
           onMount: (cbd) => {
@@ -1878,6 +2082,7 @@ export async function openAnthroModal() {
             cbd.querySelectorAll('input[name="ga-m"]').forEach((r) => { r.onchange = () => { metric = r.value; draw(); }; });
             draw();
           },
+          onClose: () => document.getElementById("ns-print-frame")?.remove(),
         });
       };
       bd.querySelector("#an-c1").onclick = () => openAnthroChart(false);

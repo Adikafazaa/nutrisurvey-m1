@@ -94,9 +94,9 @@ export const state = {
   energyProfile: {
     name: "",
     sex: "w",
-    age: 15,
-    heightCm: 120,
-    weightKg: 30,
+    age: 37,
+    heightCm: 170,
+    weightKg: 65,
     palIndex: 99,
     activityChoices: [-1, -1, -1, -1, -1, -1, -1],
     activityRates: [0, 2, 4, 8, 15, 25, 35, 45, 60],
@@ -293,11 +293,14 @@ export function pasteAtActiveRow() {
 }
 
 export function insertLineAtActiveRow() {
-  const r0 = state.activeCell.row;
+  if (!state.loaded) return;
+  const [rawR0] = selectedRowRange();
+  const r0 = Math.max(0, Math.min(rawR0, Math.max(0, state.rows.length - 1), MIN_GRID_ROWS - 1));
   commitMutation(() => {
     const meal = state.rows[r0]?.meal || "BREAKFAST";
     state.rows.splice(r0, 0, emptyRow(meal));
-    if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
+    state.activeCell.row = r0;
+    state.selectionRange = null;
   });
 }
 
@@ -314,8 +317,9 @@ export function deleteSelectedContents() {
 }
 
 export function deleteEmptyLines() {
+  if (!state.loaded) return;
   commitMutation(() => {
-    state.rows = state.rows.filter((r) => r.kind !== "empty");
+    state.rows = state.rows.filter((r) => r && r.kind !== "empty");
     state.activeCell.row = 0;
     state.selectionRange = null;
   });

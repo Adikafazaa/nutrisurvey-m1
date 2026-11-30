@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `10` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `5.2.4_selection_of_portions_tportionen.md`)
-  - **`[IN_PROGRESS]`:** `1` (`1.2.4_delete_contents_ctrl_del.md`)
-  - **`[PENDING]`:** `91` (dikerjakan satu per satu secara bertahap)
+  - **`[DONE]`:** `24` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[IN_PROGRESS]`:** `0`
+  - **`[PENDING]`:** `77` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -66,26 +66,26 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `1.2.1` | Cut (`Ctrl+X`) | [1.2.1_cut_ctrl_x.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.1_cut_ctrl_x.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, abai baris `empty`, reset `selectionRange` |
 | `1.2.2` | Copy (`Ctrl+C`) | [1.2.2_copy_ctrl_c.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.2_copy_ctrl_c.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, `#tb-paste` via `notify(false)`, `getSelection()` |
 | `1.2.3` | Paste (`Ctrl+V`) | [1.2.3_paste_ctrl_v.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.3_paste_ctrl_v.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): Insert `splice`, `!state.loaded`, `<input>` guard, reset `selectionRange` |
-| `1.2.4` | Delete contents (`Ctrl+Del`) | [1.2.4_delete_contents_ctrl_del.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.4_delete_contents_ctrl_del.md) | `[IN_PROGRESS]` | Implementasi aktif (`state.js` & `app.js` only): `!state.loaded`, boundary `rows`, `<input>` guard `Ctrl+Del`, reset `selectionRange` |
-| `1.2.5` | Insert line (`Ins`) | `02-menu-edit/1.2.5_insert_line_ins.md` | `[PENDING]` | Hook state only |
-| `1.2.6` | Delete empty lines | `02-menu-edit/1.2.6_delete_empty_lines.md` | `[PENDING]` | Hook state only |
-| `1.2.7` | Headings... (`Ctrl+U`) | `02-menu-edit/1.2.7_headings_ctrl_u.md` | `[PENDING]` | — |
-| `1.2.8` | Information for the food record | `02-menu-edit/1.2.8_information_for_the_food_record.md` | `[PENDING]` | — |
+| `1.2.4` | Delete contents (`Ctrl+Del`) | [1.2.4_delete_contents_ctrl_del.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.4_delete_contents_ctrl_del.md) | `[DONE]` | Lolos uji manual 100% (`state.js` & `app.js` only): `!state.loaded`, boundary `rows`, `<input>` guard `Ctrl+Del`, reset `selectionRange` |
+| `1.2.5` | Insert line (`Ins`) | [1.2.5_insert_line_ins.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.5_insert_line_ins.md) | `[DONE]` | Lolos uji QA 5/5 skenario (`state.js` & `app.js` only): `!state.loaded`, `selectedRowRange()[0]` + clamp, reset `selectionRange`, `<input>`/`<select>` & modifier guard `Insert` |
+| `1.2.6` | Delete empty lines | [1.2.6_delete_empty_lines.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.6_delete_empty_lines.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`state.js` only): `!state.loaded`, null-safe `r && r.kind !== "empty"`, pertahankan `clipboardRows` & `dirty` snapshot |
+| `1.2.7` | Headings... (`Ctrl+U`) | [1.2.7_headings_ctrl_u.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.7_headings_ctrl_u.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`modals.js` & `app.js` only): `!state.loaded`, `selectedRowRange()[0]` + clamp, no fallback `"BREAKFAST"`, `Cancel` `Enter` fix, `scrollIntoView`, `<input>` guard `Ctrl+U` |
+| `1.2.8` | Information for the food record | [1.2.8_information_for_the_food_record.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/02-menu-edit/1.2.8_information_for_the_food_record.md) | `[DONE]` | Lolos uji QA 4/4 skenario (`app.js` only): `!state.loaded`, sanitasi `\r`/`\n`, cek `nextVal !== prevVal` sebelum set `dirty = true` |
 
 ### 03. Menu Calculations (`03-menu-calculations/`) [12 Aktif + 2 FROZEN]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `1.3.1` | Energy requirement... (`Ctrl+E`) | `03-menu-calculations/1.3.1_energy_requirement_ctrl_e.md` | `[PENDING]` | — |
+| `1.3.1` | Energy requirement... (`Ctrl+E`) | [1.3.1_energy_requirement_ctrl_e.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/03-menu-calculations/1.3.1_energy_requirement_ctrl_e.md) | `[DONE]` | Lolos uji manual 100% paritas 1:1 `TEnergy` + `TGrafikFormG` (`balance1440`, `sehrleichtClick`, `DrawSign` BMI Red\|Green\|Red, `Result` 3-col, `Reset` pos, `Comment:` RTF, `37/170/65`, `TGrafikFormG` `613x369` & `~9.9`/`~15.0` wks); 0 Zona Terlarang |
 | `1.3.2` | Printout of the current food record (`Ctrl+P`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Identik dgn `2.11 Report` (`openPrintoutModal(false)`) |
-| `1.3.3` | Analysis of several food records... | `03-menu-calculations/1.3.3_analysis_of_several_food_records.md` | `[PENDING]` | — |
+| `1.3.3` | Analysis of several food records... | [1.3.3_analysis_of_several_food_records.md](03-menu-calculations/1.3.3_analysis_of_several_food_records.md) | `[DONE]` | Lolos uji QA manual (Q1–Q7 Opsi 1 terverifikasi: Text, Excel detailed/compiled, Only diagram, missing foods, 12/30/58% pakai Sum kJ; 0 Zona Terlarang) |
 | `1.3.4` | Diagram (`Ctrl+G`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` |
-| `1.3.5` | Foods for deficit supply (`Ctrl+D`) | `03-menu-calculations/1.3.5_foods_for_deficit_supply_ctrl_d.md` | `[PENDING]` | — |
-| `1.3.6` | Food group distribution | `03-menu-calculations/1.3.6_food_group_distribution.md` | `[PENDING]` | — |
-| `1.3.7` | Sorting the food record for nutrient content | `03-menu-calculations/1.3.7_sorting_food_record_for_nutrient_content.md` | `[PENDING]` | — |
-| `1.3.8` | Adjusting the energy of the current food record | `03-menu-calculations/1.3.8_adjusting_energy_of_current_food_record.md` | `[PENDING]` | — |
-| `1.3.9` | Shopping list... | `03-menu-calculations/1.3.9_shopping_list.md` | `[PENDING]` | — |
-| `1.3.10` | Food Frequency — Change structure | `03-menu-calculations/1.3.10_food_frequency_change_structure.md` | `[PENDING]` | — |
-| `1.3.11` | Food Frequency — Print | `03-menu-calculations/1.3.11_food_frequency_print.md` | `[PENDING]` | Pastikan hanya output FFQ, tidak mengubah `5.1.2`/`2.11`/`3.4` |
+| `1.3.5` | Foods for deficit supply (`Ctrl+D`) | [1.3.5_foods_for_deficit_supply_ctrl_d.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/03-menu-calculations/1.3.5_foods_for_deficit_supply_ctrl_d.md) | `[DONE]` | Terverifikasi paritas 1:1 Native `Defizitdeckung1` (Q1–Q4 Opsi 1/1/2/1: `core.rs`+`main.rs`+`modals.js`, urutan `DECKUNG.DAT`, `\i...\i0`, 3 kolom + energi, 0 defisit judul RTF, `nsm1_deficit_foods`); 0 Zona Terlarang |
+| `1.3.6` | Food group distribution | [1.3.6_food_group_distribution.md](03-menu-calculations/1.3.6_food_group_distribution.md) | `[DONE]` | Lolos uji manual 100% 0-discrepancy `excel.txt` (`Lebensmittelgruppenverteilung1` + `Plannaehrstoffe`: Q1–Q9 disetujui, 23 grup x 10 subgrup `gruppen.dat`, `Z*->Z0`, x87/`f32` + `Math.fround` JSON recovery, fixed-width padding, Excel launcher); 0 Zona Terlarang |
+| `1.3.7` | Sorting the food record for nutrient content | [1.3.7_sorting_food_record_for_nutrient_content.md](03-menu-calculations/1.3.7_sorting_food_record_for_nutrient_content.md) | `[DONE]` | QA 10/10 PASS; committed |
+| `1.3.8` | Adjusting the energy of the current food record | [1.3.8_adjusting_energy_of_current_food_record.md](03-menu-calculations/1.3.8_adjusting_energy_of_current_food_record.md) | `[DONE]` | QA 11/11 PASS (S1-S7); committed |
+| `1.3.9` | Shopping list... | [1.3.9_shopping_list.md](03-menu-calculations/1.3.9_shopping_list.md) | `[DONE]` | QA 13/13 PASS (S1-S6); committed |
+| `1.3.10` | Food Frequency — Change structure | [1.3.10_food_frequency_change_structure.md](03-menu-calculations/1.3.10_food_frequency_change_structure.md) | `[DONE]` | QA 32/32 PASS (S1-S7); `modals_extra.js` only; committed |
+| `1.3.11` | Food Frequency — Print | [1.3.11_food_frequency_print.md](03-menu-calculations/1.3.11_food_frequency_print.md) | `[DONE]` | QA 21/21 PASS (S1-S7); `modals_extra.js` only: native 0403/0404 title/subtitle, 0 Zona Terlarang; committed |
 | `1.3.12` | Food Frequency — Enter data | `03-menu-calculations/1.3.12_food_frequency_enter_data.md` | `[PENDING]` | — |
 | `1.3.13` | Diet history... | `03-menu-calculations/1.3.13_diet_history.md` | `[PENDING]` | — |
 | `1.3.14` | Hidden Items — Menu Calculations | `03-menu-calculations/1.3.14_hidden_items_calculations.md` | `[PENDING]` | `Ctrl+K`, `M1..M9`, Automatic diet, LP |

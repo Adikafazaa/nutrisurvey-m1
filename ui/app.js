@@ -11,6 +11,7 @@ import {
   cutSelectedRows,
   copySelectedRows,
   pasteAtActiveRow,
+  insertLineAtActiveRow,
   deleteSelectedContents,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
@@ -184,6 +185,7 @@ async function openEplPath(path) {
   let epRates = [...state.energyProfile.activityRates];
   let epPal = state.energyProfile.palIndex;
 
+  let epSegLabels = [];
   const f0 = footerLines[0] || "";
   if (/^a[ \d]{2}/.test(f0)) {
     days = Math.max(1, parseInt(f0.slice(1, 3).trim(), 10) || 1);
@@ -218,6 +220,7 @@ async function openEplPath(path) {
           while (rates.length < 9) rates.push(epRates[rates.length] ?? 0);
           epMinutes = mins;
           epRates = rates;
+          epSegLabels = segs.map((s) => s.slice(6).trim());
           if (mins.reduce((a, b) => a + b, 0) > 0) {
             epPal = 99;
           } else {
@@ -238,6 +241,13 @@ async function openEplPath(path) {
     }
   }
 
+  const defOptLabels = ["Light work", "Walking", "Cycling 15 km/h", "Swimming light", "Running 8 km/h", "Running 10 km/h", "Running 14 km/h"];
+  const epChoices = epRates.slice(2, 9).map((r, j) => {
+    const lbl = (epSegLabels[j + 2] || "").replace(/^\[[^\]]*\]\s*/, "").trim().toLowerCase();
+    if (lbl && lbl === defOptLabels[j].toLowerCase()) return -1;
+    if (lbl) return state.activities.findIndex((a) => a[1].trim().toLowerCase() === lbl);
+    return state.activities.findIndex((a) => a[0] === r);
+  });
   state.ffqMode = false;
   state.currentFilePath = path;
   state.footerLines = footerLines;
@@ -252,6 +262,7 @@ async function openEplPath(path) {
     heightCm: epHeight,
     weightKg: epWeight,
     palIndex: epPal,
+    activityChoices: epChoices,
     activityMinutes: epMinutes,
     activityRates: epRates,
   };
@@ -325,7 +336,17 @@ function doNewPlanReset() {
   state.days = 1;
   state.recGroupIndex = 0;
   state.targetEnergyKcal = null;
-  if (state.energyProfile) state.energyProfile.name = "";
+  state.energyProfile = {
+    name: "",
+    sex: "w",
+    age: 37,
+    heightCm: 170,
+    weightKg: 65,
+    palIndex: 99,
+    activityChoices: [-1, -1, -1, -1, -1, -1, -1],
+    activityRates: [0, 2, 4, 8, 15, 25, 35, 45, 60],
+    activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
+  };
   state.dirty = false;
   populateRecGroups();
   document.title = "NutriSurvey";
@@ -530,7 +551,13 @@ setHeaderHandlers({
   openShoppingList: openShoppingListModal,
   openFfqStructure: () => openFfqModal("structure", syncWorkspace),
   openFfqPrint: () => openFfqModal("print", syncWorkspace),
-  openFfqEnter: () => openFfqModal("enter", syncWorkspace),
+  openFfqEnter: () => {
+    if (!state.loaded) return;
+    confirmDiscardOrSaveAs(() => openFfqModal("enter", () => {
+      populateRecGroups();
+      syncWorkspace();
+    }));
+  },
   openDietHistory: () => openDietHistoryModal(syncWorkspace),
   openFoodSearch: openFoodSearchModal,
   openModifyFoodDb: () => openModifyFoodDbModal(() => loadFolder(state.dataDir)),
@@ -546,18 +573,25 @@ setHeaderHandlers({
   openDescriptions: () => openDescriptionsModal(() => loadFolder(state.dataDir)),
   openImportPrevious: () => openImportPreviousModal(() => loadFolder(state.dataDir)),
   openAnthro: openAnthroModal,
-  openRecordInfo: () => openInputBoxModal({
-    title: "Additional information for the food record",
-    prompt: "Please enter the additional information:",
-    value: state.footerLines[2] || "",
-    onOk: (val) => {
-      const f0 = state.footerLines[0] ?? "\t\t";
-      const f1 = state.footerLines[1] ?? "\t\t";
-      state.footerLines = [f0, f1, val.trim()];
-      state.dirty = true;
-      updateHeaderUI();
-    },
-  }),
+  openRecordInfo: () => {
+    if (!state.loaded) return;
+    const cleanInfo = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").trim();
+    const prevVal = cleanInfo(state.footerLines[2]);
+    openInputBoxModal({
+      title: "Additional information for the food record",
+      prompt: "Please enter the additional information:",
+      value: prevVal,
+      onOk: (val) => {
+        const nextVal = cleanInfo(val);
+        if (nextVal === prevVal) return;
+        const f0 = state.footerLines[0] ?? "\t\t";
+        const f1 = state.footerLines[1] ?? "\t\t";
+        state.footerLines = [f0, f1, nextVal];
+        state.dirty = true;
+        updateHeaderUI();
+      },
+    });
+  },
   openHelp: openHelpModal,
   recompute: syncWorkspace,
 });
@@ -606,11 +640,34 @@ window.addEventListener("keydown", (e) => {
     if (state.loaded) deleteSelectedContents();
     return;
   }
-  if (ctrl && e.key.toLowerCase() === "u") { e.preventDefault(); if (state.loaded) openHeadingsModal(state.activeCell.row); return; }
-  if (ctrl && e.key.toLowerCase() === "e") { e.preventDefault(); if (state.loaded) openEnergyModal(() => syncWorkspace()); return; }
+  if (e.key === "Insert") {
+    if (e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    if (state.loaded) insertLineAtActiveRow();
+    return;
+  }
+  if (ctrl && e.key.toLowerCase() === "u") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (state.loaded) openHeadingsModal(state.activeCell.row);
+    return;
+  }
+  if (ctrl && e.key.toLowerCase() === "e") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (state.loaded) openEnergyModal(() => syncWorkspace());
+    return;
+  }
   if (ctrl && e.key.toLowerCase() === "p") { e.preventDefault(); if (state.loaded) openPrintoutModal(false); return; }
   if (ctrl && e.key.toLowerCase() === "g") { e.preventDefault(); if (state.loaded) openChartModal(); return; }
-  if (ctrl && e.key.toLowerCase() === "d") { e.preventDefault(); if (state.loaded) openDeficitModal(); return; }
+  if (ctrl && e.key.toLowerCase() === "d") {
+    if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (!state.loaded) return;
+    openDeficitModal();
+    return;
+  }
   if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
   if (e.key === "F3") { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
   if (e.key === "F1") { e.preventDefault(); openHelpModal("contents"); return; }

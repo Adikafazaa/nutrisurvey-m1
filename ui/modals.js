@@ -1,4 +1,4 @@
-import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat } from "./state.js";
+import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange } from "./state.js";
 
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
@@ -45,6 +45,7 @@ export function showModal({ title, width = "640px", footerAlign = "end", hideClo
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = b.label;
+      if (b.id) btn.id = b.id;
       if (b.tabindex != null) btn.tabIndex = b.tabindex;
       if (b.primary) btn.className = "btn-primary";
       btn.onclick = () => b.onClick?.(bd);
@@ -86,6 +87,19 @@ export function unitEnergyLabel() {
   return state.kcal ? "kcal" : "kJ";
 }
 
+const roundHalfUp = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
+};
+
+const fmtHalfUp = (v, dec = 1) => {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const scale = 10 ** dec;
+  const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
+  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+};
+
 function formatStatPair(stats, ni, usePortionScale = false) {
   const fmt = (raw) => {
     if (raw == null || raw < 0) return "0.0";
@@ -105,20 +119,24 @@ export function escRtf(s) {
   return String(s ?? "").replace(/\\/g, "\\\\").replace(/[{}]/g, (m) => `\\${m}`);
 }
 
+export function serializeLightSvg(svgEl) {
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  return new XMLSerializer().serializeToString(clone)
+    .replaceAll("var(--text)", "#000000")
+    .replaceAll("var(--card)", "#ffffff")
+    .replaceAll("var(--surface)", "#ffffff")
+    .replaceAll("var(--surface-sub)", "#e5e7eb")
+    .replaceAll("var(--muted)", "#374151")
+    .replaceAll("var(--border)", "#6b7280")
+    .replaceAll("currentColor", "#000000");
+}
+
 export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
   let copied = false;
   if (svgEl && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
     try {
-      const clone = svgEl.cloneNode(true);
-      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-      const rawSvg = new XMLSerializer().serializeToString(clone)
-        .replaceAll("var(--text)", "#000000")
-        .replaceAll("var(--card)", "#ffffff")
-        .replaceAll("var(--surface)", "#ffffff")
-        .replaceAll("var(--surface-sub)", "#e5e7eb")
-        .replaceAll("var(--muted)", "#374151")
-        .replaceAll("var(--border)", "#6b7280")
-        .replaceAll("currentColor", "#000000");
+      const rawSvg = serializeLightSvg(svgEl);
       const blob = new Blob([rawSvg], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const img = await new Promise((res, rej) => {
@@ -149,6 +167,37 @@ export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
     await navigator.clipboard?.writeText(fallbackText).catch(() => {});
   }
   return copied;
+}
+
+export function printIsolatedHtml(innerHtml) {
+  document.getElementById("ns-print-frame")?.remove();
+  const frame = document.createElement("iframe");
+  frame.id = "ns-print-frame";
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+  document.body.appendChild(frame);
+  const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet svg { display: block; width: 100%; height: auto; }`;
+  const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet">${innerHtml}</div></body></html>`;
+  try {
+    const win = frame.contentWindow;
+    if (!win) throw new Error("Print frame unavailable.");
+    const doc = win.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    win.addEventListener("afterprint", () => frame.remove(), { once: true });
+    win.focus();
+    win.print();
+  } catch (err) {
+    frame.remove();
+    openMessageModal({ title: "Print", message: String(err) });
+  }
 }
 
 export function buildNutrientResultRtf(analysis, use123058 = state.use123058, opts = {}) {
@@ -212,7 +261,7 @@ function parseRtfParagraphs(rtf) {
   const paras = [];
   const stack = [];
   let skipDepth = null, ignorable = false, bold = false, sizePt = 12;
-  let align = "left", tabs = [], pendingTab = "l";
+  let align = "left", tabs = [], pendingTab = "l", box = false;
   let runs = [];
   const pushText = (txt, isTab = false) => {
     if (!isTab && !txt) return;
@@ -224,8 +273,9 @@ function parseRtfParagraphs(rtf) {
     }
   };
   const flushPara = () => {
-    paras.push({ align, tabs: tabs.slice(), runs });
+    paras.push({ align, tabs: tabs.slice(), box, runs });
     runs = [];
+    box = false;
   };
 
   for (let i = 0; i < s.length; ) {
@@ -266,13 +316,19 @@ function parseRtfParagraphs(rtf) {
         if (skipDepth != null) continue;
         if (word === "par" || word === "line") flushPara();
         else if (word === "tab") pushText("\t", true);
-        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; }
+        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; box = false; }
+        else if (word === "box") box = true;
         else if (word === "ql" || word === "qc" || word === "qr") align = word === "qc" ? "center" : word === "qr" ? "right" : "left";
         else if (word === "tql") pendingTab = "l";
         else if (word === "tqc") pendingTab = "c";
         else if (word === "tqr") pendingTab = "r";
         else if (word === "tqdec") pendingTab = "dec";
-        else if (word === "tx" && arg != null) { tabs.push({ align: pendingTab, tx: Number(arg) }); pendingTab = "l"; }
+        else if (word === "tx" && arg != null) {
+          const tx = Number(arg);
+          if (!tabs.some((t) => t.tx === tx && t.align === pendingTab)) tabs.push({ align: pendingTab, tx });
+          tabs.sort((a, b) => a.tx - b.tx);
+          pendingTab = "l";
+        }
         else if (word === "b") bold = arg !== "0";
         else if (word === "fs" && arg != null) sizePt = Number(arg) / 2;
       } else {
@@ -340,7 +396,7 @@ function renderRtfPreviewHtml(rtf) {
       blocks.push({ type: "line", p, runs: cols[0] });
     } else {
       const prev = blocks[blocks.length - 1];
-      if (prev?.type === "table" && prev.ncol === cols.length) prev.rows.push({ p, cols });
+      if (prev?.type === "table" && prev.ncol === cols.length && prev.rows[prev.rows.length - 1].p.box === p.box) prev.rows.push({ p, cols });
       else blocks.push({ type: "table", ncol: cols.length, rows: [{ p, cols }] });
     }
   }
@@ -350,14 +406,28 @@ function renderRtfPreviewHtml(rtf) {
     if (b.type === "line") {
       const txt = b.runs.map((r) => r.text).join("");
       if (!txt.trim()) return `<div style="${tnrFont}height:0.9em"></div>`;
-      return `<div style="${tnrFont}text-align:${b.p.align};overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
+      return `<div style="${tnrFont}text-align:${b.p.align};white-space:pre-wrap;overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
     }
     const hasDec = Array.from({ length: b.ncol }, (_, k) =>
       k > 0 && b.rows.some(({ p }) => p.tabs[k - 1]?.align === "dec")
     );
-    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:nowrap;`;
+    const boxed = b.rows.some(({ p }) => p.box);
+    const nonDec = !hasDec.some(Boolean);
+    let tableWidth = "";
+    if (nonDec) {
+      const lastTabIdx = b.ncol - 2;
+      const maxLastTx = Math.max(0, ...b.rows.map(({ p }) => (
+        p.tabs[lastTabIdx]?.align === "r" ? (p.tabs[lastTabIdx]?.tx || 0) : 0
+      )));
+      const allRightLast = b.rows.every(({ p }) => p.tabs[lastTabIdx]?.align === "r");
+      if (allRightLast && maxLastTx > 0) {
+        tableWidth = `width:${Math.min(100, (maxLastTx / 9640) * 100).toFixed(2)}%;`;
+      }
+    }
+    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:pre;`;
+    const cellPad = boxed ? "2px 6px" : null;
     const trs = b.rows.map(({ p, cols }) => {
-      const tds = [`<td style="${tdBase}padding:1px 22px 1px 0;text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
+      const tds = [`<td style="${tdBase}padding:${cellPad || "1px 22px 1px 0"};text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
       for (let k = 1; k < b.ncol; k++) {
         const tab = p.tabs[k - 1] || { align: "l" };
         const cellRuns = cols[k].map((r, ri) => (ri === 0 ? { ...r, text: r.text.replace(/^ +/, "") } : r));
@@ -366,19 +436,19 @@ function renderRtfPreviewHtml(rtf) {
         if (hasDec[k] && tab.align === "dec") {
           const dm = /^([^.,]*-?\d+)([.,].*)$/.exec(txt) || /^(\S+)(\s+%.*)$/.exec(txt);
           if (dm) {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:1px 14px 1px 0;text-align:left">${boldWrap(esc(dm[2]))}</td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"};text-align:left">${boldWrap(esc(dm[2]))}</td>`);
           } else {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:1px 14px 1px 0"></td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"}"></td>`);
           }
         } else {
           const al = tab.align === "c" ? "center" : tab.align === "r" ? "right" : "left";
           const cs = hasDec[k] ? ` colspan="2"` : "";
-          tds.push(`<td${cs} style="${tdBase}padding:1px 14px 1px 10px;text-align:${al}">${renderRuns(cellRuns)}</td>`);
+          tds.push(`<td${cs} style="${tdBase}padding:${cellPad || "1px 14px 1px 10px"};text-align:${al}">${renderRuns(cellRuns)}</td>`);
         }
       }
       return `<tr>${tds.join("")}</tr>`;
     }).join("");
-    return `<table style="${tnrFont}border-collapse:collapse;border:none;font-size:13px;line-height:1.45">${trs}</table>`;
+    return `<table style="${tnrFont}border-collapse:collapse;border:${boxed ? "1px solid currentColor" : "none"};font-size:13px;line-height:1.45;${tableWidth}">${trs}</table>`;
   }).join("");
 }
 
@@ -444,9 +514,12 @@ export function openRtfPreviewModal({ title = "Editor", rtfContent, outPath = ""
           openMessageModal({ title: "Save Error", message: String(err) });
         }
       }},
-      { label: "Print...", onClick: () => window.print() },
+      { label: "Print...", onClick: () => {
+        printIsolatedHtml(`<div style="font-family:'Times New Roman',Georgia,serif;font-size:13px;line-height:1.45">${previewHtml}</div>`);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -957,7 +1030,9 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
 
 // 3. TUberschriften (Headings — 321x169 native left ListBox + right vertical OK / Cancel)
 export function openHeadingsModal(targetRow = state.activeCell.row) {
-  let sel = 0;
+  if (!state.loaded) return;
+  let sel = state.headings.length ? 0 : -1;
+  const resolvedRow = state.selectionRange ? selectedRowRange()[0] : targetRow;
   showModal({
     title: "Headings",
     width: "340px",
@@ -974,9 +1049,12 @@ export function openHeadingsModal(targetRow = state.activeCell.row) {
     onMount: (bd) => {
       const tb = bd.querySelector("#hd-tbody");
       const apply = (txt) => {
-        const h = txt.trim();
+        const h = String(txt ?? "").trim();
         if (!h) return;
-        const targetIndex = Number.isInteger(targetRow) && targetRow >= 0 && targetRow < state.rows.length ? targetRow : 0;
+        const maxIdx = Math.max(0, state.rows.length - 1);
+        const targetIndex = Number.isInteger(resolvedRow)
+          ? Math.max(0, Math.min(resolvedRow, maxIdx, MIN_GRID_ROWS - 1))
+          : 0;
         closeModal();
         // Insert heading above active row (never overwrite) and keep cursor anchored to shifted row
         commitMutation((s) => {
@@ -986,27 +1064,47 @@ export function openHeadingsModal(targetRow = state.activeCell.row) {
           s.selectionRange = null;
         });
       };
+      const applySelected = () => {
+        if (sel >= 0 && state.headings[sel]) apply(state.headings[sel]);
+      };
       const render = () => {
         tb.innerHTML = "";
+        let selTr = null;
         state.headings.forEach((h, i) => {
           const tr = document.createElement("tr");
-          if (i === sel) tr.classList.add("selected");
+          if (i === sel) {
+            tr.classList.add("selected");
+            selTr = tr;
+          }
           tr.innerHTML = `<td>${esc(h)}</td>`;
           tr.onclick = () => { sel = i; render(); };
           tr.ondblclick = () => apply(h);
           tb.appendChild(tr);
         });
+        selTr?.scrollIntoView?.({ block: "nearest" });
       };
       render();
-      bd.querySelector("#hd-ok").onclick = () => apply(state.headings[sel] || "BREAKFAST");
+      bd.querySelector("#hd-ok").onclick = applySelected;
       bd.querySelector("#hd-cancel").onclick = closeModal;
       const modalBox = bd.querySelector(".ns-modal");
       modalBox.tabIndex = -1;
       modalBox.focus();
       modalBox.onkeydown = (e) => {
-        if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(state.headings.length - 1, sel + 1); render(); }
-        else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-        else if (e.key === "Enter") { e.preventDefault(); apply(state.headings[sel] || "BREAKFAST"); }
+        if (e.key === "ArrowDown") {
+          if (!state.headings.length) return;
+          e.preventDefault();
+          sel = Math.min(state.headings.length - 1, sel + 1);
+          render();
+        } else if (e.key === "ArrowUp") {
+          if (!state.headings.length) return;
+          e.preventDefault();
+          sel = Math.max(0, sel - 1);
+          render();
+        } else if (e.key === "Enter") {
+          if (e.target?.closest?.("button")) return;
+          e.preventDefault();
+          applySelected();
+        }
       };
     },
   });
@@ -1210,20 +1308,36 @@ export function openFoodSearchModal() {
 
 // 5. TGrafikFormN (Sorting food record for nutrient content — Title "Chart", 625x501)
 export function openSortModal() {
-  const nutOpts = state.displayIndices
-    .map((idx) => state.meta[idx])
-    .filter(Boolean)
-    .map((m) => `<option value="${m.index}">${esc(m.name)}${m.index === 0 ? ` (${unitEnergyLabel()})` : m.unit ? ` (${esc(m.unit)})` : ""}</option>`)
+  if (!state.loaded) return;
+  const pickMeta = (indices) => (indices || []).map((idx) => state.meta?.[idx]).filter(Boolean);
+  const primaryMeta = pickMeta(state.displayIndices);
+  const nutMeta = primaryMeta.length ? primaryMeta : pickMeta(DEFAULT_DISPLAY_INDICES);
+  if (!nutMeta.length) {
+    openMessageModal({ title: "Sorting the food record for nutrient content", message: "No nutrients selected to display." });
+    return;
+  }
+  const nutOpts = nutMeta
+    .map((m) => `<option value="${m.index}">${esc(m.name)}</option>`)
     .join("");
   let eplPaths = [];
+  let mergedEplRows = null;
   let lastBars = [];
-  let lastMeta = { name: "", unit: "" };
+  let lastChartLayout = null;
+  let lastMeta = { name: "" };
+  const currentFileLabel = () => {
+    if (eplPaths.length) return eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+    const p = String(state.currentFilePath || "").trim();
+    const fname = p ? p.split(/[\\/]/).pop() : "noname.epl";
+    const info = String(state.footerLines?.[2] ?? "").replace(/[\r\n]+/g, " ").trim();
+    return info ? `${fname}  ${info}` : fname;
+  };
+  const sortTitlePrefix = () => (eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:");
 
   showModal({
     title: "Chart",
-    width: "700px",
+    width: "760px",
     bodyHtml: `
-      <div class="modal-scroll" style="height:290px;padding:8px" id="gn-plot"></div>
+      <div class="modal-scroll chart-scroll-box" style="max-height:310px;min-height:220px;padding:8px" id="gn-plot"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
         <div class="dlg-col" style="width:210px">
           <select id="gn-nut" tabindex="1">${nutOpts}</select>
@@ -1239,7 +1353,7 @@ export function openSortModal() {
             <button type="button" id="gn-pick" tabindex="7">Select .epl files...</button>
             <button type="button" id="gn-clear" style="display:none">Use current</button>
           </div>
-          <div id="gn-files" style="font-size:11px;color:var(--muted)">Current workspace food record</div>
+          <div id="gn-files" style="font-size:11px;color:var(--muted);word-break:break-word">Current workspace food record</div>
         </div>
         <div class="dlg-vbtns" style="width:94px">
           <button type="button" id="gn-clip" tabindex="4">Clipboard</button>
@@ -1252,39 +1366,107 @@ export function openSortModal() {
       const plotEl = bd.querySelector("#gn-plot");
       const filesEl = bd.querySelector("#gn-files");
       const clearBtn = bd.querySelector("#gn-clear");
+      filesEl.textContent = currentFileLabel();
 
       const refresh = async () => {
         const ni = parseInt(nutEl.value, 10);
-        const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
-        const [bars, name, unit] = await invoke("compute_nutrient_sorting_cmd", {
-          rows: state.rows,
-          eplPaths,
-          nutrientIndex: ni,
-          byGroup,
-          kcal: state.kcal,
-          days: state.days,
-        });
-        lastBars = bars;
-        lastMeta = { name, unit };
-        if (!bars.length) {
-          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(name)}.</div>`;
+        if (!Number.isInteger(ni)) {
+          lastBars = [];
+          lastChartLayout = null;
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No nutrient selected.</div>`;
           return;
         }
-        const maxVal = Math.max(...bars.map((b) => b.amount), 1e-6);
-        const W = 640, X0 = 190, BAR_MAX = 330, PITCH = 20, BAR_H = 15, Y_TOP = 42;
-        const H = Y_TOP + bars.length * PITCH + 12;
-        const svgBars = bars.map((b, i) => {
+        const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
+        let bars, name;
+        try {
+          [bars, name] = await invoke("compute_nutrient_sorting_cmd", {
+            rows: mergedEplRows || state.rows,
+            eplPaths: [],
+            nutrientIndex: ni,
+            byGroup,
+            kcal: state.kcal,
+            days: 1,
+          });
+        } catch (err) {
+          lastBars = [];
+          lastChartLayout = null;
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">${esc(String(err))}</div>`;
+          return;
+        }
+        lastBars = Array.isArray(bars) ? bars : [];
+        lastMeta = { name: name || "" };
+        if (!lastBars.length) {
+          lastChartLayout = null;
+          plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(lastMeta.name)}.</div>`;
+          return;
+        }
+        const LEFT_PAD = 8, LABEL_GAP = 12, MIN_X0 = 180, MAX_LBL_W = 310, BAR_MAX = 400, RIGHT_PAD = 56, PITCH = 22, BAR_H = 20, Y_GUIDE = 32, GUIDE_H = 21, Y_TOP = 58;
+        const measureCtx = document.createElement("canvas").getContext("2d");
+        if (measureCtx) measureCtx.font = '11.5px "Times New Roman", Georgia, serif';
+        const measureLbl = (s) => (measureCtx ? measureCtx.measureText(String(s ?? "")).width : String(s ?? "").length * 6.0);
+        const ellipsizeLbl = (text, maxPx) => {
+          const str = String(text ?? "");
+          if (measureLbl(str) <= maxPx) return str;
+          let lo = 0, hi = str.length;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (measureLbl(`${str.slice(0, mid).trimEnd()}...`) <= maxPx) lo = mid;
+            else hi = mid - 1;
+          }
+          const cut = str.slice(0, lo).trimEnd();
+          return cut ? `${cut}...` : "...";
+        };
+        const maxLblPx = Math.max(0, ...lastBars.map((b) => measureLbl(b.label)));
+        const labelColW = Math.max(MIN_X0 - LEFT_PAD - LABEL_GAP, Math.min(MAX_LBL_W, Math.ceil(maxLblPx)));
+        const X0 = LEFT_PAD + labelColW + LABEL_GAP;
+        const W = X0 + BAR_MAX + RIGHT_PAD;
+        const H = Y_TOP + lastBars.length * PITCH + 12;
+        const titlePrefix = sortTitlePrefix();
+        const fileLbl = currentFileLabel();
+        const dispFileLbl = ellipsizeLbl(fileLbl, BAR_MAX - 12);
+        const fileBoxW = Math.min(BAR_MAX - 6, Math.max(24, Math.ceil(measureLbl(dispFileLbl) + 8)));
+        const renderedItems = lastBars.map((b) => {
+          const pct = Math.fround(Number(b.pctOfTotal)) || 0;
+          const bw = Math.max(1, roundHalfUp((Math.min(100, Math.max(0, pct)) / 100) * BAR_MAX));
+          return {
+            label: b.label,
+            dispLbl: ellipsizeLbl(b.label, labelColW),
+            bw,
+            pctRounded: roundHalfUp(pct),
+          };
+        });
+        const svgBars = renderedItems.map((it, i) => {
           const y = Y_TOP + i * PITCH;
-          const bw = Math.max(1, (b.amount / maxVal) * BAR_MAX);
-          const lbl = b.label.length > 26 ? `${b.label.slice(0, 25)}…` : b.label;
-          return `<text x="8" y="${y + 12}" font-size="11" fill="var(--text)">${esc(lbl)}</text>
-            <rect x="${X0}" y="${y}" width="${bw.toFixed(1)}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-opacity="0.4" stroke-width="0.6" />
-            <text x="${(X0 + bw + 5).toFixed(1)}" y="${y + 11}" font-size="10" fill="var(--text)">${formatNative(b.amount, 1)} ${esc(unit)} (${roundHalfEven(b.pctOfTotal)}%)</text>`;
+          return `<text x="${LEFT_PAD}" y="${y + 14}" font-size="11.5" fill="var(--text)"><title>${esc(it.label)}</title>${esc(it.dispLbl)}</text>
+            <rect x="${X0}" y="${y}" width="${it.bw}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-width="0.8" />
+            <text x="${X0 + it.bw + 5}" y="${y + 14}" font-size="11" fill="var(--text)">(${it.pctRounded}%)</text>`;
         }).join("");
-        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="8" y="20" font-size="13" font-weight="600" fill="var(--text)">Food record sorted for: ${esc(name)} (${esc(unit)})</text>
-          <rect x="${X0}" y="26" width="${BAR_MAX}" height="12" fill="none" stroke="var(--text)" stroke-opacity="0.65" stroke-width="0.8" />
-          <text x="${X0 + BAR_MAX + 5}" y="36" font-size="10" fill="var(--text)">(100 %)</text>
+        lastChartLayout = {
+          W,
+          X0,
+          BAR_MAX,
+          PITCH,
+          BAR_H,
+          GUIDE_H,
+          LEFT_PAD,
+          title: `${titlePrefix} ${lastMeta.name}`,
+          fileLbl,
+          dispFileLbl,
+          fileBoxW,
+          items: renderedItems,
+        };
+        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="'Times New Roman', Georgia, serif">
+          <defs>
+            <pattern id="gn-diag-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-file-clip"><rect x="${X0 + 2}" y="${Y_GUIDE + 1}" width="${BAR_MAX - 4}" height="${GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)}</text>
+          <rect class="chart-100-guide" x="${X0}" y="${Y_GUIDE}" width="${BAR_MAX}" height="${GUIDE_H}" fill="url(#gn-diag-hatch)" stroke="var(--text)" stroke-width="1" />
+          <text x="${X0 + BAR_MAX + 5}" y="${Y_GUIDE + 14}" font-size="11" fill="var(--text)">(100 %)</text>
+          <g clip-path="url(#gn-file-clip)">
+            <rect x="${X0 + 3}" y="${Y_GUIDE + 3}" width="${fileBoxW}" height="15" fill="var(--card)" />
+            <text x="${X0 + 6}" y="${Y_GUIDE + 14}" font-size="11" style="white-space:pre" fill="var(--text)"><title>${esc(fileLbl)}</title>${esc(dispFileLbl)}</text>
+          </g>
           ${svgBars}
         </svg>`;
       };
@@ -1292,28 +1474,113 @@ export function openSortModal() {
       nutEl.onchange = refresh;
       bd.querySelectorAll('input[name="gn-mode"]').forEach((r) => { r.onchange = refresh; });
       bd.querySelector("#gn-pick").onclick = async () => {
-        const chosen = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
-        if (!chosen || (Array.isArray(chosen) && !chosen.length)) return;
-        eplPaths = Array.isArray(chosen) ? chosen : [chosen];
-        filesEl.textContent = eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
-        clearBtn.style.display = "";
-        refresh();
+        try {
+          const chosen = await open({ multiple: true, filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }] });
+          if (!chosen || (Array.isArray(chosen) && !chosen.length)) return;
+          const paths = Array.isArray(chosen) ? chosen : [chosen];
+          const nextMerged = [];
+          for (const p of paths) {
+            const plan = await invoke("import_epl_grid", { path: p });
+            const f0 = String(plan?.footerLines?.[0] ?? "");
+            const extDays = Math.max(1, parseInt((f0.startsWith("a") ? f0.slice(1, 3) : "").trim(), 10) || 1);
+            for (const r of (plan?.rows || [])) {
+              const grams = Number(r?.grams);
+              if (String(r?.kind || "").toLowerCase() === "food" && String(r?.code || "").trim() && Number.isFinite(grams) && grams > 0) {
+                nextMerged.push({ ...r, kind: "food", grams: grams / extDays });
+              }
+            }
+          }
+          eplPaths = paths;
+          mergedEplRows = nextMerged;
+          filesEl.textContent = currentFileLabel();
+          clearBtn.style.display = "";
+          refresh();
+        } catch (err) {
+          openMessageModal({ title: "Chart", message: String(err) });
+        }
       };
       clearBtn.onclick = () => {
         eplPaths = [];
-        filesEl.textContent = "Current workspace food record";
+        mergedEplRows = null;
+        filesEl.textContent = currentFileLabel();
         clearBtn.style.display = "none";
         refresh();
       };
       bd.querySelector("#gn-clip").onclick = async () => {
-        const txt = [`Sorted for ${lastMeta.name} (${lastMeta.unit})`, ...lastBars.map((b) => `${b.label}\t${b.amount.toFixed(1)}\t${b.pctOfTotal.toFixed(1)}%`)].join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#gn-svg-canvas"), txt);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svgEl = bd.querySelector("#gn-svg-canvas");
+        if (!lastBars.length || !svgEl) {
+          openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+          return;
+        }
+        const txt = [
+          `${sortTitlePrefix()} ${lastMeta.name}`,
+          currentFileLabel(),
+          ...lastBars.map((b) => `${b.label}\t${roundHalfUp(Math.fround(Number(b.pctOfTotal)))}%`),
+        ].join("\n");
+        const ok = await copySvgToWhiteClipboard(svgEl, txt);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Failed to copy diagram to clipboard.",
+        });
       };
-      bd.querySelector("#gn-print").onclick = () => window.print();
+      bd.querySelector("#gn-print").onclick = () => {
+        if (!lastChartLayout || !lastChartLayout.items.length) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        document.getElementById("gn-print-frame")?.remove();
+        const frame = document.createElement("iframe");
+        frame.id = "gn-print-frame";
+        frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+        document.body.appendChild(frame);
+        const L = lastChartLayout;
+        const headerSvg = `<svg viewBox="0 0 ${L.W} 56">
+          <defs>
+            <pattern id="gn-print-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="#000000" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-print-file-clip"><rect x="${L.X0 + 2}" y="31" width="${L.BAR_MAX - 4}" height="${L.GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="#000000">${esc(L.title)}</text>
+          <rect x="${L.X0}" y="30" width="${L.BAR_MAX}" height="${L.GUIDE_H}" fill="url(#gn-print-hatch)" stroke="#000000" stroke-width="1" />
+          <text x="${L.X0 + L.BAR_MAX + 5}" y="44" font-size="11" fill="#000000">(100 %)</text>
+          <g clip-path="url(#gn-print-file-clip)">
+            <rect x="${L.X0 + 3}" y="33" width="${L.fileBoxW}" height="15" fill="#ffffff" />
+            <text x="${L.X0 + 6}" y="44" font-size="11" style="white-space:pre" fill="#000000">${esc(L.dispFileLbl)}</text>
+          </g>
+        </svg>`;
+        const rowsHtml = L.items.map((it) => `<div class="print-row"><svg viewBox="0 0 ${L.W} ${L.PITCH}">
+          <text x="${L.LEFT_PAD}" y="15" font-size="11.5" fill="#000000">${esc(it.dispLbl)}</text>
+          <rect x="${L.X0}" y="1" width="${it.bw}" height="${L.BAR_H}" fill="#008000" stroke="#000000" stroke-width="0.8" />
+          <text x="${L.X0 + it.bw + 5}" y="15" font-size="11" fill="#000000">(${it.pctRounded}%)</text>
+        </svg></div>`).join("");
+        const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; font-family: 'Times New Roman', Georgia, serif; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-row svg, .print-hdr svg { display: block; width: 100%; height: auto; }`;
+        const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet"><div class="print-hdr">${headerSvg}</div>${rowsHtml}</div></body></html>`;
+        try {
+          const win = frame.contentWindow;
+          if (!win) throw new Error("Print frame unavailable.");
+          const doc = win.document;
+          doc.open();
+          doc.write(html);
+          doc.close();
+          win.addEventListener("afterprint", () => frame.remove(), { once: true });
+          win.focus();
+          win.print();
+        } catch (err) {
+          frame.remove();
+          openMessageModal({ title: "Print", message: String(err) });
+        }
+      };
       bd.querySelector("#gn-close").onclick = closeModal;
       refresh();
     },
+    onClose: () => document.getElementById("gn-print-frame")?.remove(),
   });
 }
 
@@ -1880,21 +2147,27 @@ export function openChooseNutrientsModal(onApply) {
 
 // 8. TEnergy (706x397 native 2-col layout) + Sub-Modal TGrafikFormG (686x473)
 function openWeightDiagramModal(baseProfile, isGain) {
+  const hm = baseProfile.heightCm / 100;
+  const bmiOptMid = baseProfile.age < 70 ? (0.1 * baseProfile.age + 19.5) : 26.5;
+  const bmiOptLow = baseProfile.age < 70 ? (0.1 * baseProfile.age + 17.0) : 24.0;
+  const defaultTargetW = isGain
+    ? Math.round(baseProfile.weightKg + 10)
+    : Math.max(1, Math.round(baseProfile.weightKg > bmiOptMid * hm * hm ? bmiOptMid * hm * hm : bmiOptLow * hm * hm));
   let d1 = isGain ? 2500 : 1000;
   let d2 = isGain ? 3000 : 1500;
-  let targetW = Math.round(isGain ? Math.max(baseProfile.weightKg + 5, 65) : Math.max(40, Math.min(baseProfile.weightKg - 5, 60)));
-  let pal = baseProfile.palIndex <= 4 ? baseProfile.palIndex : 1;
-  let sportIdx = baseProfile.activityChoices?.[0] >= 0 ? baseProfile.activityChoices[0] : 0;
-  let sportMin = 0;
+  let targetW = defaultTargetW;
+  let pal = baseProfile.palIndex <= 4 ? baseProfile.palIndex : 99;
+  const defCbIdx = Math.min(2, Math.max(0, state.activities.length - 1));
+  let sportIdx = baseProfile.activityChoices?.[6] >= 0 ? baseProfile.activityChoices[6] : defCbIdx;
+  let sportMin = Math.round(baseProfile.activityMinutes?.[8] || 0);
   let lastSummary = "";
 
-  const actOpts = state.activities.map((a, idx) => `<option value="${idx}">[${a[0]}] ${esc(a[1])}</option>`).join("");
+  const actOpts = state.activities.map((a, idx) => `<option value="${idx}">[${String(a[0]).padStart(2, " ")}] ${esc(a[1])}</option>`).join("");
 
   showModal({
     title: "Chart",
     width: "700px",
     bodyHtml: `
-      <div id="gg-summary" style="font-size:11.5px;color:var(--muted)"></div>
       <div id="gg-svg-wrap"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
         <div class="dlg-col" style="width:186px;flex-shrink:0">
@@ -1919,11 +2192,12 @@ function openWeightDiagramModal(baseProfile, isGain) {
               <label class="dlg-radio"><input type="radio" name="gg-pal" value="4" ${pal === 4 ? "checked" : ""} /> very heavy</label>
               <label class="dlg-radio"><input type="radio" name="gg-pal" value="2" ${pal === 2 ? "checked" : ""} /> medium</label>
             </div>
-            <div class="dlg-col" style="flex:1;min-width:0">
+            <div class="dlg-col" style="flex:1;min-width:0;gap:4px">
+              <label for="gg-sport" style="font-size:11px;color:var(--muted)">Activities (kJ/(kg*h))</label>
               <select id="gg-sport" class="en-act-sel" style="width:100%">${actOpts || `<option value="0">[20] Sport</option>`}</select>
               <div class="flex-row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px">
-                <div style="width:74px">${spinInputHtml(`id="gg-smin" type="number" min="0" max="1440" step="1" value="0"`)}</div>
                 <span style="font-size:11.5px;color:var(--muted)">min</span>
+                <div style="width:74px">${spinInputHtml(`id="gg-smin" type="number" min="0" max="1440" step="1" value="${sportMin}"`)}</div>
               </div>
             </div>
           </div>
@@ -1938,16 +2212,23 @@ function openWeightDiagramModal(baseProfile, isGain) {
       const sportEl = bd.querySelector("#gg-sport");
       if (sportEl.options.length > sportIdx) sportEl.value = String(sportIdx);
       const wrap = bd.querySelector("#gg-svg-wrap");
-      const sumEl = bd.querySelector("#gg-summary");
 
       const redraw = async () => {
         d1 = Math.max(100, Math.min(10000, parseFloat(bd.querySelector("#gg-d1").value) || d1));
         d2 = Math.max(100, Math.min(10000, parseFloat(bd.querySelector("#gg-d2").value) || d2));
         targetW = Math.max(1, Math.min(500, parseFloat(bd.querySelector("#gg-tw").value) || targetW));
-        pal = parseInt(bd.querySelector('input[name="gg-pal"]:checked')?.value || String(pal), 10);
+        const palChecked = bd.querySelector('input[name="gg-pal"]:checked');
+        pal = palChecked ? parseInt(palChecked.value, 10) : 99;
         sportIdx = parseInt(sportEl.value || "0", 10);
         sportMin = Math.max(0, Math.min(1440, parseFloat(bd.querySelector("#gg-smin").value) || 0));
         const sportRate = state.activities[sportIdx]?.[0] ?? 20;
+
+        // Preserve TEnergy rows 0..7 and map diagram combo + min to row 8 (TGrafikFormG__sehrleichtClick)
+        const actRates = [...(baseProfile.activityRates || [0, 2, 4, 8, 15, 25, 35, 45, 60])];
+        const actMins = [...(baseProfile.activityMinutes || [420, 1020, 0, 0, 0, 0, 0, 0, 0])];
+        if (pal <= 4) actMins[1] = 0;
+        actRates[8] = sportRate;
+        actMins[8] = sportMin;
 
         const sim = await invoke("simulate_weight_curve_cmd", {
           input: {
@@ -1957,8 +2238,8 @@ function openWeightDiagramModal(baseProfile, isGain) {
               heightCm: baseProfile.heightCm,
               weightKg: baseProfile.weightKg,
               palIndex: pal,
-              activityRates: sportMin > 0 ? [sportRate] : [],
-              activityMinutes: sportMin > 0 ? [sportMin] : [],
+              activityRates: actRates,
+              activityMinutes: actMins,
             },
             diet1Kcal: d1,
             diet2Kcal: d2,
@@ -1970,41 +2251,77 @@ function openWeightDiagramModal(baseProfile, isGain) {
         const chartTitle = isGain
           ? "Expected weight gain calculated for two diets"
           : "Expected weight reduction calculated for two diets";
-        const palLbl = ["very light", "light", "medium", "heavy", "very heavy"][pal] || "light";
+        const palLbl = ["very light", "light", "medium", "heavy", "very heavy"][pal] || "";
         const sportLbl = sportMin > 0 ? ` + ${sportMin} min ${state.activities[sportIdx]?.[1] || "Sport"}` : "";
-        lastSummary = `${chartTitle} (${d1} vs ${d2} kcal -> ${targetW} kg, ${palLbl}${sportLbl}): `
-          + `Diet 1: ${sim.weeks1.toFixed(1)} wks · Diet 2: ${sim.weeks2.toFixed(1)} wks · Est. requirement at target: ${sim.endReqKcal.toFixed(0)} kcal/day`;
-        sumEl.textContent = lastSummary;
+        lastSummary = `${chartTitle} (${d1} vs ${d2} kcal -> ${targetW} kg${palLbl ? ", " + palLbl : ""}${sportLbl}): `
+          + `Diet 1: ${sim.weeks1.toFixed(1)} wks · Diet 2: ${sim.weeks2.toFixed(1)} wks`;
 
-        const W = 620, H = 250, ML = 52, MR = 24, MT = 34, MB = 38;
-        const maxWks = Math.max(sim.weeks1, sim.weeks2, 4);
-        const allY = [sim.startWeightKg, sim.targetWeightKg, ...sim.points1.map((p) => p[1]), ...sim.points2.map((p) => p[1])];
-        const minY = Math.floor(Math.min(...allY) - 2);
-        const maxY = Math.ceil(Math.max(...allY) + 2);
-        const sx = (wk) => ML + (wk / maxWks) * (W - ML - MR);
-        const sy = (kg) => H - MB - ((kg - minY) / Math.max(1, maxY - minY)) * (H - MT - MB);
-        const toPoly = (pts) => pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(" ");
-        const yTicks = [minY, Math.round((minY + maxY) / 2), maxY];
-        const xTicks = [0, Math.round(maxWks / 2), Math.ceil(maxWks)];
+        // Native TGrafikFormG__DrawSign (0x4f0b38) 613x369 geometry
+        const W = 613, H = 369, ML = 36, MR = 26, MT = 36, MB = 26;
+        const plotW = W - ML - MR;
+        const plotH = H - MT - MB;
+        const d1Days = Math.round(sim.weeks1 * 7);
+        const d2Days = Math.round(sim.weeks2 * 7);
+        const maxDays = Math.max(d1Days, d2Days, 7);
+        const numWeeks = Math.max(1, Math.trunc(maxDays / 7));
+        const weekLabelStep = Math.max(1, Math.trunc(numWeeks / 10));
+
+        const yMin = isGain ? Math.min(sim.startWeightKg, sim.targetWeightKg) : Math.min(sim.targetWeightKg, sim.startWeightKg);
+        const yMax = Math.max(yMin + 1, isGain ? Math.max(sim.startWeightKg, sim.targetWeightKg) : Math.max(sim.startWeightKg, sim.targetWeightKg));
+        const yDiff = Math.max(1, Math.round(yMax - yMin));
+        const yLabelStep = Math.max(1, Math.trunc(yDiff / 10));
+
+        const sxDay = (wk) => ML + ((wk * 7) / maxDays) * plotW;
+        const txWeek = (w) => ML + (w / numWeeks) * plotW;
+        const sy = (kg) => H - MB - ((kg - yMin) / (yMax - yMin)) * plotH;
+        const clampY = (kg) => Math.max(yMin, Math.min(yMax, kg));
+        const toPoly = (pts) => pts.map(([wk, kg]) => `${sxDay(wk).toFixed(1)},${sy(clampY(kg)).toFixed(1)}`).join(" ");
+
+        const yTicksHtml = Array.from({ length: yDiff + 1 }, (_, k) => {
+          const wv = Math.round(yMin) + k;
+          const yp = sy(wv).toFixed(1);
+          const lbl = ((k + 1) % yLabelStep === 0 || (yDiff <= 10))
+            ? `<text x="${ML - 7}" y="${(parseFloat(yp) + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--text)">${wv}</text>`
+            : "";
+          return `<line x1="${ML - 3}" y1="${yp}" x2="${ML + 3}" y2="${yp}" stroke="var(--text)" stroke-width="1"/>${lbl}`;
+        }).join("");
+
+        const xTicksHtml = Array.from({ length: numWeeks }, (_, i) => {
+          const w = i + 1;
+          const xp = txWeek(w).toFixed(1);
+          const lbl = w % weekLabelStep === 0
+            ? `<text x="${xp}" y="${H - MB + 15}" text-anchor="middle" font-size="10.5" fill="var(--text)">${w}</text>`
+            : "";
+          return `<line x1="${xp}" y1="${H - MB - 3}" x2="${xp}" y2="${H - MB + 3}" stroke="var(--text)" stroke-width="1"/>${lbl}`;
+        }).join("");
+
+        const legX = W - 148;
+        const legY = MT + 12;
+        const workLines = [];
+        if (pal <= 4) {
+          workLines.push("Kind of work");
+          workLines.push(palLbl);
+        }
+        if (sportMin > 0) {
+          workLines.push(state.activities[sportIdx]?.[1] || "Sport");
+          workLines.push(`${sportMin} min`);
+        }
 
         wrap.innerHTML = `<svg id="gg-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="${W / 2}" y="16" text-anchor="middle" font-size="13" font-weight="700" fill="var(--text)">${esc(chartTitle)}</text>
-          ${yTicks.map((yv) => `<line x1="${ML}" y1="${sy(yv).toFixed(1)}" x2="${W - MR}" y2="${sy(yv).toFixed(1)}" stroke="currentColor" opacity="0.14"/>
-            <text x="${ML - 6}" y="${(sy(yv) + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--text)">${yv} kg</text>`).join("")}
-          ${xTicks.map((xv) => `<line x1="${sx(xv).toFixed(1)}" y1="${MT}" x2="${sx(xv).toFixed(1)}" y2="${H - MB}" stroke="currentColor" opacity="0.14"/>
-            <text x="${sx(xv).toFixed(1)}" y="${H - MB + 13}" text-anchor="middle" font-size="10" fill="var(--text)">${xv}</text>`).join("")}
-          <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-          <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-          <line x1="${ML}" y1="${sy(sim.targetWeightKg).toFixed(1)}" x2="${W - MR}" y2="${sy(sim.targetWeightKg).toFixed(1)}" stroke="#22c55e" stroke-dasharray="5,4" stroke-width="1.5"/>
-          <polyline fill="none" stroke="#0000ff" stroke-width="2.2" points="${toPoly(sim.points1)}"/>
-          <polyline fill="none" stroke="#ff0000" stroke-width="2.2" points="${toPoly(sim.points2)}"/>
-          <rect x="${W - MR - 185}" y="${MT + 4}" width="180" height="36" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.8" />
-          <line x1="${W - MR - 177}" y1="${MT + 15}" x2="${W - MR - 157}" y2="${MT + 15}" stroke="#0000ff" stroke-width="2.2"/>
-          <text x="${W - MR - 152}" y="${MT + 19}" font-size="10.5" fill="var(--text)">${d1} Kcal (${sim.weeks1.toFixed(1)} wks)</text>
-          <line x1="${W - MR - 177}" y1="${MT + 30}" x2="${W - MR - 157}" y2="${MT + 30}" stroke="#ff0000" stroke-width="2.2"/>
-          <text x="${W - MR - 152}" y="${MT + 34}" font-size="10.5" fill="var(--text)">${d2} Kcal (${sim.weeks2.toFixed(1)} wks)</text>
-          <text x="${ML}" y="${H - 6}" font-size="10" fill="var(--text)">Kind of work: ${esc(palLbl)}${esc(sportLbl)}</text>
-          <text x="${W - MR}" y="${H - 6}" text-anchor="end" font-size="10" fill="var(--text)">Weeks (0..${Math.ceil(maxWks)})</text>
+          <text x="${W / 2}" y="20" text-anchor="middle" font-size="15" font-weight="700" fill="var(--text)">${esc(chartTitle)}</text>
+          <text x="${ML + 6}" y="${MT - 10}" font-size="12" fill="var(--text)">kg</text>
+          <line x1="${ML}" y1="${MT - 6}" x2="${ML}" y2="${H - MB + 6}" stroke="var(--text)" stroke-width="1.2"/>
+          <line x1="${ML - 16}" y1="${H - MB}" x2="${W - 8}" y2="${H - MB}" stroke="var(--text)" stroke-width="1.2"/>
+          ${yTicksHtml}
+          ${xTicksHtml}
+          <text x="${W - 10}" y="${H - 5}" text-anchor="end" font-size="12" fill="var(--text)">Weeks</text>
+          <polyline fill="none" stroke="#0000ff" stroke-width="2" points="${toPoly(sim.points1)}"/>
+          <polyline fill="none" stroke="#ff0000" stroke-width="2" points="${toPoly(sim.points2)}"/>
+          <rect x="${legX}" y="${legY - 8}" width="9" height="9" fill="#0000ff"/>
+          <text x="${legX + 14}" y="${legY}" font-size="13" fill="#0000ff">${Math.round(d1)} Kcal</text>
+          <circle cx="${legX + 4.5}" cy="${legY + 12.5}" r="4.5" fill="#ff0000"/>
+          <text x="${legX + 14}" y="${legY + 17}" font-size="13" fill="#ff0000">${Math.round(d2)} Kcal</text>
+          ${workLines.map((ln, idx) => `<text x="${legX}" y="${legY + 38 + idx * 14}" font-size="11" fill="var(--text)">${esc(ln)}</text>`).join("")}
         </svg>`;
       };
 
@@ -2014,13 +2331,31 @@ function openWeightDiagramModal(baseProfile, isGain) {
       });
       bd.querySelectorAll('input[name="gg-pal"]').forEach((r) => { r.onchange = redraw; });
       bd.querySelector("#gg-clip").onclick = async () => {
-        await copySvgToWhiteClipboard(bd.querySelector("#gg-svg-canvas"), lastSummary);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+          return;
+        }
+        const ok = await copySvgToWhiteClipboard(svg, lastSummary);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Failed to copy diagram to clipboard.",
+        });
       };
-      bd.querySelector("#gg-print").onclick = () => window.print();
+      bd.querySelector("#gg-print").onclick = () => {
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        printIsolatedHtml(`<div class="print-row">${serializeLightSvg(svg)}</div>`);
+      };
       bd.querySelector("#gg-close").onclick = closeModal;
       redraw();
     },
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -2035,13 +2370,18 @@ const DEFAULT_OPT_ACTIVITIES = [
 ];
 
 export function openEnergyModal(onApplyTarget) {
+  if (!state.loaded) return;
   const ep = state.energyProfile;
   const palNames = ["very light", "light", "medium", "heavy", "very heavy"];
   const uLbl = `${unitEnergyLabel()}/day`;
   const actOpts = (slotIdx, selectedIdx) => {
     const [defRate, defLbl] = DEFAULT_OPT_ACTIVITIES[slotIdx];
-    const head = `<option value="-1" ${selectedIdx < 0 ? "selected" : ""}>[${defRate}] ${esc(defLbl)}</option>`;
-    return head + state.activities.map((a, idx) => `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>[${a[0]}] ${esc(a[1])}</option>`).join("");
+    const opt = (a, idx) => `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>[${a[0]}] ${esc(a[1])}</option>`;
+    const occ = state.activities.slice(0, 31).map((a, idx) => opt(a, idx)).join("");
+    const spr = state.activities.slice(31).map((a, idx) => opt(a, idx + 31)).join("");
+    return `<option value="-1" ${selectedIdx < 0 ? "selected" : ""}>[${defRate}] ${esc(defLbl)}</option>`
+      + (occ ? `<optgroup label="Activities (kJ/(kg*h))">${occ}</optgroup>` : "")
+      + (spr ? `<optgroup label="Sport">${spr}</optgroup>` : "");
   };
 
   showModal({
@@ -2079,26 +2419,24 @@ export function openEnergyModal(onApplyTarget) {
 
           <fieldset class="dlg-groupbox">
             <legend>Result</legend>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:11.5px">
-              <div><div style="color:var(--muted)">Basal</div><b id="en-bmr">—</b></div>
-              <div><div style="color:var(--muted)">Additional</div><b id="en-act">—</b></div>
-              <div><div style="color:var(--muted)">Sum</div><b id="en-tot" style="color:var(--accent)">—</b></div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11.5px;margin-top:4px;align-items:start">
-              <div>
-                <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px">
+            <div class="en-result-grid">
+              <div><div style="color:var(--muted)">Basal</div><b class="en-val-badge" id="en-bmr">—</b></div>
+              <div><div style="color:var(--muted)">Additional</div><b class="en-val-badge" id="en-act">—</b></div>
+              <div><div style="color:var(--muted)">Sum</div><b class="en-val-badge" id="en-tot">—</b></div>
+              <div style="grid-column:1 / 3">
+                <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px;margin-bottom:6px">
                   <span id="en-bmi-range" style="color:var(--muted);white-space:nowrap">BMI (19- 24)</span>
                   <b class="en-bmi-badge" id="en-bmi">—</b>
                 </div>
-                <div class="bmi-track" style="margin-top:4px"><div class="bmi-marker" id="en-bmi-mk"></div></div>
+                <div class="bmi-track" id="en-bmi-track"><div class="bmi-marker" id="en-bmi-mk"></div></div>
               </div>
-              <div>
+              <div class="dlg-col" style="gap:2px">
                 <div style="color:var(--muted)">Recommended:</div>
                 <div style="font-size:10.5px;color:var(--muted)" id="en-bmi-rec">(BMI = 21.0)</div>
-                <b id="en-rec">—</b>
+                <b class="en-val-badge" id="en-rec" style="margin-top:2px">—</b>
               </div>
             </div>
-            <div class="flex-row" style="justify-content:space-between;margin-top:4px">
+            <div class="flex-row" style="justify-content:space-between;margin-top:6px">
               <button type="button" id="en-loss-btn" style="flex:1">Weight reduction diagram</button>
               <button type="button" id="en-gain-btn" style="flex:1">Weight gain diagram</button>
             </div>
@@ -2126,26 +2464,18 @@ export function openEnergyModal(onApplyTarget) {
         </fieldset>
       </div>`,
     buttons: [
-      { label: "Reset", left: true, onClick: (bd) => {
+      { id: "en-reset-btn", label: "Reset", left: true, onClick: (bd) => {
         openMessageModal({
           title: "Confirm",
           message: "The modified energy costs will be deleted?",
           buttons: [
             { label: "No" },
             { label: "Yes", primary: true, onClick: () => {
-              Object.assign(ep, {
-                name: "", sex: "w", age: 15, heightCm: 120, weightKg: 30, palIndex: 99,
-                activityChoices: [-1, -1, -1, -1, -1, -1, -1],
-                activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
-              });
-              bd.querySelector("#en-name").value = "";
-              bd.querySelector("#en-age").value = "15";
-              bd.querySelector("#en-h").value = "120";
-              bd.querySelector("#en-w").value = "30";
-              bd.querySelector('input[name="en-sex"][value="w"]').checked = true;
               bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
               bd.querySelectorAll(".en-act-sel").forEach((sel) => { sel.value = "-1"; });
-              bd.querySelectorAll(".en-act-min").forEach((inp, idx) => { inp.value = String(ep.activityMinutes[idx]); });
+              ep.activityRates = [0, 2, ...DEFAULT_OPT_ACTIVITIES.map(([r]) => r)];
+              const defMins = [420, 1020, 0, 0, 0, 0, 0, 0, 0];
+              bd.querySelectorAll(".en-act-min").forEach((inp, idx) => { inp.value = String(defMins[idx]); });
               bd.dispatchEvent(new CustomEvent("en-recalc"));
             }},
           ],
@@ -2182,42 +2512,73 @@ export function openEnergyModal(onApplyTarget) {
           }
         }
         const fVal = (k, j) => `${roundHalfEven(state.kcal ? k : j)} ${uLbl}`;
+        const normW = ep.heightCm - 100;
+        const diffW = ep.weightKg - normW;
+        const pctDiff = normW > 0 ? Math.round((Math.abs(diffW) * 100) / normW) : 0;
+        const dirLbl = diffW < 0 ? "% below" : "% over";
+        const midBmiVal = formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1);
+        const sexNoun = ep.sex === "m" ? "year old man" : "year old woman";
         rtf.push(`\\par\\par\\f0\\fs26\\b Result\\b0\\fs24 \\par\\par `);
         rtf.push(`Basal metabolic rate: \\tab ${fVal(res.bmrKcal, res.bmrKj)}\\par `);
         rtf.push(`Additional (activity): \\tab ${fVal(res.activityKcal, res.activityKj)}\\par `);
         rtf.push(`Sum (Total requirement): \\tab ${fVal(res.totalKcal, res.totalKj)}\\par `);
-        rtf.push(`Recommended (Opt. BMI ${formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1)}, ${formatNative(res.idealWeightKg, 1)} kg): \\tab ${fVal(res.recommendedKcal, res.recommendedKj)}\\par\\pard\\par }`);
+        rtf.push(`Recommended (Opt. BMI ${midBmiVal}, ${formatNative(res.idealWeightKg, 1)} kg): \\tab ${fVal(res.recommendedKcal, res.recommendedKj)}\\par\\par `);
+        rtf.push(`\\f0\\fs26\\b Comment to your body weight and energy requirement\\b0\\fs24\\par\\par `);
+        rtf.push(`With ${ep.weightKg} kg you are ${pctDiff}${dirLbl} your normal weight of ${roundHalfEven(normW)} kg. `);
+        rtf.push(`Normal weight is calculated as height minus 100. A better indicator for overweight is the BMI (body mass index) which is ${formatNative(res.bmi, 1)}. `);
+        rtf.push(`The BMI is calculated as weight/(height*height). The optimum BMI is age dependent and would be ${midBmiVal} (${formatNative(res.idealWeightKg, 1)} kg). `);
+        rtf.push(`In general a value below 18.5 is regarded as underweight, a value above 25 as overweight and a value above 30 as obesity. More important for the assessment of overweight is the distribution of body fat. The negative effect of overweight is mainly due to fat depots at the belly. Elsewhere fat depots are not so important.\\par\\par `);
+        rtf.push(`As ${ep.age} ${sexNoun}, you have approximately an energy requirement of ${fVal(res.totalKcal, res.totalKj)}. `);
+        rtf.push(`For the optimum BMI the recommended energy intake would be approx. ${fVal(res.recommendedKcal, res.recommendedKj)}.\\pard\\par }`);
         await openRawRtf(rtf.join(""));
       }},
       { label: "Help", onClick: () => openHelpModal("contents", 3) },
       { label: "Close", primary: true, onClick: closeModal },
     ],
     onMount: (bd) => {
-      const recalc = async () => {
-        ep.name = bd.querySelector("#en-name").value;
-        ep.sex = bd.querySelector('input[name="en-sex"]:checked')?.value || "w";
-        ep.age = Math.max(15, Math.min(99, parseInt(bd.querySelector("#en-age").value || "15", 10)));
-        ep.heightCm = Math.max(120, Math.min(250, parseNativeFloat(bd.querySelector("#en-h").value || "120")));
-        ep.weightKg = Math.max(30, Math.min(500, parseNativeFloat(bd.querySelector("#en-w").value || "30")));
+      const beforeJson = JSON.stringify(ep);
+      const safeNum = (raw, fallback, min, max, isInt = false) => {
+        const n = parseNativeFloat(raw);
+        const base = Number.isFinite(fallback) ? fallback : min;
+        const v = Number.isFinite(n) ? (isInt ? Math.trunc(n) : n) : base;
+        return Math.max(min, Math.min(max, v));
+      };
+      const recalc = async (isUserEdit = false) => {
         const palChecked = bd.querySelector('input[name="en-pal"]:checked');
-        ep.palIndex = palChecked ? parseInt(palChecked.value, 10) : 99;
-        ep.activityChoices = Array.from(bd.querySelectorAll(".en-act-sel")).map((s) => parseInt(s.value ?? "-1", 10));
-        ep.activityRates = [
-          0,
-          2,
-          ...ep.activityChoices.map((ci, j) => (ci >= 0 && state.activities[ci]) ? state.activities[ci][0] : DEFAULT_OPT_ACTIVITIES[j][0]),
-        ];
-        ep.activityMinutes = Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => Math.max(0, Math.min(1440, parseNativeFloat(inp.value) || 0)));
+        const choices = Array.from(bd.querySelectorAll(".en-act-sel")).map((s) => parseInt(s.value ?? "-1", 10));
+        const next = {
+          name: bd.querySelector("#en-name").value,
+          sex: bd.querySelector('input[name="en-sex"]:checked')?.value || "w",
+          age: safeNum(bd.querySelector("#en-age").value, ep.age, 15, 99, true),
+          heightCm: safeNum(bd.querySelector("#en-h").value, ep.heightCm, 120, 250),
+          weightKg: safeNum(bd.querySelector("#en-w").value, ep.weightKg, 30, 500),
+          palIndex: palChecked ? parseInt(palChecked.value, 10) : 99,
+          activityChoices: choices,
+          activityRates: [
+            0,
+            2,
+            ...choices.map((ci, j) => (ci >= 0 && state.activities[ci])
+              ? state.activities[ci][0]
+              : (Number.isFinite(ep.activityRates?.[j + 2]) ? ep.activityRates[j + 2] : DEFAULT_OPT_ACTIVITIES[j][0])),
+          ],
+          activityMinutes: Array.from(bd.querySelectorAll(".en-act-min")).map((inp) => safeNum(inp.value, 0, 0, 1440, true)),
+        };
 
         for (let r = 0; r < 9; r++) {
-          const kjDay = (ep.activityMinutes[r] / 60.0) * (ep.activityRates[r] || 0) * ep.weightKg;
+          const kjDay = (next.activityMinutes[r] / 60.0) * (next.activityRates[r] || 0) * next.weightKg;
           const disp = state.kcal ? kjDay / 4.184 : kjDay;
           bd.querySelector(`#en-ak-${r}`).textContent = String(roundHalfEven(disp));
         }
 
-        savePrefs();
-        const res = await invoke("compute_energy_req", { input: ep });
-        state.targetEnergyKcal = res.recommendedKj > 0 ? (res.recommendedKj / 4.184) : res.recommendedKcal;
+        if (isUserEdit) {
+          Object.assign(ep, next);
+          if (JSON.stringify(ep) !== beforeJson) state.dirty = true;
+          savePrefs();
+        }
+        const res = await invoke("compute_energy_req", { input: next });
+        if (isUserEdit) {
+          state.targetEnergyKcal = res.recommendedKj > 0 ? (res.recommendedKj / 4.184) : res.recommendedKcal;
+        }
         const fmtVal = (kcal, kj) => `${roundHalfEven(state.kcal ? kcal : kj)} ${uLbl}`;
         bd.querySelector("#en-bmr").textContent = fmtVal(res.bmrKcal, res.bmrKj);
         bd.querySelector("#en-act").textContent = fmtVal(res.activityKcal, res.activityKj);
@@ -2227,37 +2588,70 @@ export function openEnergyModal(onApplyTarget) {
         const midBmi = formatNative((res.bmiOptLow + res.bmiOptHigh) / 2, 1);
         bd.querySelector("#en-bmi-rec").textContent = `(BMI = ${midBmi})`;
         bd.querySelector("#en-rec").textContent = fmtVal(res.recommendedKcal, res.recommendedKj);
-        const pct = Math.max(2, Math.min(98, ((res.bmi - 14) / 24) * 100));
-        bd.querySelector("#en-bmi-mk").style.left = `${pct}%`;
+        // Native TEnergy__DrawSign (0x5733e4): 160x20px Red | Green | Red mapped to BMI 10..50
+        const lowPct = Math.max(0, Math.min(100, ((res.bmiOptLow - 10) / 40) * 100));
+        const highPct = Math.max(lowPct, Math.min(100, ((res.bmiOptHigh - 10) / 40) * 100));
+        bd.querySelector("#en-bmi-track").style.background =
+          `linear-gradient(90deg, #ff0000 0%, #ff0000 ${lowPct.toFixed(2)}%, #00ff00 ${lowPct.toFixed(2)}%, #00ff00 ${highPct.toFixed(2)}%, #ff0000 ${highPct.toFixed(2)}%, #ff0000 100%)`;
+        const pct = Math.max(1, Math.min(99, ((res.bmi - 10) / 40) * 100));
+        bd.querySelector("#en-bmi-mk").style.left = `${pct.toFixed(2)}%`;
       };
 
-      bd.addEventListener("en-recalc", recalc);
-      ["#en-name", "#en-age", "#en-h", "#en-w"].forEach((s) => { bd.querySelector(s).oninput = recalc; });
-      bd.querySelectorAll('input[name="en-sex"], .en-act-sel').forEach((el) => { el.onchange = recalc; });
-      // Native sehrleichtClick clears Optional 24h minutes so Kind of work & 24h activities override cleanly
-      bd.querySelectorAll('input[name="en-pal"]').forEach((el) => {
-        el.onchange = () => {
-          bd.querySelectorAll(".en-act-min").forEach((inp) => { inp.value = "0"; });
-          recalc();
+      bd.addEventListener("en-recalc", () => recalc(true));
+      ["#en-name", "#en-age", "#en-h", "#en-w"].forEach((s) => { bd.querySelector(s).oninput = () => recalc(true); });
+      bd.querySelectorAll('input[name="en-sex"]').forEach((el) => { el.onchange = () => recalc(true); });
+      bd.querySelectorAll(".en-act-sel").forEach((sel, j) => {
+        sel.onchange = () => {
+          const ci = parseInt(sel.value ?? "-1", 10);
+          if (ci < 0) ep.activityRates[j + 2] = DEFAULT_OPT_ACTIVITIES[j][0];
+          recalc(true);
         };
       });
-      // Editing optional activity minutes fills Sitting = 1440 - sumOthers (or adjusts Sleeping if Sitting edited) and clears PAL radio
+      // Native TEnergy__WertChange 1440-min balancing: when PAL != 100 or Sitting changed -> Sleeping = 1440 - sum; else Sitting = 1440 - sum
+      const balance1440 = (changedIdx) => {
+        const inputs = Array.from(bd.querySelectorAll(".en-act-min"));
+        const vals = inputs.map((inp) => safeNum(inp.value, 0, 0, Infinity, true));
+        const hasPal = !!bd.querySelector('input[name="en-pal"]:checked');
+        if (!hasPal && changedIdx !== 1) {
+          const sumOther = vals.reduce((s, v, j) => (j !== 1 ? s + v : s), 0);
+          if (sumOther <= 1440) {
+            inputs[1].value = String(1440 - sumOther);
+          } else {
+            inputs[1].value = "0";
+            const excess = sumOther - 1440;
+            if (changedIdx === 0) {
+              inputs[0].value = String(Math.max(0, vals[0] - excess));
+            } else {
+              const newSleep = Math.max(0, vals[0] - excess);
+              inputs[0].value = String(newSleep);
+              const rem = excess - (vals[0] - newSleep);
+              if (rem > 0) inputs[changedIdx].value = String(Math.max(0, vals[changedIdx] - rem));
+            }
+          }
+        } else {
+          const sumNoSleep = vals.reduce((s, v, j) => (j !== 0 ? s + v : s), 0);
+          if (sumNoSleep <= 1440) {
+            inputs[0].value = String(1440 - sumNoSleep);
+          } else {
+            inputs[0].value = "0";
+            const clampIdx = hasPal && changedIdx === 0 ? 1 : changedIdx;
+            inputs[clampIdx].value = String(Math.max(0, vals[clampIdx] - (sumNoSleep - 1440)));
+          }
+        }
+      };
+      // Native sehrleichtClick clears Sitting (row 1), keeps rows 0 & 2..8 intact, and triggers WertChange (balances Sleeping)
+      bd.querySelectorAll('input[name="en-pal"]').forEach((el) => {
+        el.onchange = () => {
+          const inputs = bd.querySelectorAll(".en-act-min");
+          if (inputs[1]) inputs[1].value = "0";
+          balance1440(1);
+          recalc(true);
+        };
+      });
       bd.querySelectorAll(".en-act-min").forEach((el) => {
         el.oninput = () => {
-          const idx = parseInt(el.dataset.idx, 10);
-          const inputs = Array.from(bd.querySelectorAll(".en-act-min"));
-          if (idx !== 1) {
-            let sumOther = 0;
-            inputs.forEach((inp, j) => { if (j !== 1) sumOther += Math.max(0, parseNativeFloat(inp.value) || 0); });
-            inputs[1].value = sumOther > 0 ? String(Math.max(0, 1440 - sumOther)) : "0";
-          } else {
-            let sumNoSleep = 0;
-            inputs.forEach((inp, j) => { if (j !== 0) sumNoSleep += Math.max(0, parseNativeFloat(inp.value) || 0); });
-            inputs[0].value = sumNoSleep > 0 ? String(Math.max(0, 1440 - sumNoSleep)) : "0";
-          }
-          const anyMin = inputs.some((inp) => (parseNativeFloat(inp.value) || 0) > 0);
-          if (anyMin) bd.querySelectorAll('input[name="en-pal"]').forEach((r) => { r.checked = false; });
-          recalc();
+          balance1440(parseInt(el.dataset.idx, 10));
+          recalc(true);
         };
       });
       bd.querySelector("#en-info").onclick = () => openMessageModal({
@@ -2265,13 +2659,16 @@ export function openEnergyModal(onApplyTarget) {
         message: "very light: only sitting or staying in bed\nlight: only sitting work with less leisure activity\nmedium: partly standing or walking work\nheavy: mainly standing or walking work\nvery heavy: strenous work",
       });
       bd.querySelector("#en-loss-btn").onclick = () => {
-        if ((ep.weightKg / Math.pow(ep.heightCm / 100, 2)) < 19) {
-          openMessageModal({ title: "Notice", message: "Your BMI is already below the optimum range." });
+        const bmiOptLow = ep.age < 70 ? (0.1 * ep.age + 17.0) : 24.0;
+        const bmi = ep.weightKg / Math.pow(ep.heightCm / 100, 2);
+        if (bmi <= bmiOptLow) {
+          openMessageModal({ title: "Notice", message: "The current weight is already below the optimum BMI" });
+          return;
         }
         openWeightDiagramModal(ep, false);
       };
       bd.querySelector("#en-gain-btn").onclick = () => openWeightDiagramModal(ep, true);
-      recalc();
+      recalc(false);
     },
   });
 }
@@ -2289,23 +2686,52 @@ function chartBarColor(idx) {
 
 function buildMainChartSvg(analysis) {
   const rows = (analysis?.rows || []).filter((r) => r.pctOfRec != null);
-  if (!rows.length) return { rows: [], svgHtml: "" };
+  if (!rows.length) return { rows: [], svgHtml: "", printHtml: "" };
   const W = 630;
-  const X0 = 114;
   const Y_TOP = 64;
   const PITCH = 22;
   const BAR_H = 19;
   const H = Y_TOP + rows.length * PITCH + 12;
 
+  const measureCanvas = document.createElement("canvas").getContext("2d");
+  const measureName = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 6.0;
+    measureCanvas.font = "11px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const measurePct = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 5.2;
+    measureCanvas.font = "9.5px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const ellipsizeName = (s, maxPx) => {
+    const str = String(s ?? "");
+    if (measureName(str) <= maxPx) return str;
+    let lo = 0, hi = str.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (measureName(`${str.slice(0, mid).trimEnd()}…`) <= maxPx) lo = mid;
+      else hi = mid - 1;
+    }
+    const cut = str.slice(0, lo).trimEnd();
+    return cut ? `${cut}…` : "…";
+  };
+  const pctLabels = rows.map((r) => `(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`);
+  const maxNameW = Math.max(0, ...rows.map((r) => measureName(r.name)));
+  const maxPctLblW = Math.max(0, ...pctLabels.map((s) => measurePct(s)));
+  const X0 = Math.min(165, Math.max(114, Math.ceil(maxNameW + 18)));
+  const rightReserve = Math.max(58, Math.ceil(maxPctLblW + 10));
+  const availW = W - X0 - rightReserve;
+  const maxNameArea = X0 - 18;
   const maxPct = Math.max(120, ...rows.map((r) => Math.max(0, r.pctOfRec)));
-  const availW = W - X0 - 58;
-  const pxPer100 = Math.min(200, availW / (maxPct / 100));
+  const miniX = 415;
+  const pxPer100 = Math.min(200, availW / (maxPct / 100), Math.max(40, miniX - 50 - X0));
   const sx100 = X0 + pxPer100;
+  const lightVars = (s) => s.replaceAll("var(--text)", "#000000").replaceAll("var(--card)", "#ffffff");
 
   const mp = analysis?.macroPct || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
   const macroSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
   const hasMacros = macroSum > 0;
-  const miniX = 415;
   const miniScale = 1.45;
   const macroPairs = [
     { label: "protein", rec: 12, actual: mp.protein || 0, y: 6 },
@@ -2330,23 +2756,28 @@ function buildMainChartSvg(analysis) {
       <text x="561" y="25" font-size="10.5" fill="var(--text)">actual%</text>
     </g>`;
 
-  const barsSvg = rows.map((r, i) => {
+  const renderBarRow = (r, i, y, guideRowH) => {
     const pct = Math.max(0, r.pctOfRec);
     const pctRound = roundHalfEven(pct);
-    const y = Y_TOP + i * PITCH;
     const wBar = Math.max(1, (pct / 100) * pxPer100);
     const color = chartBarColor(r.index);
     const lblTxt = `(${pctRound}%)`;
-    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
-    return `
-      <g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
-        <title>${esc(r.name)}: ${pctRound}%</title>
-        <text x="10" y="${y + 13}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
-        <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
-        <text x="${(X0 + wBar + 3).toFixed(1)}" y="${y + 10}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
-      </g>`;
-  }).join("");
+    const dispName = ellipsizeName(r.name, maxNameArea);
+    const isPrint = guideRowH != null;
+    const labelY = y + 13;
+    const pctY = y + 10;
+    const guide = isPrint
+      ? `<rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="${y}" width="2.2" height="${guideRowH}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />`
+      : "";
+    return `<g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
+      <title>${esc(r.name)}: ${pctRound}%</title>
+      <text x="10" y="${labelY}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
+      <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
+      <text x="${(X0 + wBar + 3).toFixed(1)}" y="${pctY}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
+    </g>${guide}`;
+  };
 
+  const barsSvg = rows.map((r, i) => renderBarRow(r, i, Y_TOP + i * PITCH, null)).join("");
   const guideHeight = rows.length * PITCH - (PITCH - BAR_H);
   const svgHtml = `<svg id="chart-svg-canvas" class="svg-chart chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <text x="10" y="22" font-size="14" font-weight="600" fill="var(--text)">% fulfillment of the recommended nutrient intake</text>
@@ -2356,13 +2787,27 @@ function buildMainChartSvg(analysis) {
     ${barsSvg}
     <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="${guideHeight}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />
   </svg>`;
-  return { rows, svgHtml };
+
+  const printMini = lightVars(`${miniBarsSvg}${miniLegendSvg}`);
+  const printHeader = `<div class="print-hdr" style="margin-bottom:0;width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} 64" width="${W}" height="64" style="display:block;width:100%;height:auto">
+    <text x="10" y="22" font-size="14" font-weight="600" fill="#000000">% fulfillment of the recommended nutrient intake</text>
+    ${printMini}
+    <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="#000000" stroke-opacity="0.7" stroke-width="1" />
+    <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="#000000">(100 %)</text>
+    <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="2" fill="#ffffff" stroke="#000000" stroke-opacity="0.75" stroke-width="0.9" />
+  </svg></div>`;
+  const printRows = rows.map((r, i) => {
+    const guideRowH = i === rows.length - 1 ? BAR_H : PITCH;
+    return `<div class="print-row" style="width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} ${PITCH}" width="${W}" height="${PITCH}" style="display:block;width:100%;height:auto">${lightVars(renderBarRow(r, i, 0, guideRowH))}</svg></div>`;
+  }).join("");
+  const printHtml = `${printHeader}${printRows}`;
+  return { rows, svgHtml, printHtml };
 }
 
 // 9. TGrafikForm (Diagram Ctrl+G — 627x416 native HORIZONTAL bar chart + mini macro chart + Help/Clipboard/Print/Close)
 export function openChartModal() {
   const analysis = state.workspaceResult?.analysis;
-  const { rows, svgHtml } = buildMainChartSvg(analysis);
+  const { rows, svgHtml, printHtml } = buildMainChartSvg(analysis);
   const chartHtml = rows.length
     ? `<div class="chart-scroll-box">${svgHtml}</div>`
     : `<div style="padding:24px;text-align:center;color:var(--muted)">No recommendation values for selected nutrients.</div>`;
@@ -2374,13 +2819,29 @@ export function openChartModal() {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 6) },
       { label: "Clipboard", onClick: async (bd) => {
+        const svg = bd.querySelector("#chart-svg-canvas");
+        if (!svg || !rows.length) {
+          openMessageModal({ title: "Clipboard", message: "No chart data to copy." });
+          return;
+        }
         const txt = rows.map((r) => `${r.name}\t(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`).join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#chart-svg-canvas"), txt);
+        const ok = await copySvgToWhiteClipboard(svg, txt);
+        if (!ok) {
+          openMessageModal({ title: "Clipboard", message: "Failed to copy diagram to clipboard." });
+          return;
+        }
         openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
       }},
-      { label: "Print", onClick: () => window.print() },
+      { label: "Print", onClick: () => {
+        if (!printHtml) {
+          openMessageModal({ title: "Print", message: "No chart data to print." });
+          return;
+        }
+        printIsolatedHtml(printHtml);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -2717,78 +3178,171 @@ export async function openRecommendationsModal(onSave) {
 }
 
 export async function openDeficitModal() {
-  const list = await invoke("get_deficit_foods", {
-    rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
-    recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
-    use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
-  });
-  if (!list.length) {
-    openMessageModal({ title: "Foods for deficit supply", message: "No nutrient deficits (< 100%) with matching deficit-supply entries." });
+  if (!state.loaded) return;
+  let customDeficitMap = null;
+  try {
+    const raw = JSON.parse(localStorage.getItem("nsm1_deficit_foods") || "null");
+    if (raw && typeof raw === "object") {
+      const entries = Object.entries(raw)
+        .map(([k, arr]) => [k, Array.isArray(arr) ? arr.map((x) => String(x?.code || x || "").trim()).filter(Boolean) : []])
+        .filter(([, arr]) => arr.length > 0);
+      if (entries.length) customDeficitMap = Object.fromEntries(entries);
+    }
+  } catch {}
+  let report;
+  try {
+    report = await invoke("get_deficit_foods", {
+      rows: state.rows, displayIndices: state.displayIndices, recFile: state.recFile,
+      recGroupIndex: state.recGroupIndex, kcal: state.kcal, days: state.days,
+      use123058: state.use123058, targetEnergyKcal: state.targetEnergyKcal,
+      customDeficitMap,
+    });
+  } catch (err) {
+    openMessageModal({ title: "Foods for deficit supply", message: String(err) });
     return;
   }
+  if (!report?.hasDeckung) return;
+  const groups = Array.isArray(report?.groups) ? report.groups : [];
+  const eUnit = unitEnergyLabel();
   const rtf = [
     `${RTF_A4_PREAMBLE}\\pard\\f0\\fs30\\b With the following foods you can fullfill the deficits\\b0\\fs24\\par\\par `,
   ];
-  for (const d of list) {
-    rtf.push(`\\b Deficit in ${escRtf(d.nutrientName)} (${roundHalfEven(d.pctOfRec)}%)\\b0\\par `);
-    rtf.push(`\\tqr\\tx6200 Food\\tab ${escRtf(d.unit)}/100g\\par\\pard `);
-    for (const f of d.foods) {
-      rtf.push(`${escRtf(f.name)}\\tab ${formatNative(f.amountPer100g, 1)} ${escRtf(d.unit)}\\par `);
+  for (const d of groups) {
+    const rec = Number(d.recommended);
+    const deficit = Number(d.deficit);
+    const foods = (d.foods || []).filter((f) => Number.isFinite(Number(f.amountPer100g)) && Number(f.amountPer100g) > 0);
+    if (!(rec > 0 && deficit > 0 && foods.length)) continue;
+    rtf.push(`\\i Deficit in ${escRtf(d.nutrientName)}: ${formatNative(deficit, 1)} ${escRtf(d.unit)}   Recommended: ${formatNative(rec, 1)} ${escRtf(d.unit)}/day\\i0\\par\\par\\tqdec\\tx4000\\tqdec\\tx5500 `);
+    for (const f of foods) {
+      const per100 = Number(f.amountPer100g);
+      const rawGrams = (deficit / per100) * 100;
+      const dispGrams = roundHalfEven(rawGrams);
+      const dispEnergy = (Number(f.energyPer100g || 0) * rawGrams) / 100;
+      rtf.push(`${escRtf(f.name)}\\tab ${dispGrams} g\\tab ${formatNative(dispEnergy, 1)} ${escRtf(eUnit)}\\par `);
     }
-    rtf.push("\\par ");
+    rtf.push("\\pard\\par ");
   }
   rtf.push("}");
   await openRawRtf(rtf.join(""));
 }
 
 export async function openFoodGroupsModal() {
-  const idxs = state.displayIndices.filter((ni) => state.meta[ni]?.name?.trim());
-  const rows = await invoke("get_food_group_distribution", {
-    rows: state.rows, displayIndices: idxs, kcal: state.kcal,
-  });
-  if (!rows.length) {
-    openMessageModal({ title: "Food group distribution (%)", message: "The current food record has no foods to evaluate." });
+  if (!state.loaded) return;
+  const hasName = (ni) => state.meta?.[ni]?.name?.trim();
+  const primary = (state.displayIndices || []).filter(hasName);
+  const idxs = primary.length ? primary : DEFAULT_DISPLAY_INDICES.filter(hasName);
+  if (!idxs.length) return;
+  let report;
+  try {
+    report = await invoke("get_food_group_distribution", {
+      rows: state.rows, displayIndices: idxs, kcal: state.kcal, days: state.days,
+    });
+  } catch (err) {
+    openMessageModal({ title: "Food group distribution (%)", message: String(err) });
     return;
   }
+  if (!report?.hasEnergy) return;
+  const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
+  const fmtUnit = (u) => {
+    const s = String(u || "");
+    return s.length === 1 ? ` ${s}` : s;
+  };
   const tsv = [
     "Distribution of the foods to the food groups",
     "",
-    ["", "Amount", ...idxs.map((ni) => state.meta[ni]?.short_name || "")].join("\t"),
+    ["", " Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
     "",
   ];
-  for (const r of rows) {
-    tsv.push(r.groupLabel);
-    tsv.push([`Sum of this food group:`, `${Math.round(r.totalGrams)} g`, ...r.pctValues.map((p) => `${formatNative(p, 1)} %`)].join("\t"));
+  for (const grp of report.groups || []) {
+    tsv.push(grp.groupLabel);
+    tsv.push("");
+    for (const sg of grp.subgroups || []) {
+      tsv.push([sg.subLabel, `${String(roundHalfUp(Math.fround(Number(sg.totalGrams)))).padStart(4, " ")} g  `, ...(sg.pctValues || []).map(fmtDistPct)].join("\t"));
+    }
+    if (grp.hasSum) {
+      tsv.push("");
+      tsv.push(["Sum of this food group:", "", ...(grp.pctValues || []).map(fmtDistPct)].join("\t"));
+      tsv.push("");
+    }
+  }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("Single nutrients of the food record: ");
+  tsv.push("");
+  tsv.push(["Food", "Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"));
+  tsv.push(["", " g", ...idxs.map((ni) => fmtUnit(ni === 0 ? unitEnergyLabel() : state.meta?.[ni]?.unit || ""))].join("\t"));
+  for (const blk of report.mealBlocks || []) {
+    const hs = (blk.headings || []).filter(Boolean);
+    if (hs.length) {
+      for (const h of hs) tsv.push(h);
+      tsv.push("");
+    }
+    for (const it of blk.items || []) {
+      const amt = Math.abs(it.grams - Math.round(it.grams)) < 1e-4 ? String(Math.round(it.grams)) : fmtHalfUp(it.grams, 1);
+      tsv.push([it.name, amt, ...(it.values || []).map((v) => v == null ? "" : fmtHalfUp(v, 1))].join("\t"));
+    }
+    tsv.push("");
+    tsv.push(["Sum for this meal: ", "", ...(blk.sumValues || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
+    tsv.push(["", "", ...(blk.pctValues || []).map((p, i) => blk.hasPctDen?.[i] ? `${fmtHalfUp(p, 1)}%` : " 0%")].join("\t"));
     tsv.push("");
   }
+  if (tsv[tsv.length - 1] !== "") tsv.push("");
+  tsv.push("");
+  tsv.push(["Sum: ", "", ...(report.totalDaily || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 
-export function openAdjustEnergyModal() {
-  const curE = state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+export async function openAdjustEnergyModal() {
+  if (!state.loaded) return;
+  const cachedEnergyRow = (state.displayMode === "TA" || state.displayMode === "AN")
+    ? state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)
+    : null;
+  let curE = cachedEnergyRow?.amount || 0;
+  if (!cachedEnergyRow) {
+    try {
+      const taWs = await invoke("compute_workspace", {
+        rows: state.rows,
+        activeRow: state.activeCell.row,
+        displayIndices: [0],
+        recFile: state.recFile,
+        recGroupIndex: state.recGroupIndex,
+        kcal: state.kcal,
+        days: state.days,
+        use123058: state.use123058,
+        targetEnergyKcal: state.targetEnergyKcal,
+        displayMode: "TA",
+      });
+      curE = taWs?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+    } catch (err) {
+      openMessageModal({ title: "Adjusting of energy", message: String(err) });
+      return;
+    }
+  }
   if (curE <= 0) {
     openMessageModal({ title: "Adjusting of energy", message: "The current food record has no energy to scale." });
     return;
   }
+  const curDisp = Number(Math.fround(curE).toPrecision(5));
   openInputBoxModal({
     title: "Adjusting of energy",
-    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${roundHalfEven(curE)}):`,
+    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${curDisp}):`,
     type: "text",
-    value: String(roundHalfEven(curE)),
+    value: String(curDisp),
     onOk: (val) => {
       const target = parseNativeFloat(val);
-      if (target > 0) {
-        const factor = target / curE;
-        commitMutation((s) => {
-          s.rows.forEach((r) => {
-            if (r.kind === "food") {
-              r.grams = roundHalfEven(r.grams * factor);
-              r.gramsText = null;
-              r.portion = "";
-            }
-          });
-        });
+      if (!Number.isFinite(target) || target <= 0) {
+        openMessageModal({ title: "Adjusting of energy", message: "Please enter a positive energy value." });
+        return;
       }
+      const factor = target / curE;
+      commitMutation((s) => {
+        s.rows.forEach((r) => {
+          if (r.kind === "food" && (Number(r.grams) || 0) !== 0) {
+            r.grams = roundHalfEven(r.grams * factor);
+            r.gramsText = null;
+            r.portion = "";
+          }
+        });
+      });
     },
   });
 }
