@@ -706,6 +706,60 @@ pub fn parse_diet_epl_grid(
     Ok((rows, footer_lines))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfqPrintLine {
+    pub kind: String, // "heading" | "food" | "empty"
+    pub text: String,
+    pub portion_g: f32,
+}
+
+pub fn parse_foodfreq_print_lines(
+    path: &Path,
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+) -> Result<Vec<FfqPrintLine>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+    let text = decode_cp1252(&raw);
+    let all_lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    // Native TMain__Ausdrucken1Click @ 0x5640bc-0x56410c:
+    // Readln(F, s) at bottom of repeat..until -> stops as soon as next Readln hits EOF or starts with 'a'.
+    for i in 0..all_lines.len().saturating_sub(1) {
+        let line = all_lines[i];
+        let cols: Vec<&str> = line.split('\t').collect();
+        let col0 = cols.first().copied().unwrap_or("");
+        let col1 = cols.get(1).copied().unwrap_or("");
+        let col2 = cols.get(2).copied().unwrap_or("");
+        let col3 = cols.get(3).copied().unwrap_or("");
+        if col2.is_empty() {
+            out.push(FfqPrintLine { kind: "empty".into(), text: String::new(), portion_g: 0.0 });
+        } else if col0 == "0" && !col1.trim().is_empty() {
+            let portion_g = foods_by_code
+                .get(col1.trim())
+                .map(|&idx| foods[idx].default_portion_g)
+                .unwrap_or(0.0);
+            let label = if !col3.is_empty() { col3 } else { col2 };
+            out.push(FfqPrintLine {
+                kind: "food".into(),
+                text: label.to_string(),
+                portion_g,
+            });
+        } else {
+            out.push(FfqPrintLine {
+                kind: "heading".into(),
+                text: col2.to_string(),
+                portion_g: 0.0,
+            });
+        }
+        let next = all_lines[i + 1];
+        if next.starts_with('a') {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 fn format_epl_grams(g: f32) -> String {
     if (g - g.round()).abs() < 1e-4 {
         format!("{}", g.round() as i64)
@@ -1804,6 +1858,112 @@ pub fn compute_single_nutrients_report(
     flush(&mut blocks, &mut headings, &mut items, &mut meal_sums);
 
     (blocks, total_daily)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NutrientSortBar {
+    pub label: String,
+    pub sublabel: String,
+    pub amount: f32,
+    pub pct_of_total: f32,
+}
+
+pub fn compute_nutrient_sorting(
+    foods: &[FoodRecord],
+    by_code: &HashMap<String, usize>,
+    recipes: &HashMap<String, RecipeEntry>,
+    groups: &[(String, String)],
+    rows: &[GridRow],
+    nutrient_index: usize,
+    by_group: bool,
+    kcal: bool,
+    days: u32,
+) -> Vec<NutrientSortBar> {
+    let items: Vec<DietItem> = rows
+        .iter()
+        .filter(|r| r.kind == GridRowKind::Food && !r.code.trim().is_empty() && r.grams > 0.0)
+        .map(|r| DietItem {
+            meal: r.meal.clone(),
+            grams: r.grams,
+            code: r.code.clone(),
+            name: r.name.clone(),
+        })
+        .collect();
+    let unrolled = unroll_recipe_items(&items, recipes);
+    let d = days.max(1) as f32;
+    let mut entries: Vec<(NutrientSortBar, usize)> = Vec::new();
+    let mut idx_map: HashMap<String, usize> = HashMap::new();
+
+    for it in unrolled {
+        let code = it.code.trim();
+        if code.starts_with('_') || code.starts_with('X') || code.starts_with('Y') {
+            continue;
+        }
+        let Some(&food_idx) = by_code.get(code) else {
+            continue;
+        };
+        let raw = *foods[food_idx].nutrients.get(nutrient_index).unwrap_or(&-1.0);
+        if raw < 0.0 {
+            continue;
+        }
+        let v_f64 = if nutrient_index == 0 && kcal {
+            raw as f64 / KCAL_FACTOR as f64
+        } else {
+            raw as f64
+        };
+        let mut val = ((v_f64 / 100.0) * (it.grams as f64)) as f32;
+        if d > 1.0 {
+            val = ((val as f64) / (d as f64)) as f32;
+        }
+        let (key, label, sublabel) = if by_group {
+            let key = code.chars().take(1).collect::<String>().to_uppercase();
+            let label = groups
+                .iter()
+                .find(|(k, _)| k.starts_with(&key))
+                .map(|(_, l)| format!("({key}) {l}"))
+                .unwrap_or_else(|| key.clone());
+            (key, label, String::new())
+        } else {
+            (
+                code.to_string(),
+                foods[food_idx].name.clone(),
+                code.to_string(),
+            )
+        };
+        if let Some(&pos) = idx_map.get(&key) {
+            entries[pos].0.amount += val;
+        } else {
+            let pos = entries.len();
+            idx_map.insert(key, pos);
+            entries.push((
+                NutrientSortBar {
+                    label,
+                    sublabel,
+                    amount: val,
+                    pct_of_total: 0.0,
+                },
+                pos,
+            ));
+        }
+    }
+
+    entries.retain(|(bar, _)| bar.amount > 0.0);
+    entries.sort_by(|a, b| {
+        b.0.amount
+            .total_cmp(&a.0.amount)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    let mut total = 0.0_f32;
+    for (bar, _) in &entries {
+        total += bar.amount;
+    }
+    if total > 0.0 {
+        for (bar, _) in &mut entries {
+            bar.pct_of_total = (bar.amount / total) * 100.0;
+        }
+    }
+    entries.into_iter().map(|(bar, _)| bar).collect()
 }
 
 pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
@@ -3451,5 +3611,130 @@ mod tests {
 
         let empty = compute_food_group_distribution_detailed(&[], &by_code, &foods, &tree, &[0, 2], true);
         assert!(!empty.has_energy && empty.groups.is_empty());
+    }
+
+    #[test]
+    fn nutrient_sorting_native_parity() {
+        let mk_food = |code: &str, name: &str, raw: f32| {
+            let mut nutrients = vec![0.0_f32; NUM_NUTRIENTS];
+            nutrients[2] = raw;
+            FoodRecord {
+                code: code.into(),
+                name: name.into(),
+                nutrients,
+                default_portion_g: 100.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+            }
+        };
+        let foods = vec![
+            mk_food("B1", "Bread official", 10.0),
+            mk_food("B2", "Bread B2", 10.0),
+            mk_food("B3", "Recipe flour", 20.0),
+            mk_food("C1", "Cereal unknown", -1.0),
+            mk_food("Z1", "Z food", 10.0),
+        ];
+        let by_code: HashMap<String, usize> =
+            foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let mut recipes = HashMap::new();
+        recipes.insert(
+            "X1".to_string(),
+            RecipeEntry {
+                code: "X1".into(),
+                name: "Recipe".into(),
+                yield_grams: 100.0,
+                ingredients: vec![RecipeIngredient {
+                    grams: 50.0,
+                    code: "B3".into(),
+                    name: "Flour ingredient".into(),
+                    notes: String::new(),
+                }],
+                notes: String::new(),
+            },
+        );
+        let groups = vec![
+            ("B".to_string(), "Bread and rolls".to_string()),
+            ("Z".to_string(), "Added foods".to_string()),
+        ];
+        let food_row = |code: &str, grams: f32, name: &str| GridRow {
+            kind: GridRowKind::Food,
+            code: code.into(),
+            name: name.into(),
+            grams,
+            portion: String::new(),
+            meal: "1. BREAK".into(),
+        };
+        let rows = vec![
+            food_row("B1", -10.0, "negative"),
+            food_row("B1", 50.0, "row B1"),
+            food_row("B2", 50.0, "row B2"),
+            food_row("C1", 10.0, "unknown"),
+            food_row("X1", 50.0, "recipe row"),
+            food_row("X9", 10.0, "missing recipe"),
+            food_row("B3", 0.0, "zero"),
+            food_row("B3", 50.0, "flour row"),
+            food_row("Z1", 10.0, "z row"),
+        ];
+
+        let bars = compute_nutrient_sorting(&foods, &by_code, &recipes, &groups, &rows, 2, false, true, 1);
+        assert_eq!(bars.len(), 4);
+        assert_eq!(bars[0].sublabel, "B3");
+        assert_eq!(bars[0].label, "Recipe flour");
+        assert!((bars[0].amount - 15.0).abs() < 1e-4);
+        assert_eq!(bars[1].sublabel, "B1");
+        assert_eq!(bars[1].label, "Bread official");
+        assert!((bars[1].amount - 5.0).abs() < 1e-4);
+        assert_eq!(bars[2].sublabel, "B2");
+        assert!((bars[2].amount - 5.0).abs() < 1e-4);
+        assert_eq!(bars[3].sublabel, "Z1");
+        assert!(bars.iter().all(|b| b.sublabel != "C1" && b.sublabel != "X9"));
+        assert!((bars[0].pct_of_total - 57.69231).abs() < 0.01);
+        assert!((bars.iter().map(|b| b.pct_of_total).sum::<f32>() - 100.0).abs() < 0.01);
+
+        let group_bars = compute_nutrient_sorting(&foods, &by_code, &recipes, &groups, &rows, 2, true, true, 1);
+        assert_eq!(group_bars.len(), 2);
+        assert_eq!(group_bars[0].label, "(B) Bread and rolls");
+        assert_eq!(group_bars[0].sublabel, "");
+        assert!((group_bars[0].amount - 25.0).abs() < 1e-4);
+        assert!((group_bars[0].pct_of_total - 96.15385).abs() < 0.01);
+        assert_eq!(group_bars[1].label, "(Z) Added foods");
+        assert!((group_bars[1].amount - 1.0).abs() < 1e-4);
+
+        let half_day = compute_nutrient_sorting(&foods, &by_code, &recipes, &groups, &rows, 2, false, true, 2);
+        assert!((half_day[0].amount - 7.5).abs() < 1e-4);
+        assert!((half_day[1].amount - 2.5).abs() < 1e-4);
+        assert!((half_day[3].amount - 0.5).abs() < 1e-4);
+        assert!((half_day[0].pct_of_total - 57.69231).abs() < 0.01);
+    }
+
+    #[test]
+    fn ffq_print_lines_match_native_columns_and_skip_last() {
+        let tmp = std::env::temp_dir().join(format!("nutrisurvey_ffq_print_{}.dat", std::process::id()));
+        let sample = "\t       \tBREAKFAST\n\
+0\tB101000\tMixed sausage\tMixed sausage (30 g)\n\
+0\tV416111\tLettuce salad with dressing (R)\tLettuce salad with dressing (R) (70 g)\n\
+0\t       \tLUNCH\n\
+0\tP123456\tPotato crisps\tPotato crisps (25 g)\n";
+        fs::write(&tmp, sample.as_bytes()).unwrap();
+        let foods = vec![
+            FoodRecord { code: "B101000".into(), name: "Mixed sausage".into(), nutrients: vec![], default_portion_g: 30.0, portions: vec![], kitchen_waste: 0.0 },
+            FoodRecord { code: "V416111".into(), name: "Lettuce salad with dressing (R)".into(), nutrients: vec![], default_portion_g: 65.0, portions: vec![], kitchen_waste: 0.0 },
+            FoodRecord { code: "P123456".into(), name: "Potato crisps".into(), nutrients: vec![], default_portion_g: 25.0, portions: vec![], kitchen_waste: 0.0 },
+        ];
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let lines = parse_foodfreq_print_lines(&tmp, &by_code, &foods).unwrap();
+        let _ = fs::remove_file(&tmp);
+
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].kind, "heading");
+        assert_eq!(lines[0].text, "BREAKFAST");
+        assert_eq!(lines[1].kind, "food");
+        assert_eq!(lines[1].text, "Mixed sausage (30 g)");
+        assert!((lines[1].portion_g - 30.0).abs() < 1e-6);
+        assert_eq!(lines[2].text, "Lettuce salad with dressing (R) (70 g)");
+        assert!((lines[2].portion_g - 65.0).abs() < 1e-6);
+        assert_eq!(lines[3].kind, "heading");
+        assert_eq!(lines[3].text, "LUNCH");
+        assert!(lines.iter().all(|l| !l.text.contains("Potato crisps")));
     }
 }

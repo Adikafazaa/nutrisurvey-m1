@@ -551,7 +551,13 @@ setHeaderHandlers({
   openShoppingList: openShoppingListModal,
   openFfqStructure: () => openFfqModal("structure", syncWorkspace),
   openFfqPrint: () => openFfqModal("print", syncWorkspace),
-  openFfqEnter: () => openFfqModal("enter", syncWorkspace),
+  openFfqEnter: () => {
+    if (!state.loaded) return;
+    confirmDiscardOrSaveAs(() => openFfqModal("enter", () => {
+      populateRecGroups();
+      syncWorkspace();
+    }));
+  },
   openDietHistory: () => openDietHistoryModal(syncWorkspace),
   openFoodSearch: openFoodSearchModal,
   openModifyFoodDb: () => openModifyFoodDbModal(() => loadFolder(state.dataDir)),

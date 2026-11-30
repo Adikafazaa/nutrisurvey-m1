@@ -15,6 +15,8 @@ import {
   escRtf,
   buildNutrientResultRtf,
   copySvgToWhiteClipboard,
+  serializeLightSvg,
+  printIsolatedHtml,
   openRawRtf,
   openGeneratedTsvPublic,
 } from "./modals.js";
@@ -395,6 +397,25 @@ function openMultiDiagramModal(res, avgRows, avgMacro) {
       </svg></div>`
     : `<div style="padding:24px;text-align:center;color:var(--muted)">No recommendation values for selected nutrients.</div>`;
 
+  const printMini = `${miniBarsSvg}${miniLegendSvg}`.replaceAll("var(--text)", "#000000");
+  const printHeader = `<div class="print-hdr"><svg viewBox="0 0 ${W} 64">
+    <text x="10" y="22" font-size="13.5" font-weight="600" fill="#000000">Comparison with recommendations (${res.length} record/s)</text>
+    ${printMini}
+    <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="#000000" stroke-width="1" />
+    <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="#000000">(100 %)</text>
+  </svg></div>`;
+  const printRows = rows.map((r) => {
+    const pctRound = roundHalfEven(Math.max(0, r.pctOfRec));
+    const wBar = Math.max(1, (Math.max(0, r.pctOfRec) / 100) * pxPer100);
+    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
+    return `<div class="print-row"><svg viewBox="0 0 ${W} ${PITCH}">
+      <text x="10" y="14" font-size="11" fill="#000000">${esc(dispName)}</text>
+      <rect x="${X0}" y="1" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${maChartBarColor(r.index)}" stroke="#000000" stroke-width="0.8" />
+      <line x1="${sx100.toFixed(1)}" y1="0" x2="${sx100.toFixed(1)}" y2="${PITCH}" stroke="#000000" stroke-width="1.2" />
+      <text x="${(X0 + wBar + 3).toFixed(1)}" y="11" font-size="9.5" fill="#000000">(${pctRound}%)</text>
+    </svg></div>`;
+  }).join("");
+
   showModal({
     title: "Chart",
     width: "660px",
@@ -412,9 +433,16 @@ function openMultiDiagramModal(res, avgRows, avgMacro) {
             : "Could not copy the diagram to the clipboard.",
         });
       }},
-      { label: "Print", onClick: () => window.print() },
+      { label: "Print", onClick: () => {
+        if (!rows.length) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        printIsolatedHtml(`${printHeader}${printRows}`);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -544,33 +572,49 @@ export async function openFfqModal(mode, onLoadedPlan) {
     });
   };
   if (mode === "enter") {
-    replaceGrid(() => {
-      state.ffqMode = true;
-      state.currentFilePath = null;
-      state.footerLines = loaded.footerLines || [];
-      state.rows = padRows(loaded.rows || []);
-      state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
-      state.dirty = false;
-      onLoadedPlan?.();
+    if (!state.loaded) return;
+    // Q2=A: reset metadata sebelum load
+    state.days = 1;
+    state.recGroupIndex = 0;
+    state.targetEnergyKcal = null;
+    state.selectionRange = null;
+    state.ffqMode = true;
+    state.currentFilePath = null; // Q1=A: no disk write
+    state.footerLines = loaded.footerLines || [];
+    state.rows = padRows(loaded.rows || []);
+    const firstFoodIdx = state.rows.findIndex((r) => r.kind === "food");
+    state.activeCell = {
+      row: firstFoodIdx >= 0 ? firstFoodIdx : 0,
+      col: state.showCodeCol ? 3 : 2, // Amount column (Native L155530-531)
+    };
+    state.dirty = false;
+    onLoadedPlan?.(); // triggers populateRecGroups() + syncWorkspace() via app.js callback
+    openMessageModal({
+      title: "Information",
+      message:
+        "To enter portions please double click in the column of portions or enter p in the same column and afterwards the number of portions",
     });
     return;
   }
   if (mode === "print") {
+    // No trailing \par after 0404 instruction: 0x5642e0 (\par \pard \par\qc \b ) starts heading with 1 blank line
     const rtf = [
-      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.\\par `,
+      `${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 \\qc\\b F O O D   F R E Q U E N C Y\\b0\\par\\par \\pard \\qc Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.`,
     ];
-    for (const r of (loaded.rows || [])) {
+    for (const r of (loaded.printLines || [])) {
       if (r.kind === "empty") {
         rtf.push("\\par ");
       } else if (r.kind === "heading") {
-        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.name)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Date / Name: \\tab\\par `);
+        // Matches 0x56406d-0x5640b5: no trailing \par here (closed by the empty row right below each heading)
+        rtf.push(`\\par \\pard \\par\\qc \\b ${escRtf(r.text)} \\b0\\par\\pard\\par \\keep\\box\\brdrs\\brdrw15\\brsp20\\brdrcf1 \\brdrbtw\\brdrs\\brdrw15 \\tqr\\tx9700\\ Frequency \\tab             daily         weekly    monthly`);
       } else if (r.kind === "food") {
-        const nm = escRtf(r.name);
-        const por = r.grams > 0 ? ` (${Math.round(r.grams)} g)` : "";
-        rtf.push(`\\tqr\\tx9500\\ ${nm}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
+        // A1=Opsi A: strict 1:1 raw cols[2] from foodfreq.dat + default_portion_g from bls.dat
+        const por = r.portionG > 0 ? ` (${roundHalfEven(r.portionG)} g)` : "";
+        rtf.push(`\\tqr\\tx9500\\ ${escRtf(r.text)}${por}\\tab 1 2 3 4 5 6   1 2 3 4 5 6   1 2 3 \\par `);
       }
     }
-    rtf.push(" \\par }\\pard \\par \\pard\\par \\pard\\par ");
+    // Native 0x564119-0x564152 footer (0407, 0408, 0409) + closing
+    rtf.push("For calculation of the energy requirement we need the following data:\\line Age:            Height:            Sex:            Weight:\\line Activity (sport, occupation,..): \\par }\\pard \\par \\pard\\par \\pard\\par ");
     await openRawRtf(rtf.join(""));
     return;
   }
@@ -596,7 +640,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 13) },
       { label: "Cancel", onClick: closeModal },
-      { label: "Load into grid", onClick: () => { closeModal(); openFfqModal("enter", onLoadedPlan); } },
+      { label: "Load into grid", onClick: () => replaceGrid(() => { closeModal(); openFfqModal("enter", onLoadedPlan); }) },
       { label: "Apply to grid", primary: true, onClick: () => replaceGrid(applyToGrid) },
     ],
     onMount: (bd) => {
@@ -1965,11 +2009,28 @@ export async function openAnthroModal() {
             </div>`,
           buttons: [
             { label: "Clipboard", onClick: async (cbd) => {
+              const svg = cbd.querySelector("#ga-svg-canvas");
+              if (!svg) {
+                openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+                return;
+              }
               const txt = pts.map((p) => `${p.label}\tWt:${p.weightKg}\tHt:${p.heightCm}\t${metric.toUpperCase()}:${p[metric].toFixed(2)}`).join("\n");
-              await copySvgToWhiteClipboard(cbd.querySelector("#ga-svg-canvas"), txt);
-              openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+              const ok = await copySvgToWhiteClipboard(svg, txt);
+              openMessageModal({
+                title: "Clipboard",
+                message: ok
+                  ? "The diagram is saved in the clipboard and can be integrated in another application."
+                  : "Failed to copy diagram to clipboard.",
+              });
             }},
-            { label: "Print", onClick: () => window.print() },
+            { label: "Print", onClick: (cbd) => {
+              const svg = cbd.querySelector("#ga-svg-canvas");
+              if (!svg) {
+                openMessageModal({ title: "Print", message: "No chart data available to print." });
+                return;
+              }
+              printIsolatedHtml(`<div class="print-row">${serializeLightSvg(svg)}</div>`);
+            }},
             { label: "Close", primary: true, onClick: closeModal },
           ],
           onMount: (cbd) => {
@@ -2021,6 +2082,7 @@ export async function openAnthroModal() {
             cbd.querySelectorAll('input[name="ga-m"]').forEach((r) => { r.onchange = () => { metric = r.value; draw(); }; });
             draw();
           },
+          onClose: () => document.getElementById("ns-print-frame")?.remove(),
         });
       };
       bd.querySelector("#an-c1").onclick = () => openAnthroChart(false);

@@ -87,6 +87,19 @@ export function unitEnergyLabel() {
   return state.kcal ? "kcal" : "kJ";
 }
 
+const roundHalfUp = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
+};
+
+const fmtHalfUp = (v, dec = 1) => {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const scale = 10 ** dec;
+  const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
+  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+};
+
 function formatStatPair(stats, ni, usePortionScale = false) {
   const fmt = (raw) => {
     if (raw == null || raw < 0) return "0.0";
@@ -106,20 +119,24 @@ export function escRtf(s) {
   return String(s ?? "").replace(/\\/g, "\\\\").replace(/[{}]/g, (m) => `\\${m}`);
 }
 
+export function serializeLightSvg(svgEl) {
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  return new XMLSerializer().serializeToString(clone)
+    .replaceAll("var(--text)", "#000000")
+    .replaceAll("var(--card)", "#ffffff")
+    .replaceAll("var(--surface)", "#ffffff")
+    .replaceAll("var(--surface-sub)", "#e5e7eb")
+    .replaceAll("var(--muted)", "#374151")
+    .replaceAll("var(--border)", "#6b7280")
+    .replaceAll("currentColor", "#000000");
+}
+
 export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
   let copied = false;
   if (svgEl && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
     try {
-      const clone = svgEl.cloneNode(true);
-      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-      const rawSvg = new XMLSerializer().serializeToString(clone)
-        .replaceAll("var(--text)", "#000000")
-        .replaceAll("var(--card)", "#ffffff")
-        .replaceAll("var(--surface)", "#ffffff")
-        .replaceAll("var(--surface-sub)", "#e5e7eb")
-        .replaceAll("var(--muted)", "#374151")
-        .replaceAll("var(--border)", "#6b7280")
-        .replaceAll("currentColor", "#000000");
+      const rawSvg = serializeLightSvg(svgEl);
       const blob = new Blob([rawSvg], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const img = await new Promise((res, rej) => {
@@ -150,6 +167,37 @@ export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
     await navigator.clipboard?.writeText(fallbackText).catch(() => {});
   }
   return copied;
+}
+
+export function printIsolatedHtml(innerHtml) {
+  document.getElementById("ns-print-frame")?.remove();
+  const frame = document.createElement("iframe");
+  frame.id = "ns-print-frame";
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+  document.body.appendChild(frame);
+  const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet svg { display: block; width: 100%; height: auto; }`;
+  const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet">${innerHtml}</div></body></html>`;
+  try {
+    const win = frame.contentWindow;
+    if (!win) throw new Error("Print frame unavailable.");
+    const doc = win.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    win.addEventListener("afterprint", () => frame.remove(), { once: true });
+    win.focus();
+    win.print();
+  } catch (err) {
+    frame.remove();
+    openMessageModal({ title: "Print", message: String(err) });
+  }
 }
 
 export function buildNutrientResultRtf(analysis, use123058 = state.use123058, opts = {}) {
@@ -213,7 +261,7 @@ function parseRtfParagraphs(rtf) {
   const paras = [];
   const stack = [];
   let skipDepth = null, ignorable = false, bold = false, sizePt = 12;
-  let align = "left", tabs = [], pendingTab = "l";
+  let align = "left", tabs = [], pendingTab = "l", box = false;
   let runs = [];
   const pushText = (txt, isTab = false) => {
     if (!isTab && !txt) return;
@@ -225,8 +273,9 @@ function parseRtfParagraphs(rtf) {
     }
   };
   const flushPara = () => {
-    paras.push({ align, tabs: tabs.slice(), runs });
+    paras.push({ align, tabs: tabs.slice(), box, runs });
     runs = [];
+    box = false;
   };
 
   for (let i = 0; i < s.length; ) {
@@ -267,13 +316,19 @@ function parseRtfParagraphs(rtf) {
         if (skipDepth != null) continue;
         if (word === "par" || word === "line") flushPara();
         else if (word === "tab") pushText("\t", true);
-        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; }
+        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; box = false; }
+        else if (word === "box") box = true;
         else if (word === "ql" || word === "qc" || word === "qr") align = word === "qc" ? "center" : word === "qr" ? "right" : "left";
         else if (word === "tql") pendingTab = "l";
         else if (word === "tqc") pendingTab = "c";
         else if (word === "tqr") pendingTab = "r";
         else if (word === "tqdec") pendingTab = "dec";
-        else if (word === "tx" && arg != null) { tabs.push({ align: pendingTab, tx: Number(arg) }); pendingTab = "l"; }
+        else if (word === "tx" && arg != null) {
+          const tx = Number(arg);
+          if (!tabs.some((t) => t.tx === tx && t.align === pendingTab)) tabs.push({ align: pendingTab, tx });
+          tabs.sort((a, b) => a.tx - b.tx);
+          pendingTab = "l";
+        }
         else if (word === "b") bold = arg !== "0";
         else if (word === "fs" && arg != null) sizePt = Number(arg) / 2;
       } else {
@@ -341,7 +396,7 @@ function renderRtfPreviewHtml(rtf) {
       blocks.push({ type: "line", p, runs: cols[0] });
     } else {
       const prev = blocks[blocks.length - 1];
-      if (prev?.type === "table" && prev.ncol === cols.length) prev.rows.push({ p, cols });
+      if (prev?.type === "table" && prev.ncol === cols.length && prev.rows[prev.rows.length - 1].p.box === p.box) prev.rows.push({ p, cols });
       else blocks.push({ type: "table", ncol: cols.length, rows: [{ p, cols }] });
     }
   }
@@ -351,14 +406,28 @@ function renderRtfPreviewHtml(rtf) {
     if (b.type === "line") {
       const txt = b.runs.map((r) => r.text).join("");
       if (!txt.trim()) return `<div style="${tnrFont}height:0.9em"></div>`;
-      return `<div style="${tnrFont}text-align:${b.p.align};overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
+      return `<div style="${tnrFont}text-align:${b.p.align};white-space:pre-wrap;overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
     }
     const hasDec = Array.from({ length: b.ncol }, (_, k) =>
       k > 0 && b.rows.some(({ p }) => p.tabs[k - 1]?.align === "dec")
     );
-    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:nowrap;`;
+    const boxed = b.rows.some(({ p }) => p.box);
+    const nonDec = !hasDec.some(Boolean);
+    let tableWidth = "";
+    if (nonDec) {
+      const lastTabIdx = b.ncol - 2;
+      const maxLastTx = Math.max(0, ...b.rows.map(({ p }) => (
+        p.tabs[lastTabIdx]?.align === "r" ? (p.tabs[lastTabIdx]?.tx || 0) : 0
+      )));
+      const allRightLast = b.rows.every(({ p }) => p.tabs[lastTabIdx]?.align === "r");
+      if (allRightLast && maxLastTx > 0) {
+        tableWidth = `width:${Math.min(100, (maxLastTx / 9640) * 100).toFixed(2)}%;`;
+      }
+    }
+    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:pre;`;
+    const cellPad = boxed ? "2px 6px" : null;
     const trs = b.rows.map(({ p, cols }) => {
-      const tds = [`<td style="${tdBase}padding:1px 22px 1px 0;text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
+      const tds = [`<td style="${tdBase}padding:${cellPad || "1px 22px 1px 0"};text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
       for (let k = 1; k < b.ncol; k++) {
         const tab = p.tabs[k - 1] || { align: "l" };
         const cellRuns = cols[k].map((r, ri) => (ri === 0 ? { ...r, text: r.text.replace(/^ +/, "") } : r));
@@ -367,19 +436,19 @@ function renderRtfPreviewHtml(rtf) {
         if (hasDec[k] && tab.align === "dec") {
           const dm = /^([^.,]*-?\d+)([.,].*)$/.exec(txt) || /^(\S+)(\s+%.*)$/.exec(txt);
           if (dm) {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:1px 14px 1px 0;text-align:left">${boldWrap(esc(dm[2]))}</td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"};text-align:left">${boldWrap(esc(dm[2]))}</td>`);
           } else {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:1px 14px 1px 0"></td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"}"></td>`);
           }
         } else {
           const al = tab.align === "c" ? "center" : tab.align === "r" ? "right" : "left";
           const cs = hasDec[k] ? ` colspan="2"` : "";
-          tds.push(`<td${cs} style="${tdBase}padding:1px 14px 1px 10px;text-align:${al}">${renderRuns(cellRuns)}</td>`);
+          tds.push(`<td${cs} style="${tdBase}padding:${cellPad || "1px 14px 1px 10px"};text-align:${al}">${renderRuns(cellRuns)}</td>`);
         }
       }
       return `<tr>${tds.join("")}</tr>`;
     }).join("");
-    return `<table style="${tnrFont}border-collapse:collapse;border:none;font-size:13px;line-height:1.45">${trs}</table>`;
+    return `<table style="${tnrFont}border-collapse:collapse;border:${boxed ? "1px solid currentColor" : "none"};font-size:13px;line-height:1.45;${tableWidth}">${trs}</table>`;
   }).join("");
 }
 
@@ -445,9 +514,12 @@ export function openRtfPreviewModal({ title = "Editor", rtfContent, outPath = ""
           openMessageModal({ title: "Save Error", message: String(err) });
         }
       }},
-      { label: "Print...", onClick: () => window.print() },
+      { label: "Print...", onClick: () => {
+        printIsolatedHtml(`<div style="font-family:'Times New Roman',Georgia,serif;font-size:13px;line-height:1.45">${previewHtml}</div>`);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -1245,18 +1317,27 @@ export function openSortModal() {
     return;
   }
   const nutOpts = nutMeta
-    .map((m) => `<option value="${m.index}">${esc(m.name)}${m.index === 0 ? ` (${unitEnergyLabel()})` : m.unit ? ` (${esc(m.unit)})` : ""}</option>`)
+    .map((m) => `<option value="${m.index}">${esc(m.name)}</option>`)
     .join("");
   let eplPaths = [];
   let mergedEplRows = null;
   let lastBars = [];
-  let lastMeta = { name: "", unit: "" };
+  let lastChartLayout = null;
+  let lastMeta = { name: "" };
+  const currentFileLabel = () => {
+    if (eplPaths.length) return eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+    const p = String(state.currentFilePath || "").trim();
+    const fname = p ? p.split(/[\\/]/).pop() : "noname.epl";
+    const info = String(state.footerLines?.[2] ?? "").replace(/[\r\n]+/g, " ").trim();
+    return info ? `${fname}  ${info}` : fname;
+  };
+  const sortTitlePrefix = () => (eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:");
 
   showModal({
     title: "Chart",
-    width: "700px",
+    width: "760px",
     bodyHtml: `
-      <div class="modal-scroll" style="height:290px;padding:8px" id="gn-plot"></div>
+      <div class="modal-scroll chart-scroll-box" style="max-height:310px;min-height:220px;padding:8px" id="gn-plot"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
         <div class="dlg-col" style="width:210px">
           <select id="gn-nut" tabindex="1">${nutOpts}</select>
@@ -1272,7 +1353,7 @@ export function openSortModal() {
             <button type="button" id="gn-pick" tabindex="7">Select .epl files...</button>
             <button type="button" id="gn-clear" style="display:none">Use current</button>
           </div>
-          <div id="gn-files" style="font-size:11px;color:var(--muted)">Current workspace food record</div>
+          <div id="gn-files" style="font-size:11px;color:var(--muted);word-break:break-word">Current workspace food record</div>
         </div>
         <div class="dlg-vbtns" style="width:94px">
           <button type="button" id="gn-clip" tabindex="4">Clipboard</button>
@@ -1285,51 +1366,107 @@ export function openSortModal() {
       const plotEl = bd.querySelector("#gn-plot");
       const filesEl = bd.querySelector("#gn-files");
       const clearBtn = bd.querySelector("#gn-clear");
+      filesEl.textContent = currentFileLabel();
 
       const refresh = async () => {
         const ni = parseInt(nutEl.value, 10);
         if (!Number.isInteger(ni)) {
           lastBars = [];
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No nutrient selected.</div>`;
           return;
         }
         const byGroup = bd.querySelector('input[name="gn-mode"]:checked')?.value === "groups";
-        let bars, name, unit;
+        let bars, name;
         try {
-          [bars, name, unit] = await invoke("compute_nutrient_sorting_cmd", {
+          [bars, name] = await invoke("compute_nutrient_sorting_cmd", {
             rows: mergedEplRows || state.rows,
             eplPaths: [],
             nutrientIndex: ni,
             byGroup,
             kcal: state.kcal,
-            days: mergedEplRows ? 1 : state.days,
+            days: 1,
           });
         } catch (err) {
           lastBars = [];
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">${esc(String(err))}</div>`;
           return;
         }
         lastBars = Array.isArray(bars) ? bars : [];
-        lastMeta = { name: name || "", unit: unit || "" };
+        lastMeta = { name: name || "" };
         if (!lastBars.length) {
+          lastChartLayout = null;
           plotEl.innerHTML = `<div style="color:var(--muted);padding:16px">No contributing items for ${esc(lastMeta.name)}.</div>`;
           return;
         }
-        const W = 640, X0 = 190, BAR_MAX = 330, PITCH = 20, BAR_H = 15, Y_TOP = 42;
+        const LEFT_PAD = 8, LABEL_GAP = 12, MIN_X0 = 180, MAX_LBL_W = 310, BAR_MAX = 400, RIGHT_PAD = 56, PITCH = 22, BAR_H = 20, Y_GUIDE = 32, GUIDE_H = 21, Y_TOP = 58;
+        const measureCtx = document.createElement("canvas").getContext("2d");
+        if (measureCtx) measureCtx.font = '11.5px "Times New Roman", Georgia, serif';
+        const measureLbl = (s) => (measureCtx ? measureCtx.measureText(String(s ?? "")).width : String(s ?? "").length * 6.0);
+        const ellipsizeLbl = (text, maxPx) => {
+          const str = String(text ?? "");
+          if (measureLbl(str) <= maxPx) return str;
+          let lo = 0, hi = str.length;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (measureLbl(`${str.slice(0, mid).trimEnd()}...`) <= maxPx) lo = mid;
+            else hi = mid - 1;
+          }
+          const cut = str.slice(0, lo).trimEnd();
+          return cut ? `${cut}...` : "...";
+        };
+        const maxLblPx = Math.max(0, ...lastBars.map((b) => measureLbl(b.label)));
+        const labelColW = Math.max(MIN_X0 - LEFT_PAD - LABEL_GAP, Math.min(MAX_LBL_W, Math.ceil(maxLblPx)));
+        const X0 = LEFT_PAD + labelColW + LABEL_GAP;
+        const W = X0 + BAR_MAX + RIGHT_PAD;
         const H = Y_TOP + lastBars.length * PITCH + 12;
-        const titlePrefix = eplPaths.length ? "Several food records sorted for:" : "Food record sorted for:";
-        const svgBars = lastBars.map((b, i) => {
+        const titlePrefix = sortTitlePrefix();
+        const fileLbl = currentFileLabel();
+        const dispFileLbl = ellipsizeLbl(fileLbl, BAR_MAX - 12);
+        const fileBoxW = Math.min(BAR_MAX - 6, Math.max(24, Math.ceil(measureLbl(dispFileLbl) + 8)));
+        const renderedItems = lastBars.map((b) => {
+          const pct = Math.fround(Number(b.pctOfTotal)) || 0;
+          const bw = Math.max(1, roundHalfUp((Math.min(100, Math.max(0, pct)) / 100) * BAR_MAX));
+          return {
+            label: b.label,
+            dispLbl: ellipsizeLbl(b.label, labelColW),
+            bw,
+            pctRounded: roundHalfUp(pct),
+          };
+        });
+        const svgBars = renderedItems.map((it, i) => {
           const y = Y_TOP + i * PITCH;
-          const bw = Math.max(1, (Math.min(100, Math.max(0, Number(b.pctOfTotal) || 0)) / 100) * BAR_MAX);
-          const lbl = b.label.length > 26 ? `${b.label.slice(0, 25)}…` : b.label;
-          return `<text x="8" y="${y + 12}" font-size="11" fill="var(--text)">${esc(lbl)}</text>
-            <rect x="${X0}" y="${y}" width="${bw.toFixed(1)}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-opacity="0.4" stroke-width="0.6" />
-            <text x="${(X0 + bw + 5).toFixed(1)}" y="${y + 11}" font-size="10" fill="var(--text)">${formatNative(b.amount, 1)} ${esc(lastMeta.unit)} (${roundHalfEven(b.pctOfTotal)}%)</text>`;
+          return `<text x="${LEFT_PAD}" y="${y + 14}" font-size="11.5" fill="var(--text)"><title>${esc(it.label)}</title>${esc(it.dispLbl)}</text>
+            <rect x="${X0}" y="${y}" width="${it.bw}" height="${BAR_H}" fill="#008000" stroke="var(--text)" stroke-width="0.8" />
+            <text x="${X0 + it.bw + 5}" y="${y + 14}" font-size="11" fill="var(--text)">(${it.pctRounded}%)</text>`;
         }).join("");
-        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-          <text x="8" y="20" font-size="13" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)} (${esc(lastMeta.unit)})</text>
-          <rect x="${X0}" y="26" width="${BAR_MAX}" height="12" fill="none" stroke="var(--text)" stroke-opacity="0.65" stroke-width="0.8" />
-          <text x="${X0 + BAR_MAX + 5}" y="36" font-size="10" fill="var(--text)">(100 %)</text>
+        lastChartLayout = {
+          W,
+          X0,
+          BAR_MAX,
+          PITCH,
+          BAR_H,
+          GUIDE_H,
+          LEFT_PAD,
+          title: `${titlePrefix} ${lastMeta.name}`,
+          fileLbl,
+          dispFileLbl,
+          fileBoxW,
+          items: renderedItems,
+        };
+        plotEl.innerHTML = `<svg id="gn-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="'Times New Roman', Georgia, serif">
+          <defs>
+            <pattern id="gn-diag-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="var(--text)" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-file-clip"><rect x="${X0 + 2}" y="${Y_GUIDE + 1}" width="${BAR_MAX - 4}" height="${GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="var(--text)">${titlePrefix} ${esc(lastMeta.name)}</text>
+          <rect class="chart-100-guide" x="${X0}" y="${Y_GUIDE}" width="${BAR_MAX}" height="${GUIDE_H}" fill="url(#gn-diag-hatch)" stroke="var(--text)" stroke-width="1" />
+          <text x="${X0 + BAR_MAX + 5}" y="${Y_GUIDE + 14}" font-size="11" fill="var(--text)">(100 %)</text>
+          <g clip-path="url(#gn-file-clip)">
+            <rect x="${X0 + 3}" y="${Y_GUIDE + 3}" width="${fileBoxW}" height="15" fill="var(--card)" />
+            <text x="${X0 + 6}" y="${Y_GUIDE + 14}" font-size="11" style="white-space:pre" fill="var(--text)"><title>${esc(fileLbl)}</title>${esc(dispFileLbl)}</text>
+          </g>
           ${svgBars}
         </svg>`;
       };
@@ -1355,7 +1492,7 @@ export function openSortModal() {
           }
           eplPaths = paths;
           mergedEplRows = nextMerged;
-          filesEl.textContent = eplPaths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+          filesEl.textContent = currentFileLabel();
           clearBtn.style.display = "";
           refresh();
         } catch (err) {
@@ -1365,7 +1502,7 @@ export function openSortModal() {
       clearBtn.onclick = () => {
         eplPaths = [];
         mergedEplRows = null;
-        filesEl.textContent = "Current workspace food record";
+        filesEl.textContent = currentFileLabel();
         clearBtn.style.display = "none";
         refresh();
       };
@@ -1376,8 +1513,9 @@ export function openSortModal() {
           return;
         }
         const txt = [
-          `Sorted for ${lastMeta.name} (${lastMeta.unit})`,
-          ...lastBars.map((b) => `${b.label}\t${formatNative(b.amount, 1)}\t${roundHalfEven(b.pctOfTotal)}%`),
+          `${sortTitlePrefix()} ${lastMeta.name}`,
+          currentFileLabel(),
+          ...lastBars.map((b) => `${b.label}\t${roundHalfUp(Math.fround(Number(b.pctOfTotal)))}%`),
         ].join("\n");
         const ok = await copySvgToWhiteClipboard(svgEl, txt);
         openMessageModal({
@@ -1387,10 +1525,62 @@ export function openSortModal() {
             : "Failed to copy diagram to clipboard.",
         });
       };
-      bd.querySelector("#gn-print").onclick = () => window.print();
+      bd.querySelector("#gn-print").onclick = () => {
+        if (!lastChartLayout || !lastChartLayout.items.length) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        document.getElementById("gn-print-frame")?.remove();
+        const frame = document.createElement("iframe");
+        frame.id = "gn-print-frame";
+        frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none";
+        document.body.appendChild(frame);
+        const L = lastChartLayout;
+        const headerSvg = `<svg viewBox="0 0 ${L.W} 56">
+          <defs>
+            <pattern id="gn-print-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,0 L8,8 M8,0 L0,8" stroke="#000000" stroke-opacity="0.45" stroke-width="0.9" /></pattern>
+            <clipPath id="gn-print-file-clip"><rect x="${L.X0 + 2}" y="31" width="${L.BAR_MAX - 4}" height="${L.GUIDE_H - 2}" /></clipPath>
+          </defs>
+          <text x="8" y="21" font-size="16" font-weight="600" fill="#000000">${esc(L.title)}</text>
+          <rect x="${L.X0}" y="30" width="${L.BAR_MAX}" height="${L.GUIDE_H}" fill="url(#gn-print-hatch)" stroke="#000000" stroke-width="1" />
+          <text x="${L.X0 + L.BAR_MAX + 5}" y="44" font-size="11" fill="#000000">(100 %)</text>
+          <g clip-path="url(#gn-print-file-clip)">
+            <rect x="${L.X0 + 3}" y="33" width="${L.fileBoxW}" height="15" fill="#ffffff" />
+            <text x="${L.X0 + 6}" y="44" font-size="11" style="white-space:pre" fill="#000000">${esc(L.dispFileLbl)}</text>
+          </g>
+        </svg>`;
+        const rowsHtml = L.items.map((it) => `<div class="print-row"><svg viewBox="0 0 ${L.W} ${L.PITCH}">
+          <text x="${L.LEFT_PAD}" y="15" font-size="11.5" fill="#000000">${esc(it.dispLbl)}</text>
+          <rect x="${L.X0}" y="1" width="${it.bw}" height="${L.BAR_H}" fill="#008000" stroke="#000000" stroke-width="0.8" />
+          <text x="${L.X0 + it.bw + 5}" y="15" font-size="11" fill="#000000">(${it.pctRounded}%)</text>
+        </svg></div>`).join("");
+        const css = `@page { size: auto; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; height: auto !important; overflow: visible !important; }
+.print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; font-family: 'Times New Roman', Georgia, serif; }
+.print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
+.print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-row svg, .print-hdr svg { display: block; width: 100%; height: auto; }`;
+        const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet"><div class="print-hdr">${headerSvg}</div>${rowsHtml}</div></body></html>`;
+        try {
+          const win = frame.contentWindow;
+          if (!win) throw new Error("Print frame unavailable.");
+          const doc = win.document;
+          doc.open();
+          doc.write(html);
+          doc.close();
+          win.addEventListener("afterprint", () => frame.remove(), { once: true });
+          win.focus();
+          win.print();
+        } catch (err) {
+          frame.remove();
+          openMessageModal({ title: "Print", message: String(err) });
+        }
+      };
       bd.querySelector("#gn-close").onclick = closeModal;
       refresh();
     },
+    onClose: () => document.getElementById("gn-print-frame")?.remove(),
   });
 }
 
@@ -2141,13 +2331,31 @@ function openWeightDiagramModal(baseProfile, isGain) {
       });
       bd.querySelectorAll('input[name="gg-pal"]').forEach((r) => { r.onchange = redraw; });
       bd.querySelector("#gg-clip").onclick = async () => {
-        await copySvgToWhiteClipboard(bd.querySelector("#gg-svg-canvas"), lastSummary);
-        openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
+          return;
+        }
+        const ok = await copySvgToWhiteClipboard(svg, lastSummary);
+        openMessageModal({
+          title: "Clipboard",
+          message: ok
+            ? "The diagram is saved in the clipboard and can be integrated in another application."
+            : "Failed to copy diagram to clipboard.",
+        });
       };
-      bd.querySelector("#gg-print").onclick = () => window.print();
+      bd.querySelector("#gg-print").onclick = () => {
+        const svg = bd.querySelector("#gg-svg-canvas");
+        if (!svg) {
+          openMessageModal({ title: "Print", message: "No chart data available to print." });
+          return;
+        }
+        printIsolatedHtml(`<div class="print-row">${serializeLightSvg(svg)}</div>`);
+      };
       bd.querySelector("#gg-close").onclick = closeModal;
       redraw();
     },
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -2478,23 +2686,52 @@ function chartBarColor(idx) {
 
 function buildMainChartSvg(analysis) {
   const rows = (analysis?.rows || []).filter((r) => r.pctOfRec != null);
-  if (!rows.length) return { rows: [], svgHtml: "" };
+  if (!rows.length) return { rows: [], svgHtml: "", printHtml: "" };
   const W = 630;
-  const X0 = 114;
   const Y_TOP = 64;
   const PITCH = 22;
   const BAR_H = 19;
   const H = Y_TOP + rows.length * PITCH + 12;
 
+  const measureCanvas = document.createElement("canvas").getContext("2d");
+  const measureName = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 6.0;
+    measureCanvas.font = "11px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const measurePct = (s) => {
+    if (!measureCanvas) return String(s ?? "").length * 5.2;
+    measureCanvas.font = "9.5px sans-serif";
+    return measureCanvas.measureText(String(s ?? "")).width;
+  };
+  const ellipsizeName = (s, maxPx) => {
+    const str = String(s ?? "");
+    if (measureName(str) <= maxPx) return str;
+    let lo = 0, hi = str.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (measureName(`${str.slice(0, mid).trimEnd()}…`) <= maxPx) lo = mid;
+      else hi = mid - 1;
+    }
+    const cut = str.slice(0, lo).trimEnd();
+    return cut ? `${cut}…` : "…";
+  };
+  const pctLabels = rows.map((r) => `(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`);
+  const maxNameW = Math.max(0, ...rows.map((r) => measureName(r.name)));
+  const maxPctLblW = Math.max(0, ...pctLabels.map((s) => measurePct(s)));
+  const X0 = Math.min(165, Math.max(114, Math.ceil(maxNameW + 18)));
+  const rightReserve = Math.max(58, Math.ceil(maxPctLblW + 10));
+  const availW = W - X0 - rightReserve;
+  const maxNameArea = X0 - 18;
   const maxPct = Math.max(120, ...rows.map((r) => Math.max(0, r.pctOfRec)));
-  const availW = W - X0 - 58;
-  const pxPer100 = Math.min(200, availW / (maxPct / 100));
+  const miniX = 415;
+  const pxPer100 = Math.min(200, availW / (maxPct / 100), Math.max(40, miniX - 50 - X0));
   const sx100 = X0 + pxPer100;
+  const lightVars = (s) => s.replaceAll("var(--text)", "#000000").replaceAll("var(--card)", "#ffffff");
 
   const mp = analysis?.macroPct || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
   const macroSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
   const hasMacros = macroSum > 0;
-  const miniX = 415;
   const miniScale = 1.45;
   const macroPairs = [
     { label: "protein", rec: 12, actual: mp.protein || 0, y: 6 },
@@ -2519,23 +2756,28 @@ function buildMainChartSvg(analysis) {
       <text x="561" y="25" font-size="10.5" fill="var(--text)">actual%</text>
     </g>`;
 
-  const barsSvg = rows.map((r, i) => {
+  const renderBarRow = (r, i, y, guideRowH) => {
     const pct = Math.max(0, r.pctOfRec);
     const pctRound = roundHalfEven(pct);
-    const y = Y_TOP + i * PITCH;
     const wBar = Math.max(1, (pct / 100) * pxPer100);
     const color = chartBarColor(r.index);
     const lblTxt = `(${pctRound}%)`;
-    const dispName = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
-    return `
-      <g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
-        <title>${esc(r.name)}: ${pctRound}%</title>
-        <text x="10" y="${y + 13}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
-        <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
-        <text x="${(X0 + wBar + 3).toFixed(1)}" y="${y + 10}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
-      </g>`;
-  }).join("");
+    const dispName = ellipsizeName(r.name, maxNameArea);
+    const isPrint = guideRowH != null;
+    const labelY = y + 13;
+    const pctY = y + 10;
+    const guide = isPrint
+      ? `<rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="${y}" width="2.2" height="${guideRowH}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />`
+      : "";
+    return `<g class="chart-bar-row" data-idx="${r.index}" data-pct="${pctRound}">
+      <title>${esc(r.name)}: ${pctRound}%</title>
+      <text x="10" y="${labelY}" font-size="11" fill="var(--text)">${esc(dispName)}</text>
+      <rect x="${X0}" y="${y}" width="${wBar.toFixed(1)}" height="${BAR_H}" fill="${color}" stroke="var(--text)" stroke-opacity="0.5" stroke-width="0.8" />
+      <text x="${(X0 + wBar + 3).toFixed(1)}" y="${pctY}" font-size="9.5" fill="var(--text)">${lblTxt}</text>
+    </g>${guide}`;
+  };
 
+  const barsSvg = rows.map((r, i) => renderBarRow(r, i, Y_TOP + i * PITCH, null)).join("");
   const guideHeight = rows.length * PITCH - (PITCH - BAR_H);
   const svgHtml = `<svg id="chart-svg-canvas" class="svg-chart chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <text x="10" y="22" font-size="14" font-weight="600" fill="var(--text)">% fulfillment of the recommended nutrient intake</text>
@@ -2545,13 +2787,27 @@ function buildMainChartSvg(analysis) {
     ${barsSvg}
     <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="${guideHeight}" fill="var(--card)" stroke="var(--text)" stroke-opacity="0.75" stroke-width="0.9" />
   </svg>`;
-  return { rows, svgHtml };
+
+  const printMini = lightVars(`${miniBarsSvg}${miniLegendSvg}`);
+  const printHeader = `<div class="print-hdr" style="margin-bottom:0;width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} 64" width="${W}" height="64" style="display:block;width:100%;height:auto">
+    <text x="10" y="22" font-size="14" font-weight="600" fill="#000000">% fulfillment of the recommended nutrient intake</text>
+    ${printMini}
+    <rect x="${X0}" y="42" width="${pxPer100.toFixed(1)}" height="20" fill="none" stroke="#000000" stroke-opacity="0.7" stroke-width="1" />
+    <text x="${(sx100 + 6).toFixed(1)}" y="56" font-size="11" fill="#000000">(100 %)</text>
+    <rect class="chart-100-guide" x="${(sx100 - 2.2).toFixed(1)}" y="62" width="2.2" height="2" fill="#ffffff" stroke="#000000" stroke-opacity="0.75" stroke-width="0.9" />
+  </svg></div>`;
+  const printRows = rows.map((r, i) => {
+    const guideRowH = i === rows.length - 1 ? BAR_H : PITCH;
+    return `<div class="print-row" style="width:${W}px;max-width:100%"><svg viewBox="0 0 ${W} ${PITCH}" width="${W}" height="${PITCH}" style="display:block;width:100%;height:auto">${lightVars(renderBarRow(r, i, 0, guideRowH))}</svg></div>`;
+  }).join("");
+  const printHtml = `${printHeader}${printRows}`;
+  return { rows, svgHtml, printHtml };
 }
 
 // 9. TGrafikForm (Diagram Ctrl+G — 627x416 native HORIZONTAL bar chart + mini macro chart + Help/Clipboard/Print/Close)
 export function openChartModal() {
   const analysis = state.workspaceResult?.analysis;
-  const { rows, svgHtml } = buildMainChartSvg(analysis);
+  const { rows, svgHtml, printHtml } = buildMainChartSvg(analysis);
   const chartHtml = rows.length
     ? `<div class="chart-scroll-box">${svgHtml}</div>`
     : `<div style="padding:24px;text-align:center;color:var(--muted)">No recommendation values for selected nutrients.</div>`;
@@ -2563,13 +2819,29 @@ export function openChartModal() {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 6) },
       { label: "Clipboard", onClick: async (bd) => {
+        const svg = bd.querySelector("#chart-svg-canvas");
+        if (!svg || !rows.length) {
+          openMessageModal({ title: "Clipboard", message: "No chart data to copy." });
+          return;
+        }
         const txt = rows.map((r) => `${r.name}\t(${roundHalfEven(Math.max(0, r.pctOfRec))}%)`).join("\n");
-        await copySvgToWhiteClipboard(bd.querySelector("#chart-svg-canvas"), txt);
+        const ok = await copySvgToWhiteClipboard(svg, txt);
+        if (!ok) {
+          openMessageModal({ title: "Clipboard", message: "Failed to copy diagram to clipboard." });
+          return;
+        }
         openMessageModal({ title: "Clipboard", message: "The diagram is saved in the clipboard and can be integrated in another application." });
       }},
-      { label: "Print", onClick: () => window.print() },
+      { label: "Print", onClick: () => {
+        if (!printHtml) {
+          openMessageModal({ title: "Print", message: "No chart data to print." });
+          return;
+        }
+        printIsolatedHtml(printHtml);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
@@ -2970,17 +3242,6 @@ export async function openFoodGroupsModal() {
     return;
   }
   if (!report?.hasEnergy) return;
-  const roundHalfUp = (v) => {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return 0;
-    return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
-  };
-  const fmtHalfUp = (v, dec = 1) => {
-    if (v == null || Number.isNaN(Number(v))) return "";
-    const scale = 10 ** dec;
-    const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
-    return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
-  };
   const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
   const fmtUnit = (u) => {
     const s = String(u || "");
@@ -3030,18 +3291,42 @@ export async function openFoodGroupsModal() {
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 
-export function openAdjustEnergyModal() {
+export async function openAdjustEnergyModal() {
   if (!state.loaded) return;
-  const curE = state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+  const cachedEnergyRow = (state.displayMode === "TA" || state.displayMode === "AN")
+    ? state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)
+    : null;
+  let curE = cachedEnergyRow?.amount || 0;
+  if (!cachedEnergyRow) {
+    try {
+      const taWs = await invoke("compute_workspace", {
+        rows: state.rows,
+        activeRow: state.activeCell.row,
+        displayIndices: [0],
+        recFile: state.recFile,
+        recGroupIndex: state.recGroupIndex,
+        kcal: state.kcal,
+        days: state.days,
+        use123058: state.use123058,
+        targetEnergyKcal: state.targetEnergyKcal,
+        displayMode: "TA",
+      });
+      curE = taWs?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+    } catch (err) {
+      openMessageModal({ title: "Adjusting of energy", message: String(err) });
+      return;
+    }
+  }
   if (curE <= 0) {
     openMessageModal({ title: "Adjusting of energy", message: "The current food record has no energy to scale." });
     return;
   }
+  const curDisp = Number(Math.fround(curE).toPrecision(5));
   openInputBoxModal({
     title: "Adjusting of energy",
-    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${roundHalfEven(curE)}):`,
+    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${curDisp}):`,
     type: "text",
-    value: String(roundHalfEven(curE)),
+    value: String(curDisp),
     onOk: (val) => {
       const target = parseNativeFloat(val);
       if (!Number.isFinite(target) || target <= 0) {
