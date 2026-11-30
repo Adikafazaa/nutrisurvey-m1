@@ -640,7 +640,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 13) },
       { label: "Cancel", onClick: closeModal },
-      { label: "Load into grid", onClick: () => replaceGrid(() => { closeModal(); openFfqModal("enter", onLoadedPlan); }) },
+      { label: "Load into grid", onClick: () => { closeModal(); openFfqModal("enter", onLoadedPlan); } },
       { label: "Apply to grid", primary: true, onClick: () => replaceGrid(applyToGrid) },
     ],
     onMount: (bd) => {

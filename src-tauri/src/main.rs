@@ -493,6 +493,44 @@ fn find_spreadsheet_exe() -> Option<String> {
         .map(|p| p.to_string())
 }
 
+#[cfg(target_os = "windows")]
+fn find_spreadsheet_exe() -> Option<String> {
+    const REG_KEYS: [&str; 3] = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+    ];
+    for key in REG_KEYS {
+        let Ok(out) = std::process::Command::new("reg").args(["query", key, "/ve"]).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let Some((_, value)) = line.split_once("REG_SZ") else {
+                continue;
+            };
+            let p = value.trim().trim_matches('"');
+            if p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file() {
+                return Some(p.to_string());
+            }
+        }
+    }
+    const CANDIDATES: [&str; 5] = [
+        r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\Microsoft Office\Office16\EXCEL.EXE",
+        r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE",
+        r"C:\Program Files\LibreOffice\program\scalc.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\scalc.exe",
+    ];
+    CANDIDATES
+        .iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .map(|p| p.to_string())
+}
+
 fn write_cp1252_and_open(
     path: Option<String>,
     default_name: &str,
