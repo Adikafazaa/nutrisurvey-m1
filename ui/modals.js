@@ -181,6 +181,7 @@ html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !i
 .print-sheet { width: 100%; padding: 12mm 14mm; margin: 0; background: #ffffff; color: #000000; }
 .print-hdr { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 4px; }
 .print-row { break-inside: avoid; page-break-inside: avoid; }
+.print-sheet tr { break-inside: avoid; page-break-inside: avoid; }
 .print-sheet svg { display: block; width: 100%; height: auto; }`;
   const html = `<!doctype html><html><head><meta charset="utf-8" /><title></title><style>${css}</style></head><body><div class="print-sheet">${innerHtml}</div></body></html>`;
   try {
@@ -260,7 +261,7 @@ function parseRtfParagraphs(rtf) {
   const paras = [];
   const stack = [];
   let skipDepth = null, ignorable = false, bold = false, sizePt = 12;
-  let align = "left", tabs = [], pendingTab = "l";
+  let align = "left", tabs = [], pendingTab = "l", box = false;
   let runs = [];
   const pushText = (txt, isTab = false) => {
     if (!isTab && !txt) return;
@@ -272,8 +273,9 @@ function parseRtfParagraphs(rtf) {
     }
   };
   const flushPara = () => {
-    paras.push({ align, tabs: tabs.slice(), runs });
+    paras.push({ align, tabs: tabs.slice(), box, runs });
     runs = [];
+    box = false;
   };
 
   for (let i = 0; i < s.length; ) {
@@ -314,13 +316,19 @@ function parseRtfParagraphs(rtf) {
         if (skipDepth != null) continue;
         if (word === "par" || word === "line") flushPara();
         else if (word === "tab") pushText("\t", true);
-        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; }
+        else if (word === "pard") { tabs = []; align = "left"; pendingTab = "l"; box = false; }
+        else if (word === "box") box = true;
         else if (word === "ql" || word === "qc" || word === "qr") align = word === "qc" ? "center" : word === "qr" ? "right" : "left";
         else if (word === "tql") pendingTab = "l";
         else if (word === "tqc") pendingTab = "c";
         else if (word === "tqr") pendingTab = "r";
         else if (word === "tqdec") pendingTab = "dec";
-        else if (word === "tx" && arg != null) { tabs.push({ align: pendingTab, tx: Number(arg) }); pendingTab = "l"; }
+        else if (word === "tx" && arg != null) {
+          const tx = Number(arg);
+          if (!tabs.some((t) => t.tx === tx && t.align === pendingTab)) tabs.push({ align: pendingTab, tx });
+          tabs.sort((a, b) => a.tx - b.tx);
+          pendingTab = "l";
+        }
         else if (word === "b") bold = arg !== "0";
         else if (word === "fs" && arg != null) sizePt = Number(arg) / 2;
       } else {
@@ -388,7 +396,7 @@ function renderRtfPreviewHtml(rtf) {
       blocks.push({ type: "line", p, runs: cols[0] });
     } else {
       const prev = blocks[blocks.length - 1];
-      if (prev?.type === "table" && prev.ncol === cols.length) prev.rows.push({ p, cols });
+      if (prev?.type === "table" && prev.ncol === cols.length && prev.rows[prev.rows.length - 1].p.box === p.box) prev.rows.push({ p, cols });
       else blocks.push({ type: "table", ncol: cols.length, rows: [{ p, cols }] });
     }
   }
@@ -398,14 +406,28 @@ function renderRtfPreviewHtml(rtf) {
     if (b.type === "line") {
       const txt = b.runs.map((r) => r.text).join("");
       if (!txt.trim()) return `<div style="${tnrFont}height:0.9em"></div>`;
-      return `<div style="${tnrFont}text-align:${b.p.align};overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
+      return `<div style="${tnrFont}text-align:${b.p.align};white-space:pre-wrap;overflow-wrap:break-word">${renderRuns(b.runs)}</div>`;
     }
     const hasDec = Array.from({ length: b.ncol }, (_, k) =>
       k > 0 && b.rows.some(({ p }) => p.tabs[k - 1]?.align === "dec")
     );
-    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:nowrap;`;
+    const boxed = b.rows.some(({ p }) => p.box);
+    const nonDec = !hasDec.some(Boolean);
+    let tableWidth = "";
+    if (nonDec) {
+      const lastTabIdx = b.ncol - 2;
+      const maxLastTx = Math.max(0, ...b.rows.map(({ p }) => (
+        p.tabs[lastTabIdx]?.align === "r" ? (p.tabs[lastTabIdx]?.tx || 0) : 0
+      )));
+      const allRightLast = b.rows.every(({ p }) => p.tabs[lastTabIdx]?.align === "r");
+      if (allRightLast && maxLastTx > 0) {
+        tableWidth = `width:${Math.min(100, (maxLastTx / 9640) * 100).toFixed(2)}%;`;
+      }
+    }
+    const tdBase = `${tnrFont}border:none;font-size:13px;line-height:1.45;white-space:pre;`;
+    const cellPad = boxed ? "2px 6px" : null;
     const trs = b.rows.map(({ p, cols }) => {
-      const tds = [`<td style="${tdBase}padding:1px 22px 1px 0;text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
+      const tds = [`<td style="${tdBase}padding:${cellPad || "1px 22px 1px 0"};text-align:left;vertical-align:top">${renderRuns(cols[0])}</td>`];
       for (let k = 1; k < b.ncol; k++) {
         const tab = p.tabs[k - 1] || { align: "l" };
         const cellRuns = cols[k].map((r, ri) => (ri === 0 ? { ...r, text: r.text.replace(/^ +/, "") } : r));
@@ -414,19 +436,19 @@ function renderRtfPreviewHtml(rtf) {
         if (hasDec[k] && tab.align === "dec") {
           const dm = /^([^.,]*-?\d+)([.,].*)$/.exec(txt) || /^(\S+)(\s+%.*)$/.exec(txt);
           if (dm) {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:1px 14px 1px 0;text-align:left">${boldWrap(esc(dm[2]))}</td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${boldWrap(esc(dm[1]))}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"};text-align:left">${boldWrap(esc(dm[2]))}</td>`);
           } else {
-            tds.push(`<td style="${tdBase}padding:1px 0 1px 10px;text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:1px 14px 1px 0"></td>`);
+            tds.push(`<td style="${tdBase}padding:${cellPad || "1px 0 1px 10px"};text-align:right">${renderRuns(cellRuns)}</td><td style="${tdBase}padding:${cellPad || "1px 14px 1px 0"}"></td>`);
           }
         } else {
           const al = tab.align === "c" ? "center" : tab.align === "r" ? "right" : "left";
           const cs = hasDec[k] ? ` colspan="2"` : "";
-          tds.push(`<td${cs} style="${tdBase}padding:1px 14px 1px 10px;text-align:${al}">${renderRuns(cellRuns)}</td>`);
+          tds.push(`<td${cs} style="${tdBase}padding:${cellPad || "1px 14px 1px 10px"};text-align:${al}">${renderRuns(cellRuns)}</td>`);
         }
       }
       return `<tr>${tds.join("")}</tr>`;
     }).join("");
-    return `<table style="${tnrFont}border-collapse:collapse;border:none;font-size:13px;line-height:1.45">${trs}</table>`;
+    return `<table style="${tnrFont}border-collapse:collapse;border:${boxed ? "1px solid currentColor" : "none"};font-size:13px;line-height:1.45;${tableWidth}">${trs}</table>`;
   }).join("");
 }
 
@@ -492,9 +514,12 @@ export function openRtfPreviewModal({ title = "Editor", rtfContent, outPath = ""
           openMessageModal({ title: "Save Error", message: String(err) });
         }
       }},
-      { label: "Print...", onClick: () => window.print() },
+      { label: "Print...", onClick: () => {
+        printIsolatedHtml(`<div style="font-family:'Times New Roman',Georgia,serif;font-size:13px;line-height:1.45">${previewHtml}</div>`);
+      }},
       { label: "Close", primary: true, onClick: closeModal },
     ],
+    onClose: () => document.getElementById("ns-print-frame")?.remove(),
   });
 }
 
