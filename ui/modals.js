@@ -3291,18 +3291,42 @@ export async function openFoodGroupsModal() {
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 
-export function openAdjustEnergyModal() {
+export async function openAdjustEnergyModal() {
   if (!state.loaded) return;
-  const curE = state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+  const cachedEnergyRow = (state.displayMode === "TA" || state.displayMode === "AN")
+    ? state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)
+    : null;
+  let curE = cachedEnergyRow?.amount || 0;
+  if (!cachedEnergyRow) {
+    try {
+      const taWs = await invoke("compute_workspace", {
+        rows: state.rows,
+        activeRow: state.activeCell.row,
+        displayIndices: [0],
+        recFile: state.recFile,
+        recGroupIndex: state.recGroupIndex,
+        kcal: state.kcal,
+        days: state.days,
+        use123058: state.use123058,
+        targetEnergyKcal: state.targetEnergyKcal,
+        displayMode: "TA",
+      });
+      curE = taWs?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+    } catch (err) {
+      openMessageModal({ title: "Adjusting of energy", message: String(err) });
+      return;
+    }
+  }
   if (curE <= 0) {
     openMessageModal({ title: "Adjusting of energy", message: "The current food record has no energy to scale." });
     return;
   }
+  const curDisp = Number(Math.fround(curE).toPrecision(5));
   openInputBoxModal({
     title: "Adjusting of energy",
-    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${roundHalfEven(curE)}):`,
+    prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${curDisp}):`,
     type: "text",
-    value: String(roundHalfEven(curE)),
+    value: String(curDisp),
     onOk: (val) => {
       const target = parseNativeFloat(val);
       if (!Number.isFinite(target) || target <= 0) {
