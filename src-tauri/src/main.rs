@@ -8,9 +8,10 @@ use crate::core::{
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
     compute_nutrient_stats, compute_recipe_nutrients, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
-    export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets, parse_ant_new,
-    parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung, parse_diet_epl,
-    parse_diet_epl_grid, parse_epl_days, parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
+    export_foodfreq_grid, export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets,
+    parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
+    parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
+    parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items,
     save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
@@ -309,7 +310,15 @@ fn import_epl_grid(path: String, state: State<Mutex<AppState>>) -> Result<Loaded
 
 #[tauri::command]
 fn save_epl_grid(path: String, rows: Vec<GridRow>, footer_lines: Vec<String>) -> Result<(), String> {
-    let content = export_diet_epl_grid(&rows, &footer_lines);
+    let is_ffq = PathBuf::from(&path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("foodfreq.dat"));
+    let content = if is_ffq {
+        export_foodfreq_grid(&rows)
+    } else {
+        export_diet_epl_grid(&rows, &footer_lines)
+    };
     fs::write(path, encode_cp1252(&content)).map_err(|e| format!("Failed saving .epl: {e}"))
 }
 
@@ -1198,7 +1207,7 @@ fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<A
 fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let (rows, footer_lines) = parse_diet_epl_grid(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
+    let (rows, footer_lines) = parse_diet_epl_grid_opts(&dir.join("foodfreq.dat"), &st.by_code, &st.foods, true)?;
     let print_lines = parse_foodfreq_print_lines(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
     Ok(LoadedGridPlan {
         rows,

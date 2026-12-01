@@ -753,10 +753,19 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
     closeModal();
     if (onPickFood) { onPickFood(h); return; }
     commitMutation((s) => {
+      const isFfq = /(?:^|[\\/])foodfreq\.dat$/i.test(String(s.currentFilePath || ""));
       const defG = h.defaultPortionG > 0 ? h.defaultPortionG : 100;
-      const curG = s.rows[targetRow]?.kind === "food" && s.rows[targetRow].grams > 0 ? s.rows[targetRow].grams : defG;
+      const curG = isFfq ? 0 : (s.rows[targetRow]?.kind === "food" && s.rows[targetRow].grams > 0 ? s.rows[targetRow].grams : defG);
       const amtCol = document.querySelector('#grid-head th[data-key="amount"]')?.dataset.col;
-      s.rows[targetRow] = { kind: "food", code: h.code, name: h.name, grams: curG, portion: "", gramsText: null, meal: s.rows[targetRow]?.meal || "BREAKFAST" };
+      s.rows[targetRow] = {
+        kind: "food",
+        code: h.code,
+        name: isFfq ? `${h.name} (${roundHalfEven(h.defaultPortionG || 0)} g)` : h.name,
+        grams: curG,
+        portion: "",
+        gramsText: null,
+        meal: s.rows[targetRow]?.meal || "BREAKFAST",
+      };
       if (amtCol != null) s.activeCell = { row: targetRow, col: Number(amtCol) };
     });
   }

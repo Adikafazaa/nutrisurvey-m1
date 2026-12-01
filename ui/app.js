@@ -13,6 +13,7 @@ import {
   pasteAtActiveRow,
   insertLineAtActiveRow,
   deleteSelectedContents,
+  roundHalfEven,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
 import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
@@ -297,6 +298,10 @@ function buildEplFooterLine0() {
   return `a${p(d, 2)}${p(g, 2)}${p(h, 3)}${p(w, 3)}${p(age, 2)}${sex}#${[...segs, palPct, safeName, ...tail].join("#")}`;
 }
 
+function isFoodFreqFile(path) {
+  return /(?:^|[\\/])foodfreq\.dat$/i.test(String(path || ""));
+}
+
 async function savePlan(saveAs = false) {
   if (!state.loaded) return false;
   let path = saveAs ? null : state.currentFilePath;
@@ -307,11 +312,14 @@ async function savePlan(saveAs = false) {
     path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath });
     if (!path) return false;
   }
-  const footerLines = [
-    buildEplFooterLine0(),
-    state.footerLines[1] ?? "\t\t",
-    state.footerLines[2] ?? "",
-  ];
+  const isFfq = isFoodFreqFile(path);
+  const footerLines = isFfq
+    ? []
+    : [
+        buildEplFooterLine0(),
+        state.footerLines[1] ?? "\t\t",
+        state.footerLines[2] ?? "",
+      ];
   try {
     await invoke("save_epl_grid", { path, rows: state.rows, footerLines });
   } catch (err) {
@@ -321,7 +329,7 @@ async function savePlan(saveAs = false) {
   state.footerLines = footerLines;
   state.currentFilePath = path;
   state.dirty = false;
-  addRecentFile(path);
+  if (!isFfq) addRecentFile(path);
   updateHeaderUI();
   return true;
 }
@@ -477,13 +485,14 @@ setGridActions({
     if (hits.length === 1) {
       const h = hits[0];
       commitMutation((s) => {
+        const isFfq = isFoodFreqFile(s.currentFilePath);
         const defG = h.defaultPortionG > 0 ? h.defaultPortionG : 100;
         const amtCol = document.querySelector('#grid-head th[data-key="amount"]')?.dataset.col;
         s.rows[targetRow] = {
           kind: "food",
           code: h.code,
-          name: h.name,
-          grams: defG,
+          name: isFfq ? `${h.name} (${roundHalfEven(h.defaultPortionG || 0)} g)` : h.name,
+          grams: isFfq ? 0 : defG,
           portion: "",
           gramsText: null,
           meal: s.rows[targetRow]?.meal || "BREAKFAST",
@@ -549,7 +558,13 @@ setHeaderHandlers({
   openSort: openSortModal,
   openAdjustEnergy: openAdjustEnergyModal,
   openShoppingList: openShoppingListModal,
-  openFfqStructure: () => openFfqModal("structure", syncWorkspace),
+  openFfqStructure: () => {
+    if (!state.loaded) return;
+    confirmDiscardOrSaveAs(() => openFfqModal("structure", () => {
+      populateRecGroups();
+      syncWorkspace();
+    }));
+  },
   openFfqPrint: () => openFfqModal("print", syncWorkspace),
   openFfqEnter: () => {
     if (!state.loaded) return;

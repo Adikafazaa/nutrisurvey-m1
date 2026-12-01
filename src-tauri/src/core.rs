@@ -622,6 +622,15 @@ pub fn parse_diet_epl_grid(
     foods_by_code: &HashMap<String, usize>,
     foods: &[FoodRecord],
 ) -> Result<(Vec<GridRow>, Vec<String>), String> {
+    parse_diet_epl_grid_opts(path, foods_by_code, foods, false)
+}
+
+pub fn parse_diet_epl_grid_opts(
+    path: &Path,
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+    preserve_raw_names: bool,
+) -> Result<(Vec<GridRow>, Vec<String>), String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
     let text = decode_cp1252(&raw);
     let all_lines: Vec<&str> = text.lines().collect();
@@ -676,10 +685,14 @@ pub fn parse_diet_epl_grid(
                 .parse::<f32>()
                 .unwrap_or(0.0);
             let code = cols[1].trim().to_string();
-            let name = foods_by_code
-                .get(&code)
-                .map(|&i| foods[i].name.clone())
-                .unwrap_or_else(|| cols[2].trim().to_string());
+            let name = if preserve_raw_names {
+                cols[2].trim().to_string()
+            } else {
+                foods_by_code
+                    .get(&code)
+                    .map(|&i| foods[i].name.clone())
+                    .unwrap_or_else(|| cols[2].trim().to_string())
+            };
             let portion = cols.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
             rows.push(GridRow {
                 kind: GridRowKind::Food,
@@ -807,6 +820,39 @@ pub fn export_diet_epl_grid(rows: &[GridRow], footer_lines: &[String]) -> String
         out.push_str(&format!("{f0}\r\n{f1}\r\n{f2}\r\n"));
     } else {
         out.push_str("\t\t\r\n\t\t\r\n\r\n");
+    }
+    out
+}
+
+pub fn export_foodfreq_grid(rows: &[GridRow]) -> String {
+    let mut last_non_empty = rows.len();
+    while last_non_empty > 0 && rows[last_non_empty - 1].kind == GridRowKind::Empty {
+        last_non_empty -= 1;
+    }
+    let mut out = String::new();
+    for r in &rows[..last_non_empty] {
+        match r.kind {
+            GridRowKind::Empty => out.push_str("\t\t\r\n"),
+            GridRowKind::Heading => out.push_str(&format!("\t\t{}\r\n", r.name.trim())),
+            GridRowKind::Food => {
+                if r.portion.is_empty() {
+                    out.push_str(&format!(
+                        "{}\t{}\t{}\r\n",
+                        format_epl_grams(r.grams),
+                        r.code,
+                        r.name
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{}\t{}\t{}\t{}\r\n",
+                        format_epl_grams(r.grams),
+                        r.code,
+                        r.name,
+                        r.portion
+                    ));
+                }
+            }
+        }
     }
     out
 }
