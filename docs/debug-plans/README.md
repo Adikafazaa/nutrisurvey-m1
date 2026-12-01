@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `26` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `27` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `76` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `75` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -88,7 +88,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `1.3.11` | Food Frequency — Print | [1.3.11_food_frequency_print.md](03-menu-calculations/1.3.11_food_frequency_print.md) | `[DONE]` | QA 21/21 PASS (S1-S7); `modals_extra.js` only: native 0403/0404 title/subtitle, 0 Zona Terlarang; committed |
 | `1.3.12` | Food Frequency — Enter data | [1.3.12_food_frequency_enter_data.md](03-menu-calculations/1.3.12_food_frequency_enter_data.md) | `[DONE]` | Manual QA PASS 100% (`Enter data` Q1A/Q2A/Q3A + lanjutan RTF FFQ 1:1 literal + Temporary Surgical Unlock `5.1.2` preview/print di-re-lock) |
 | `1.3.13` | Diet history... | [1.3.13_diet_history.md](03-menu-calculations/1.3.13_diet_history.md) | `[DONE]` | Lolos Manual QA PASS 100% (`Q1=B, Q2=A, Q3=A, Q4=A`: `intervie.epl` + `days=1` + `roundHalfEven`, auto-Portions + `0.25`/keyboard, `*.int` disk + `0137`, collapsible tree + `Contents`/`Recipe`); 0 Zona Terlarang |
-| `1.3.14` | Hidden Items — Menu Calculations | `03-menu-calculations/1.3.14_hidden_items_calculations.md` | `[PENDING]` | `Ctrl+K`, `M1..M9`, Automatic diet, LP |
+| `1.3.14` | Hidden Items — Menu Calculations | [1.3.14_hidden_items_calculations.md](03-menu-calculations/1.3.14_hidden_items_calculations.md) | `[DONE]` | No-Op Verified 1:1 Native (`Q1=A, Q2=A`: `Ctrl+K`, `M1..M9`, Automatic diet, LP tetap tersembunyi/nonaktif seperti `Visible=False` di `nutrisurvey.exe`, baseline `5.4`; **0 baris kode diubah**, 0 Zona Terlarang) |
 
 ### 04. Menu Food (`04-menu-food/`) [8 Aktif]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
