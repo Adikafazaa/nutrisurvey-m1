@@ -8,14 +8,17 @@ use crate::core::{
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
     compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_recipe_nutrients, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
-    export_foodfreq_grid, export_foods_txt, export_interview, import_foods_txt, macro_energy_pct, nutrient_presets,
+    export_foodfreq_grid, export_foods_txt, export_interview, find_food_picture_data_url, import_foods_txt,
+    is_food_code_used_in_rezepte, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
     parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
-    parse_sprache, parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items,
+    parse_sprache, parse_sprache_extras, parse_sprache_main_groups, prune_rezepte_against_foods,
+    read_lm_info_entry, rows_to_diet_items,
     save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
-    search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items, AnthroChild,
+    search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
+    write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
     GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
@@ -866,6 +869,49 @@ fn save_bls_foods_cmd(foods: Vec<FoodRecord>, state: State<Mutex<AppState>>) -> 
 }
 
 #[tauri::command]
+fn save_modified_foods_cmd(mut foods: Vec<FoodRecord>, state: State<Mutex<AppState>>) -> Result<(), String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+    save_bls(&dir.join("bls.dat"), &st.units, &foods)?;
+    let rez_path = dir.join("rezepte.dat");
+    if prune_rezepte_against_foods(&rez_path, &foods)? {
+        st.recipes = parse_rezepte(&rez_path).unwrap_or_default();
+    }
+    st.by_code = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+    st.foods = foods;
+    Ok(())
+}
+
+#[tauri::command]
+fn read_lm_info_cmd(code: String, state: State<Mutex<AppState>>) -> Result<String, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    read_lm_info_entry(&dir.join("lm_info.dat"), &code)
+}
+
+#[tauri::command]
+fn write_lm_info_cmd(code: String, name: String, text: String, state: State<Mutex<AppState>>) -> Result<(), String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    write_lm_info_entry(&dir.join("lm_info.dat"), &code, &name, &text)
+}
+
+#[tauri::command]
+fn is_food_used_in_recipes_cmd(code: String, state: State<Mutex<AppState>>) -> Result<bool, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    is_food_code_used_in_rezepte(&dir.join("rezepte.dat"), &code)
+}
+
+#[tauri::command]
+fn find_food_picture_cmd(code: String, state: State<Mutex<AppState>>) -> Result<Option<(String, String)>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    find_food_picture_data_url(&dir, &code)
+}
+
+#[tauri::command]
 fn export_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> Result<String, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
@@ -943,10 +989,12 @@ fn save_recipe_cmd(
     let rec_food = FoodRecord {
         code: recipe.code.clone(),
         name: recipe.name.clone(),
+        synonyms: String::new(),
         nutrients,
         default_portion_g: if total_raw > 0.0 { total_raw * yield_ratio.max(0.01) } else { 100.0 },
         portions: Vec::new(),
         kitchen_waste: 0.0,
+        has_picture: false,
     };
     st.recipes.insert(recipe.code.clone(), recipe);
     let all_recipes: Vec<RecipeEntry> = st.recipes.values().cloned().collect();
@@ -1399,6 +1447,11 @@ fn main() {
             reset_recommendations_table,
             get_all_foods_cmd,
             save_bls_foods_cmd,
+            save_modified_foods_cmd,
+            read_lm_info_cmd,
+            write_lm_info_cmd,
+            is_food_used_in_recipes_cmd,
+            find_food_picture_cmd,
             export_foods_txt_cmd,
             import_foods_txt_cmd,
             list_fta_files_cmd,

@@ -16,6 +16,11 @@
   --grid-hdr-active-bg: #d5e3f3;
   --grid-selection-bg: #ebf4fd;
   --grid-heading-bg: #f0f6fd;
+  --lf-sticky-bg: #ffffff;
+  --lf-sticky-hdr-bg: #f2f2f5;
+  --lf-sticky-hover-bg: #ebf4fd;
+  --lf-sticky-sel-bg: #e0eefc;
+  --lf-sticky-sel-hover-bg: #d4e8fc;
   --scroll-track: #e9e9ee;
   --scroll-thumb: #b4b4bd;
   --scroll-thumb-hover: #8e8e98;
@@ -41,6 +46,11 @@
     --grid-hdr-active-bg: #203b58;
     --grid-selection-bg: #27384b;
     --grid-heading-bg: #293543;
+    --lf-sticky-bg: #2c2c2e;
+    --lf-sticky-hdr-bg: #262629;
+    --lf-sticky-hover-bg: #27384b;
+    --lf-sticky-sel-bg: #253f5c;
+    --lf-sticky-sel-hover-bg: #214973;
     --scroll-track: #232325;
     --scroll-thumb: #55555a;
     --scroll-thumb-hover: #74747b;
@@ -695,6 +705,107 @@ select {
   border-right: 1px solid var(--border-strong);
 }
 .modal-table th.sticky-col { z-index: 3; background: var(--surface-header); }
+
+/* 1.4.2 Modify Food Database (#lf-htbl) — isolated opaque sticky layers (40 > 30 > 20 > 1) */
+#lf-wrap { outline: none; }
+#lf-htbl {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11.5px;
+}
+#lf-htbl th, #lf-htbl td {
+  box-sizing: border-box;
+  padding: 0 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+#lf-htbl th.num, #lf-htbl td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#lf-htbl thead tr:nth-child(1) th {
+  position: sticky;
+  top: 0px;
+  height: 24px;
+  max-height: 24px;
+  line-height: 23px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+}
+#lf-htbl thead tr:nth-child(2) th {
+  position: sticky;
+  top: 24px;
+  height: 24px;
+  max-height: 24px;
+  line-height: 23px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+}
+#lf-htbl thead tr:nth-child(n) th.lf-sticky {
+  z-index: 40;
+  background-color: var(--lf-sticky-hdr-bg);
+}
+#lf-htbl tbody tr:not(.lf-spacer) td {
+  position: relative;
+  z-index: 1;
+  height: 25px;
+  max-height: 25px;
+  line-height: 24px;
+  background-color: var(--lf-sticky-bg);
+}
+#lf-htbl tbody tr.selected td {
+  background-color: var(--lf-sticky-sel-bg);
+}
+#lf-htbl tbody tr:not(.lf-spacer):hover td {
+  background-color: var(--lf-sticky-hover-bg);
+  cursor: pointer;
+}
+#lf-htbl tbody tr.selected:hover td {
+  background-color: var(--lf-sticky-sel-hover-bg);
+}
+#lf-htbl tbody tr:not(.lf-spacer) td.lf-sticky {
+  position: sticky;
+  z-index: 20;
+  background-color: var(--lf-sticky-bg);
+}
+#lf-htbl tbody tr.selected td.lf-sticky {
+  background-color: var(--lf-sticky-sel-bg);
+}
+#lf-htbl tbody tr:not(.lf-spacer):hover td.lf-sticky {
+  background-color: var(--lf-sticky-hover-bg);
+}
+#lf-htbl tbody tr.selected:hover td.lf-sticky {
+  background-color: var(--lf-sticky-sel-hover-bg);
+}
+#lf-htbl .lf-sticky-edge {
+  border-right: 2px solid var(--border-strong);
+  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.12);
+}
+#lf-htbl tbody tr.lf-spacer td {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  cursor: default;
+}
+#lf-htbl tbody td.lf-editing {
+  padding: 1px 2px;
+}
+#lf-cell-inp {
+  width: 100%;
+  height: 21px;
+  padding: 1px 4px;
+  box-sizing: border-box;
+  position: static;
+  z-index: auto;
+  background-color: var(--lf-sticky-bg);
+  outline: none;
+}
 
 .form-grid {
   display: grid;

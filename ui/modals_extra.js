@@ -19,6 +19,7 @@ import {
   printIsolatedHtml,
   openRawRtf,
   openGeneratedTsvPublic,
+  f32RoundHalfEven,
 } from "./modals.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -1135,160 +1136,707 @@ export async function openDietHistoryModal(onTransferPlan) {
   });
 }
 
-// B14. TLebensmittel — Modify food database
+// B14. TLebensmittel — Modify food database (1:1 Native Virtual Grid + lm_info.dat + bilder/*.jpg + rezepte.dat check/prune)
 export async function openModifyFoodDbModal(onDbChanged) {
+  if (!state.loaded) return;
   const foods = await invoke("get_all_foods_cmd");
-  const colsIdx = state.displayIndices.filter((ni) => state.meta[ni]?.name?.trim());
-  let filtered = foods.map((f, i) => ({ f, i }));
+  const nutCols = [];
+  for (let ni = 0; ni < state.meta.length; ni++) {
+    const m = state.meta[ni];
+    if (ni === 0 || (m?.short_name || "").trim()) {
+      nutCols.push(ni);
+    }
+  }
+  const W_CODE = 78;
+  const W_FOOD = 220;
+  const H1 = 24;
+  const H2 = 24;
+  const HDR_H = H1 + H2; // 48
+  const ROW_H = 25;
+  const cols = [
+    { kind: "code", label: "Code", unit: "", width: W_CODE, align: "left" },
+    { kind: "name", label: "Food", unit: "", width: W_FOOD, align: "left" },
+    { kind: "syn", label: "Synonyms", unit: "", width: 190, align: "left" },
+    ...nutCols.map((ni) => {
+      const m = state.meta[ni];
+      return {
+        kind: "nut",
+        ni,
+        label: ni === 0 ? "kJ" : (m?.short_name || `N${ni}`),
+        unit: ni === 0 ? "" : (m?.unit || ""),
+        dec: m?.decimals ?? (ni === 0 ? 0 : 1),
+        width: 78,
+        align: "right",
+      };
+    }),
+    { kind: "waste", label: "Kitchen waste", unit: "%", dec: 1, width: 92, align: "right" },
+    { kind: "portion", label: "Portion", unit: "g", dec: 0, width: 74, align: "right" },
+  ];
+  cols[0].width = W_CODE;
+  cols[1].width = W_FOOD;
+  const TOTAL_W = cols.reduce((s, c) => s + c.width, 0);
+  const SENTINEL_EMPTY = -1.16955e-7;
   let selPos = 0;
+  let selCol = 1;
   let verticalView = false;
   let fixedCol = false;
   let foodClip = null;
   let lastQuery = "";
+  let hasSearched = false;
+  let codeWarnPending = true;
+  let memoDirty = false;
+  let memoCode = foods[0]?.code || "";
+  let memoName = foods[0]?.name || "";
+  let memoLoadSeq = 0;
+  let editingCell = null; // { row, col } in horizontal view
+  let lastSpanKey = "";
+
+  const formatCell = (f, c) => {
+    if (!f) return "";
+    if (c.kind === "code") return f.code || "";
+    if (c.kind === "name") return f.name || "";
+    if (c.kind === "syn") return f.synonyms || "";
+    if (c.kind === "nut") {
+      const v = f.nutrients?.[c.ni];
+      return v == null || v < 0 ? "" : f32RoundHalfEven(v, c.dec);
+    }
+    if (c.kind === "waste") return f32RoundHalfEven(f.kitchen_waste ?? 0, 1);
+    if (c.kind === "portion") return f32RoundHalfEven(f.default_portion_g ?? 0, 0);
+    return "";
+  };
+
+  const applyCellValue = (f, c, rawStr) => {
+    if (!f) return;
+    if (c.kind === "code") {
+      const next = String(rawStr ?? "").trim().slice(0, 7);
+      if (memoCode === f.code) memoCode = next;
+      f.code = next;
+    } else if (c.kind === "name") {
+      const next = String(rawStr ?? "").slice(0, 100);
+      if (memoCode === f.code) memoName = next;
+      f.name = next;
+    } else if (c.kind === "syn") {
+      f.synonyms = String(rawStr ?? "").slice(0, 100);
+    } else if (c.kind === "nut") {
+      const trimmed = String(rawStr ?? "").trim();
+      if (!trimmed) {
+        f.nutrients[c.ni] = SENTINEL_EMPTY;
+      } else {
+        const v = parseNativeFloat(trimmed);
+        f.nutrients[c.ni] = Number.isNaN(v) ? SENTINEL_EMPTY : v;
+      }
+    } else if (c.kind === "waste") {
+      const v = parseNativeFloat(String(rawStr ?? "").trim());
+      f.kitchen_waste = Number.isNaN(v) ? 0 : Math.max(0, Math.min(100, v));
+    } else if (c.kind === "portion") {
+      const v = parseNativeFloat(String(rawStr ?? "").trim());
+      f.default_portion_g = Number.isNaN(v) ? 0 : Math.max(0, v);
+    }
+  };
+
+  const matchesNativeQuery = (f, query) => {
+    const q = String(query ?? "");
+    const hay = ` ${f.name || ""} ${f.synonyms || ""}`.toLowerCase();
+    const sharpIdx = q.indexOf("#");
+    if (sharpIdx > 0 && sharpIdx < q.length - 1) {
+      const p1 = q.slice(0, sharpIdx).toLowerCase();
+      const p2 = q.slice(sharpIdx + 1).toLowerCase();
+      return hay.includes(p1) && hay.includes(p2);
+    }
+    return hay.includes(q.toLowerCase());
+  };
+
+  const nextUniqueZCode = () => {
+    const used = new Set(foods.map((x) => (x.code || "").trim().toUpperCase()));
+    let n = 1;
+    while (n < 999999) {
+      const candidate = `Z${String(n).padStart(6, "0")}`;
+      if (!used.has(candidate)) return candidate;
+      n++;
+    }
+    return "Z999999";
+  };
 
   showModal({
     title: "Food",
-    width: "900px",
+    width: "960px",
     bodyHtml: `
-      <div class="empf-toolbar">
-        <div class="field" style="flex:1;min-width:180px"><label>Additional Information</label><textarea id="lf-memo" rows="2" readonly style="resize:vertical"></textarea></div>
-        <div style="display:grid;grid-template-columns:repeat(4,auto);gap:4px">
-          <button type="button" id="lf-view">Change view</button>
-          <button type="button" id="lf-add">Add food</button>
-          <button type="button" id="lf-del">Delete food</button>
-          <button type="button" id="lf-help">Help</button>
-          <button type="button" id="lf-srch">Search</button>
-          <button type="button" id="lf-copy">Copy</button>
-          <button type="button" id="lf-paste">Paste</button>
-          <button type="button" id="lf-cancel">Cancel</button>
-          <button type="button" id="lf-rep" class="hidden">Repeat search</button>
-          <button type="button" id="lf-pic">Picture</button>
-          <button type="button" id="lf-fix">Fix column</button>
-          <button type="button" id="lf-ok" class="btn-primary">OK</button>
+      <div class="empf-toolbar" style="align-items:flex-start;gap:10px">
+        <div class="field" style="flex:1;min-width:220px">
+          <label for="lf-memo">Additional Information</label>
+          <textarea id="lf-memo" rows="3" style="resize:vertical;min-height:66px"></textarea>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(4,98px);gap:4px;flex-shrink:0">
+          <button type="button" id="lf-view" tabindex="4">Change view</button>
+          <button type="button" id="lf-add" tabindex="3">Add food</button>
+          <button type="button" id="lf-del" tabindex="2">Delete food</button>
+          <button type="button" id="lf-help" tabindex="8">Help</button>
+          <button type="button" id="lf-srch" tabindex="7">Search</button>
+          <button type="button" id="lf-copy" tabindex="5">Copy</button>
+          <button type="button" id="lf-paste" tabindex="6">Paste</button>
+          <button type="button" id="lf-cancel" tabindex="9">Cancel</button>
+          <button type="button" id="lf-rep" class="hidden" tabindex="13">Repeat search</button>
+          <button type="button" id="lf-pic" class="hidden" tabindex="15">Picture</button>
+          <button type="button" id="lf-fix" tabindex="12">Fix column</button>
+          <button type="button" id="lf-ok" class="btn-primary" tabindex="10">OK</button>
         </div>
       </div>
-      <div class="modal-scroll" id="lf-wrap" style="max-height:58vh"></div>`,
+      <div class="modal-scroll" id="lf-wrap" style="max-height:58vh;height:58vh;position:relative" tabindex="1"></div>`,
     onMount: (bd) => {
       const wrap = bd.querySelector("#lf-wrap");
       const memo = bd.querySelector("#lf-memo");
-      const fixBtn = bd.querySelector("#lf-fix");
+      const viewBtn = bd.querySelector("#lf-view");
+      const addBtn = bd.querySelector("#lf-add");
+      const delBtn = bd.querySelector("#lf-del");
+      const srchBtn = bd.querySelector("#lf-srch");
+      const copyBtn = bd.querySelector("#lf-copy");
+      const pasteBtn = bd.querySelector("#lf-paste");
       const repBtn = bd.querySelector("#lf-rep");
+      const picBtn = bd.querySelector("#lf-pic");
+      const fixBtn = bd.querySelector("#lf-fix");
 
-      const runSearch = (q) => {
-        const ql = q.toLowerCase();
-        const start = lastQuery === q ? selPos + 1 : 0;
-        lastQuery = q;
-        let idx = filtered.findIndex(({ f }, k) => k >= start && (f.name.toLowerCase().includes(ql) || f.code.toLowerCase().includes(ql)));
-        if (idx < 0) idx = filtered.findIndex(({ f }) => f.name.toLowerCase().includes(ql) || f.code.toLowerCase().includes(ql));
-        if (idx >= 0) { selPos = idx; repBtn.classList.remove("hidden"); render(); }
+      const colGroupHtml = `<colgroup>${cols.map((c) => `<col style="width:${c.width}px"/>`).join("")}</colgroup>`;
+      const colSizeStyle = (ci) => {
+        if (ci === 0) return `width:${W_CODE}px;min-width:${W_CODE}px;max-width:${W_CODE}px;`;
+        if (ci === 1) return `width:${W_FOOD}px;min-width:${W_FOOD}px;max-width:${W_FOOD}px;`;
+        return "";
+      };
+      const stickyStyle = (ci) => {
+        const base = colSizeStyle(ci);
+        if (!fixedCol) return base;
+        if (ci === 0) return `${base}left:0px;`;
+        if (ci === 1) return `${base}left:${W_CODE}px;`;
+        return base;
+      };
+      const stickyCls = (ci) => {
+        if (!fixedCol) return "";
+        if (ci === 0) return "lf-sticky";
+        if (ci === 1) return "lf-sticky lf-sticky-edge";
+        return "";
       };
 
-      const render = () => {
-        const cur = filtered[selPos]?.f;
-        memo.value = cur ? `${cur.code} · Std: ${cur.default_portion_g} g · Waste: ${cur.kitchen_waste}% · Portions: ${cur.portions?.length || 0}` : "";
-        if (verticalView && cur) {
-          const pRows = (cur.portions || []).map((p, pi) => `<tr><td>Portion ${pi + 1}</td><td>g</td><td class="num"><input class="lf-vp" data-pi="${pi}" type="number" step="1" value="${Math.round(p.grams || 0)}" style="width:90px;text-align:right"/></td></tr>`).join("");
-          wrap.innerHTML = `<table class="modal-table"><thead><tr><th>Property / Nutrient</th><th>Unit</th><th class="num">Value</th></tr></thead><tbody>
-            <tr><td>Standard portion</td><td>g</td><td class="num"><input id="lf-v-std" type="number" step="1" value="${cur.default_portion_g || 0}" style="width:90px;text-align:right"/></td></tr>
-            <tr><td>Kitchen waste</td><td>%</td><td class="num"><input id="lf-v-waste" type="number" min="0" max="100" step="0.1" value="${Number((cur.kitchen_waste || 0).toFixed(1))}" style="width:90px;text-align:right"/></td></tr>
-            ${pRows}
-            ${colsIdx.map((ni) => `<tr><td>${esc(state.meta[ni]?.name)}</td><td>${esc(state.meta[ni]?.unit)}</td><td class="num"><input class="lf-vn" data-ni="${ni}" type="number" step="0.1" value="${cur.nutrients[ni] >= 0 ? cur.nutrients[ni].toFixed(1) : ""}" style="width:90px;text-align:right"/></td></tr>`).join("")}
-          </tbody></table>`;
-          wrap.querySelector("#lf-v-std").onchange = (e) => { cur.default_portion_g = parseFloat(e.target.value) || 0; render(); };
-          wrap.querySelector("#lf-v-waste").onchange = (e) => { cur.kitchen_waste = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)); render(); };
-          wrap.querySelectorAll(".lf-vp").forEach((inp) => {
-            inp.onchange = () => { const pi = parseInt(inp.dataset.pi, 10); if (cur.portions[pi]) cur.portions[pi].grams = parseFloat(inp.value) || 0; };
+      const updateToolbarVisibility = () => {
+        const cur = foods[selPos];
+        addBtn.classList.toggle("hidden", verticalView);
+        delBtn.classList.toggle("hidden", verticalView);
+        srchBtn.classList.toggle("hidden", verticalView);
+        copyBtn.classList.toggle("hidden", verticalView);
+        pasteBtn.classList.toggle("hidden", verticalView);
+        fixBtn.classList.toggle("hidden", verticalView);
+        repBtn.classList.toggle("hidden", verticalView || !hasSearched);
+        picBtn.classList.toggle("hidden", !cur?.has_picture);
+      };
+
+      const maybeWarnCodeCol = () => {
+        if (codeWarnPending) {
+          codeWarnPending = false;
+          openMessageModal({
+            title: "Information",
+            message: "If you change the food code all connections are lost for this food to existing food records and recipes!",
           });
-          wrap.querySelectorAll(".lf-vn").forEach((inp) => {
-            inp.onchange = () => {
-              const ni = parseInt(inp.dataset.ni, 10);
-              const v = parseFloat(inp.value);
-              cur.nutrients[ni] = Number.isNaN(v) ? -1 : v;
-            };
-          });
+        }
+      };
+
+      const flushMemo = async () => {
+        if (!memoDirty || !memoCode.trim()) return;
+        const codeToSave = memoCode;
+        const nameToSave = memoName;
+        const textToSave = memo.value;
+        memoDirty = false;
+        try {
+          await invoke("write_lm_info_cmd", { code: codeToSave, name: nameToSave, text: textToSave });
+        } catch (err) {
+          openMessageModal({ title: "Additional Information", message: String(err) });
+        }
+      };
+
+      const loadMemoForRow = async (pos) => {
+        const f = foods[pos];
+        memoCode = f?.code || "";
+        memoName = f?.name || "";
+        memoDirty = false;
+        if (!f?.code?.trim()) {
+          memo.value = "";
           return;
         }
-        const winStart = Math.max(0, selPos - 10);
-        const slice = filtered.slice(winStart, winStart + 120);
-        wrap.innerHTML = `<table class="modal-table"><thead><tr>
-          <th class="${fixedCol ? "sticky-col" : ""}">Code</th><th class="${fixedCol ? "sticky-col" : ""}">Food</th><th class="num">Std g</th><th class="num">Waste %</th>
-          ${colsIdx.map((ni) => `<th class="num">${esc(state.meta[ni]?.short_name || "")}</th>`).join("")}
-        </tr></thead><tbody id="lf-tb"></tbody></table>`;
-        const tb = wrap.querySelector("#lf-tb");
-        slice.forEach(({ f }, offset) => {
-          const gi = winStart + offset;
-          const tr = document.createElement("tr");
-          if (gi === selPos) tr.classList.add("selected");
-          tr.innerHTML = `<td><input type="text" value="${esc(f.code)}" style="width:74px"/></td>
-            <td><input type="text" value="${esc(f.name)}" style="width:210px"/></td>
-            <td class="num"><input type="number" step="1" value="${f.default_portion_g}" style="width:54px;text-align:right"/></td>
-            <td class="num"><input type="number" min="0" max="100" step="0.1" value="${Number((f.kitchen_waste || 0).toFixed(1))}" style="width:48px;text-align:right"/></td>
-            ${colsIdx.map((ni) => `<td class="num"><input data-ni="${ni}" type="number" step="0.1" value="${f.nutrients[ni] >= 0 ? f.nutrients[ni].toFixed(1) : ""}" style="width:60px;text-align:right"/></td>`).join("")}`;
-          tr.onclick = () => { if (selPos !== gi) { selPos = gi; render(); } };
-          const inputs = tr.querySelectorAll("input");
-          inputs[0].onchange = () => { f.code = inputs[0].value.trim(); };
-          inputs[1].onchange = () => { f.name = inputs[1].value; };
-          inputs[2].onchange = () => { f.default_portion_g = parseFloat(inputs[2].value) || 0; };
-          inputs[3].onchange = () => { f.kitchen_waste = Math.max(0, Math.min(100, parseFloat(inputs[3].value) || 0)); };
-          for (let j = 4; j < inputs.length; j++) {
-            inputs[j].onchange = () => {
-              const ni = parseInt(inputs[j].dataset.ni, 10);
-              const v = parseFloat(inputs[j].value);
-              f.nutrients[ni] = Number.isNaN(v) ? -1 : v;
-            };
+        const seq = ++memoLoadSeq;
+        try {
+          const txt = await invoke("read_lm_info_cmd", { code: f.code });
+          if (seq === memoLoadSeq && foods[selPos]?.code === f.code) {
+            memo.value = txt || "";
           }
-          tb.appendChild(tr);
+        } catch {
+          if (seq === memoLoadSeq) memo.value = "";
+        }
+      };
+
+      const switchActiveRow = async (newPos, warnCode = false) => {
+        if (newPos < 0 || newPos >= foods.length) return;
+        const changed = newPos !== selPos;
+        if (changed) {
+          await flushMemo();
+          selPos = newPos;
+          await loadMemoForRow(selPos);
+        }
+        updateToolbarVisibility();
+        if (warnCode) maybeWarnCodeCol();
+      };
+
+      const commitInlineInput = () => {
+        const inp = wrap.querySelector("#lf-cell-inp");
+        if (!inp || !editingCell) return;
+        inp.onblur = null;
+        const f = foods[editingCell.row];
+        const c = cols[editingCell.col];
+        if (f && c) applyCellValue(f, c, inp.value);
+        editingCell = null;
+      };
+
+      const ensureRowVisible = (pos) => {
+        if (verticalView) return;
+        const top = pos * ROW_H;
+        const viewH = Math.max(ROW_H * 4, (wrap.clientHeight || 420) - HDR_H);
+        if (top < wrap.scrollTop) {
+          wrap.scrollTop = top;
+        } else if (top + ROW_H > wrap.scrollTop + viewH) {
+          wrap.scrollTop = top + ROW_H - viewH;
+        }
+      };
+
+      const ensureColVisible = (ci) => {
+        if (verticalView) return;
+        let left = 0;
+        for (let k = 0; k < ci; k++) left += cols[k].width;
+        const w = cols[ci]?.width || 80;
+        const stickyW = fixedCol ? cols[0].width + cols[1].width : 0;
+        if (ci > (fixedCol ? 1 : -1)) {
+          if (left < wrap.scrollLeft + stickyW) wrap.scrollLeft = Math.max(0, left - stickyW);
+          else if (left + w > wrap.scrollLeft + wrap.clientWidth) wrap.scrollLeft = left + w - wrap.clientWidth + 12;
+        }
+      };
+
+      const renderRowHtml = (i) => {
+        const f = foods[i];
+        const isRowSel = i === selPos;
+        const tds = cols.map((c, ci) => {
+          const val = formatCell(f, c);
+          const isEdit = editingCell && editingCell.row === i && editingCell.col === ci;
+          const cls = [c.align === "right" ? "num" : "", stickyCls(ci), isEdit ? "lf-editing" : ""].filter(Boolean).join(" ");
+          const st = stickyStyle(ci);
+          const clsAttr = cls ? ` class="${cls}"` : "";
+          const stAttr = st ? ` style="${st}"` : "";
+          if (isEdit) {
+            const maxAttr = c.kind === "code" ? ' maxlength="7"' : (c.kind === "name" || c.kind === "syn") ? ' maxlength="100"' : "";
+            return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}><input id="lf-cell-inp" type="text"${maxAttr} value="${esc(val)}" style="text-align:${c.align}" /></td>`;
+          }
+          return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}>${esc(val)}</td>`;
+        }).join("");
+        return `<tr data-r="${i}"${isRowSel ? ' class="selected"' : ""}>${tds}</tr>`;
+      };
+
+      const renderHorizontal = (force = false) => {
+        const prevScrollTop = wrap.scrollTop;
+        const prevScrollLeft = wrap.scrollLeft;
+        const viewH = wrap.clientHeight || 420;
+        const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
+        const visCount = Math.ceil(viewH / ROW_H) + 10;
+        const end = Math.min(foods.length, start + visCount);
+
+        let tbl = wrap.querySelector("#lf-htbl");
+        if (tbl && !force && editingCell && (editingCell.row < start || editingCell.row >= end)) {
+          commitInlineInput();
+        }
+
+        const spanKey = `${start}:${end}:${fixedCol}:${selPos}:${editingCell ? `${editingCell.row},${editingCell.col}` : ""}:${foods.length}`;
+        if (!force && spanKey === lastSpanKey && tbl) return;
+        lastSpanKey = spanKey;
+
+        const updateThead = (tableEl) => {
+          const hdrRows = tableEl.querySelectorAll("thead tr");
+          hdrRows.forEach((tr) => {
+            const ths = tr.children;
+            for (let ci = 0; ci < cols.length && ci < ths.length; ci++) {
+              const c = cols[ci];
+              const th = ths[ci];
+              th.className = [c.align === "right" ? "num" : "", stickyCls(ci)].filter(Boolean).join(" ");
+              const st = stickyStyle(ci);
+              if (st) th.setAttribute("style", st);
+              else th.removeAttribute("style");
+            }
+          });
+        };
+
+        if (!tbl) {
+          const thClass = (c, ci) => {
+            const cls = [c.align === "right" ? "num" : "", stickyCls(ci)].filter(Boolean).join(" ");
+            return cls ? ` class="${cls}"` : "";
+          };
+          const thStyle = (ci) => {
+            const st = stickyStyle(ci);
+            return st ? ` style="${st}"` : "";
+          };
+          const r0 = cols.map((c, ci) => `<th${thClass(c, ci)}${thStyle(ci)}>${esc(c.label)}</th>`).join("");
+          const r1 = cols.map((c, ci) => `<th${thClass(c, ci)}${thStyle(ci)}>${esc(c.unit)}</th>`).join("");
+          wrap.innerHTML = `<table class="lf-table" id="lf-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>${r0}</tr><tr>${r1}</tr></thead><tbody id="lf-tb"></tbody></table>`;
+          tbl = wrap.querySelector("#lf-htbl");
+        } else if (force) {
+          updateThead(tbl);
+        }
+
+        const tb = tbl.querySelector("#lf-tb");
+        const topH = start * ROW_H;
+        const botH = Math.max(0, (foods.length - end) * ROW_H);
+        const topSpacer = topH > 0 ? `<tr class="lf-spacer"><td colspan="${cols.length}" style="height:${topH}px"></td></tr>` : "";
+        const botSpacer = botH > 0 ? `<tr class="lf-spacer"><td colspan="${cols.length}" style="height:${botH}px"></td></tr>` : "";
+
+        const oldInp = tb.querySelector("#lf-cell-inp");
+        const oldTr = oldInp ? oldInp.closest("tr[data-r]") : null;
+        const keepEditRow = !force && editingCell && oldInp && oldTr && oldTr.parentElement === tb
+          && Number(oldTr.dataset.r) === editingCell.row
+          && editingCell.row >= start && editingCell.row < end;
+
+        if (keepEditRow) {
+          while (oldTr.previousSibling) oldTr.previousSibling.remove();
+          while (oldTr.nextSibling) oldTr.nextSibling.remove();
+          const beforeParts = [];
+          if (topSpacer) beforeParts.push(topSpacer);
+          for (let i = start; i < editingCell.row; i++) beforeParts.push(renderRowHtml(i));
+          if (beforeParts.length) oldTr.insertAdjacentHTML("beforebegin", beforeParts.join(""));
+          const afterParts = [];
+          for (let i = editingCell.row + 1; i < end; i++) afterParts.push(renderRowHtml(i));
+          if (botSpacer) afterParts.push(botSpacer);
+          if (afterParts.length) oldTr.insertAdjacentHTML("afterend", afterParts.join(""));
+          if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
+          if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+          return;
+        }
+
+        if (oldInp) oldInp.onblur = null;
+        const parts = [];
+        if (topSpacer) parts.push(topSpacer);
+        for (let i = start; i < end; i++) parts.push(renderRowHtml(i));
+        if (botSpacer) parts.push(botSpacer);
+        tb.innerHTML = parts.join("");
+
+        if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
+        if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+
+        const inp = tb.querySelector("#lf-cell-inp");
+        if (inp) {
+          const myCell = editingCell;
+          inp.focus({ preventScroll: true });
+          inp.select();
+          inp.onblur = () => {
+            if (!editingCell || editingCell !== myCell) return;
+            commitInlineInput();
+            renderHorizontal(true);
+          };
+          inp.onkeydown = async (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              const r = editingCell.row;
+              const c = editingCell.col;
+              commitInlineInput();
+              let nextR = r;
+              let nextC = c + 1;
+              if (nextC >= cols.length) {
+                nextC = 1;
+                nextR = r + 1 < foods.length ? r + 1 : 0;
+              }
+              await switchActiveRow(nextR, nextC === 0);
+              selCol = nextC;
+              editingCell = { row: selPos, col: selCol };
+              ensureRowVisible(selPos);
+              ensureColVisible(selCol);
+              renderHorizontal(true);
+            } else if (ev.key === "Escape") {
+              ev.preventDefault();
+              editingCell = null;
+              renderHorizontal(true);
+            } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+              ev.preventDefault();
+              const delta = ev.key === "ArrowUp" ? -1 : 1;
+              const targetR = Math.max(0, Math.min(foods.length - 1, editingCell.row + delta));
+              const keepC = editingCell.col;
+              commitInlineInput();
+              await switchActiveRow(targetR, keepC === 0);
+              selCol = keepC;
+              editingCell = { row: selPos, col: selCol };
+              ensureRowVisible(selPos);
+              renderHorizontal(true);
+            }
+          };
+        }
+      };
+
+      const renderVertical = () => {
+        const cur = foods[selPos];
+        if (!cur) {
+          wrap.innerHTML = `<div style="padding:12px;color:var(--muted)">No food records loaded.</div>`;
+          return;
+        }
+        const pRows = (cur.portions || []).map((p, pi) => `<tr data-vc="p" data-pi="${pi}"><td>${esc(p.label || `Portion ${pi + 1}`)}</td><td>g</td><td class="num"><input class="lf-vp" data-pi="${pi}" type="number" step="1" value="${esc(f32RoundHalfEven(p.grams || 0, 0))}" style="width:95px;text-align:right"/></td></tr>`).join("");
+        const vRows = cols.map((c, ci) => {
+          const val = formatCell(cur, c);
+          const isText = c.kind === "code" || c.kind === "name" || c.kind === "syn";
+          const maxAttr = c.kind === "code" ? ' maxlength="7"' : (c.kind === "name" || c.kind === "syn") ? ' maxlength="100"' : "";
+          return `<tr data-ci="${ci}"><td>${esc(c.label)}</td><td>${esc(c.unit)}</td><td class="${c.align === "right" ? "num" : ""}"><input class="lf-vc" data-ci="${ci}" type="text"${maxAttr} value="${esc(val)}" style="width:${isText ? "260px" : "95px"};text-align:${c.align}"/></td></tr>`;
+        }).join("");
+        wrap.innerHTML = `<table class="modal-table compact-table" id="lf-vtbl"><thead><tr><th style="width:240px">Property / Nutrient</th><th style="width:70px">Unit</th><th>Value</th></tr></thead><tbody>${vRows}${pRows}</tbody></table>`;
+        wrap.querySelectorAll(".lf-vc").forEach((inp) => {
+          const ci = Number(inp.dataset.ci);
+          const colDef = cols[ci];
+          inp.onfocus = () => {
+            if (colDef?.kind === "code") maybeWarnCodeCol();
+          };
+          inp.onchange = () => {
+            applyCellValue(cur, colDef, inp.value);
+            if (colDef.kind !== "code" && colDef.kind !== "name" && colDef.kind !== "syn") {
+              inp.value = formatCell(cur, colDef);
+            }
+            if (colDef.kind === "code" || colDef.kind === "name") loadMemoForRow(selPos);
+          };
+        });
+        wrap.querySelectorAll(".lf-vp").forEach((inp) => {
+          inp.onchange = () => {
+            const pi = Number(inp.dataset.pi);
+            const v = parseNativeFloat(inp.value);
+            if (cur.portions[pi]) cur.portions[pi].grams = Number.isNaN(v) ? 0 : Math.max(0, v);
+          };
         });
       };
 
-      bd.querySelector("#lf-view").onclick = () => { verticalView = !verticalView; render(); };
-      bd.querySelector("#lf-fix").onclick = () => { fixedCol = !fixedCol; fixBtn.textContent = fixedCol ? "Unfix column" : "Fix column"; render(); };
-      bd.querySelector("#lf-add").onclick = () => {
-        const nf = { code: `Z${String(foods.length).padStart(6, "0")}`.slice(0, 7), name: "New food", nutrients: new Array(225).fill(-1), default_portion_g: 100, portions: [], kitchen_waste: 0 };
-        foods.push(nf);
-        filtered.push({ f: nf, i: foods.length - 1 });
-        selPos = filtered.length - 1;
-        render();
+      const render = (force = false) => {
+        updateToolbarVisibility();
+        if (verticalView) renderVertical();
+        else renderHorizontal(force);
       };
-      bd.querySelector("#lf-del").onclick = () => {
-        const item = filtered[selPos];
-        if (!item) return;
-        foods.splice(item.i, 1);
-        filtered = foods.map((f, i) => ({ f, i }));
-        selPos = Math.min(selPos, Math.max(0, filtered.length - 1));
-        render();
+
+      wrap.addEventListener("scroll", () => {
+        if (!verticalView) renderHorizontal(false);
+      });
+
+      wrap.addEventListener("mousedown", async (ev) => {
+        if (verticalView) return;
+        const td = ev.target.closest("td[data-r][data-c]");
+        if (!td || ev.target.id === "lf-cell-inp") return;
+        ev.preventDefault();
+        const r = Number(td.dataset.r);
+        const c = Number(td.dataset.c);
+        if (editingCell && editingCell.row === r && editingCell.col === c) return;
+        commitInlineInput();
+        await switchActiveRow(r, c === 0);
+        selCol = c;
+        editingCell = { row: r, col: c };
+        renderHorizontal(true);
+      });
+
+      memo.oninput = () => {
+        memoDirty = true;
       };
-      bd.querySelector("#lf-copy").onclick = () => { if (filtered[selPos]) foodClip = JSON.parse(JSON.stringify(filtered[selPos].f)); };
-      bd.querySelector("#lf-paste").onclick = () => {
-        if (!foodClip || !filtered[selPos]) return;
-        const target = filtered[selPos].f;
-        target.nutrients = [...foodClip.nutrients];
-        target.default_portion_g = foodClip.default_portion_g;
-        render();
+
+      viewBtn.onclick = async () => {
+        commitInlineInput();
+        verticalView = !verticalView;
+        lastSpanKey = "";
+        wrap.scrollTop = 0;
+        render(true);
+        if (!verticalView) {
+          ensureRowVisible(selPos);
+          renderHorizontal(true);
+        }
       };
-      bd.querySelector("#lf-srch").onclick = () => openInputBoxModal({ title: "Searching", prompt: "Please enter the food for searching", onOk: runSearch });
-      repBtn.onclick = () => { if (lastQuery) runSearch(lastQuery); };
-      bd.querySelector("#lf-pic").onclick = () => {
-        const f = filtered[selPos]?.f;
-        if (f) openMessageModal({ title: "LM_bild", message: `${f.code} — ${f.name}` });
+
+      fixBtn.onclick = () => {
+        commitInlineInput();
+        fixedCol = !fixedCol;
+        fixBtn.textContent = fixedCol ? "Unfix column" : "Fix column";
+        render(true);
       };
+
+      addBtn.onclick = async () => {
+        commitInlineInput();
+        await flushMemo();
+        const code = nextUniqueZCode();
+        const nf = {
+          code,
+          name: "",
+          synonyms: "",
+          nutrients: new Array(state.meta.length || 224).fill(SENTINEL_EMPTY),
+          default_portion_g: 0,
+          portions: [],
+          kitchen_waste: 0,
+          has_picture: false,
+        };
+        const insertAt = Math.max(0, Math.min(selPos, foods.length));
+        foods.splice(insertAt, 0, nf);
+        selPos = insertAt;
+        selCol = 1;
+        editingCell = { row: selPos, col: 1 };
+        await loadMemoForRow(selPos);
+        ensureRowVisible(selPos);
+        render(true);
+      };
+
+      delBtn.onclick = () => {
+        commitInlineInput();
+        const f = foods[selPos];
+        if (!f) return;
+        const dispName = f.name || f.code;
+        openMessageModal({
+          title: "Confirm",
+          message: `Should ${dispName} be deleted?`,
+          buttons: [
+            { label: "No" },
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                try {
+                  const used = await invoke("is_food_used_in_recipes_cmd", { code: f.code });
+                  if (used) {
+                    openMessageModal({
+                      title: "Information",
+                      message: `${dispName} is part of a recipe and could therefore not deleted`,
+                    });
+                    return;
+                  }
+                } catch (err) {
+                  openMessageModal({ title: "Delete food", message: String(err) });
+                  return;
+                }
+                foods.splice(selPos, 1);
+                selPos = Math.max(0, Math.min(selPos, foods.length - 1));
+                editingCell = null;
+                memoDirty = false;
+                await loadMemoForRow(selPos);
+                ensureRowVisible(selPos);
+                render(true);
+              },
+            },
+          ],
+        });
+      };
+
+      copyBtn.onclick = () => {
+        commitInlineInput();
+        if (foods[selPos]) foodClip = JSON.parse(JSON.stringify(foods[selPos]));
+      };
+
+      pasteBtn.onclick = () => {
+        commitInlineInput();
+        if (!foodClip || !foods[selPos]) return;
+        openMessageModal({
+          title: "Confirm",
+          message: "Should the food in the current line be replaced with the food in the clipboard?",
+          buttons: [
+            { label: "No" },
+            {
+              label: "Yes",
+              primary: true,
+              onClick: () => {
+                const target = foods[selPos];
+                target.name = foodClip.name || "";
+                target.synonyms = foodClip.synonyms || "";
+                target.nutrients = [...(foodClip.nutrients || [])];
+                target.default_portion_g = foodClip.default_portion_g ?? 0;
+                target.kitchen_waste = foodClip.kitchen_waste ?? 0;
+                target.portions = JSON.parse(JSON.stringify(foodClip.portions || []));
+                render(true);
+              },
+            },
+          ],
+        });
+      };
+
+      const runSearch = async (q) => {
+        commitInlineInput();
+        const query = String(q ?? "");
+        lastQuery = query;
+        let hitIdx = -1;
+        for (let i = selPos + 1; i < foods.length; i++) {
+          if (matchesNativeQuery(foods[i], query)) {
+            hitIdx = i;
+            break;
+          }
+        }
+        if (hitIdx >= 0) {
+          hasSearched = true;
+          editingCell = null;
+          await switchActiveRow(hitIdx, false);
+          ensureRowVisible(selPos);
+          render(true);
+        } else {
+          editingCell = null;
+          await switchActiveRow(0, false);
+          wrap.scrollTop = 0;
+          render(true);
+          openMessageModal({
+            title: "Information",
+            message: "No food found! Please try less letters, no capitals or different writing.",
+          });
+        }
+      };
+
+      srchBtn.onclick = () => openInputBoxModal({
+        title: "Searching",
+        prompt: "Please enter the food for searching",
+        value: lastQuery,
+        onOk: (val) => { runSearch(val); },
+      });
+      repBtn.onclick = () => runSearch(lastQuery);
+
+      picBtn.onclick = async () => {
+        const f = foods[selPos];
+        if (!f) return;
+        try {
+          const hit = await invoke("find_food_picture_cmd", { code: f.code });
+          if (hit) {
+            const [fname, dataUrl] = hit;
+            showModal({
+              title: `LM_bild — ${f.code}`,
+              width: "610px",
+              bodyHtml: `<div style="text-align:center"><img src="${dataUrl}" alt="${esc(fname)}" style="max-width:100%;max-height:420px;border-radius:4px" /></div>`,
+              buttons: [{ label: "OK", primary: true, onClick: closeModal }],
+            });
+            return;
+          }
+        } catch { /* fallback below */ }
+        openMessageModal({
+          title: "LM_bild",
+          message: `${f.code} — ${f.name}\n(No local image file matching ${f.code} found in ${state.dataDir}/bilder)`,
+        });
+      };
+
       bd.querySelector("#lf-help").onclick = () => openHelpModal("contents", 15);
       bd.querySelector("#lf-cancel").onclick = closeModal;
       bd.querySelector("#lf-ok").onclick = () => {
+        commitInlineInput();
         openMessageModal({
           title: "Confirm",
           message: "Do you want to save modifications?",
           buttons: [
-            { label: "No" },
-            { label: "Yes", primary: true, onClick: async () => {
-              await invoke("save_bls_foods_cmd", { foods });
-              closeModal();
-              onDbChanged?.();
-            }},
+            { label: "No", onClick: closeModal },
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                try {
+                  await flushMemo();
+                  await invoke("save_modified_foods_cmd", { foods });
+                  closeModal();
+                  await onDbChanged?.();
+                } catch (err) {
+                  openMessageModal({ title: "Save Error", message: String(err) });
+                }
+              },
+            },
           ],
         });
       };
-      render();
+
+      render(true);
+      loadMemoForRow(selPos);
     },
   });
 }

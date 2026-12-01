@@ -74,11 +74,15 @@ pub struct PortionOption {
 pub struct FoodRecord {
     pub code: String,
     pub name: String,
+    #[serde(default)]
+    pub synonyms: String,
     pub nutrients: Vec<f32>,
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
     #[serde(default)]
     pub kitchen_waste: f32,
+    #[serde(default)]
+    pub has_picture: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +171,8 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
     let mut foods = Vec::with_capacity(data.len() / BLS_RECORD_SIZE);
     for rec in data.chunks_exact(BLS_RECORD_SIZE) {
         let code = short_str(&rec[0..8], 7);
-        let name = short_str(&rec[8..209], 200);
+        let name = short_str(&rec[8..109], 100);
+        let synonyms = short_str(&rec[109..210], 100);
         let mut nutrients = Vec::with_capacity(NUM_NUTRIENTS);
         for k in 0..NUM_NUTRIENTS {
             nutrients.push(read_f32_le(rec, 0x0D2 + k * 4));
@@ -187,13 +192,16 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
         }
         let raw_waste = read_f32_le(rec, 0x47E);
         let kitchen_waste = if raw_waste.is_finite() && raw_waste > 0.0 { raw_waste } else { 0.0 };
+        let has_picture = rec[0x483] != 0;
         foods.push(FoodRecord {
             code,
             name,
+            synonyms,
             nutrients,
             default_portion_g,
             portions,
             kitchen_waste,
+            has_picture,
         });
     }
     Ok(foods)
@@ -2228,7 +2236,8 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
     for f in foods {
         let mut rec = [0_u8; BLS_RECORD_SIZE];
         write_short_str(&mut rec[0..8], 7, &f.code);
-        write_short_str(&mut rec[8..209], 200, &f.name);
+        write_short_str(&mut rec[8..109], 100, &f.name);
+        write_short_str(&mut rec[109..210], 100, &f.synonyms);
         for k in 0..NUM_NUTRIENTS {
             let v = *f.nutrients.get(k).unwrap_or(&-1.16955e-7);
             rec[0x0D2 + k * 4..0x0D6 + k * 4].copy_from_slice(&v.to_le_bytes());
@@ -2240,11 +2249,222 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
             rec[0x476 + p] = ucode;
         }
         rec[0x47E..0x482].copy_from_slice(&f.kitchen_waste.to_le_bytes());
-        rec[0x482] = if f.code.starts_with('_') { b'_' } else { b'B' };
-        rec[0x483] = 0;
+        rec[0x482] = b'B';
+        rec[0x483] = u8::from(f.has_picture);
         buf.extend_from_slice(&rec);
     }
     fs::write(path, buf).map_err(|e| format!("Failed saving bls.dat: {e}"))
+}
+
+fn lm_info_header_code(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix('°')?;
+    Some(rest.split('\t').next().unwrap_or("").trim())
+}
+
+/// Reads the Additional Information (Memo1) text for a food code from lm_info.dat.
+pub fn read_lm_info_entry(path: &Path, code: &str) -> Result<String, String> {
+    let target = code.trim();
+    if target.is_empty() || !path.exists() {
+        return Ok(String::new());
+    }
+    let raw = fs::read(path).map_err(|e| format!("Failed reading lm_info.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut active = false;
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if let Some(hdr_code) = lm_info_header_code(line) {
+            if active {
+                break;
+            }
+            if hdr_code == target {
+                active = true;
+            }
+        } else if active {
+            lines.push(line);
+        }
+    }
+    while lines.first().is_some_and(|s| s.trim().is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|s| s.trim().is_empty()) {
+        lines.pop();
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Updates or deletes a food code's Additional Information block in lm_info.dat (with lm_info.bak backup).
+pub fn write_lm_info_entry(path: &Path, code: &str, name: &str, text_val: &str) -> Result<(), String> {
+    let target = code.trim();
+    if target.is_empty() {
+        return Ok(());
+    }
+    if path.exists() {
+        let _ = fs::copy(path, path.with_extension("bak"));
+    }
+    let existing = if path.exists() {
+        let raw = fs::read(path).map_err(|e| format!("Failed reading lm_info.dat: {e}"))?;
+        decode_cp1252(&raw)
+    } else {
+        String::new()
+    };
+    let mut kept = String::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        if let Some(hdr_code) = lm_info_header_code(line) {
+            skipping = hdr_code == target;
+        }
+        if !skipping {
+            kept.push_str(line);
+            kept.push_str("\r\n");
+        }
+    }
+    let mut new_lines: Vec<&str> = text_val.lines().collect();
+    while new_lines.last().is_some_and(|s| s.trim().is_empty()) {
+        new_lines.pop();
+    }
+    if !new_lines.is_empty() {
+        let trimmed_kept = kept.trim_end_matches(&['\r', '\n'][..]);
+        let mut out = if trimmed_kept.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed_kept}\r\n\r\n")
+        };
+        out.push_str(&format!("°{}\t{}\t\r\n\r\n", target, name.trim()));
+        for nl in new_lines {
+            out.push_str(nl.trim_end_matches('\r'));
+            out.push_str("\r\n");
+        }
+        out.push_str("\r\n");
+        kept = out;
+    } else {
+        let trimmed_kept = kept.trim_end_matches(&['\r', '\n'][..]);
+        kept = if trimmed_kept.is_empty() { String::new() } else { format!("{trimmed_kept}\r\n") };
+    }
+    fs::write(path, encode_cp1252(&kept)).map_err(|e| format!("Failed writing lm_info.dat: {e}"))
+}
+
+/// Native Button2Click check: returns true if a non-(_,X,Y) food code is referenced in rezepte.dat.
+pub fn is_food_code_used_in_rezepte(rezepte_path: &Path, code: &str) -> Result<bool, String> {
+    let c = code.trim();
+    if c.is_empty() || c.starts_with('_') || c.starts_with('X') || c.starts_with('Y') || !rezepte_path.exists() {
+        return Ok(false);
+    }
+    let raw = fs::read(rezepte_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    Ok(text.lines().any(|line| {
+        line.split('\t').nth(1).is_some_and(|col| col.trim() == c)
+    }))
+}
+
+/// Native BitBtn1Click sync: backs up rezepte.dat -> rezepte.bak and prunes deleted (_,X,Y) recipes cleanly.
+pub fn prune_rezepte_against_foods(rezepte_path: &Path, foods: &[FoodRecord]) -> Result<bool, String> {
+    if !rezepte_path.exists() {
+        return Ok(false);
+    }
+    let _ = fs::copy(rezepte_path, rezepte_path.with_extension("bak"));
+    let valid_codes: std::collections::HashSet<&str> = foods
+        .iter()
+        .map(|f| f.code.trim())
+        .filter(|c| c.starts_with('_') || c.starts_with('X') || c.starts_with('Y'))
+        .collect();
+    let raw = fs::read(rezepte_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+
+    let mut out = String::new();
+    let mut keep_block = false;
+    let mut in_block = false;
+    let mut blank_run = 0_usize;
+    let mut any_pruned = false;
+
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "///" || t == "---" || t == "***" {
+            if in_block {
+                if keep_block {
+                    out.push_str(line);
+                    out.push_str("\r\n");
+                }
+                in_block = false;
+            }
+            blank_run = 0;
+            continue;
+        }
+        if t.is_empty() {
+            if in_block {
+                blank_run += 1;
+                if keep_block {
+                    out.push_str("\r\n");
+                }
+                if blank_run >= 2 {
+                    in_block = false;
+                }
+            }
+            continue;
+        }
+        blank_run = 0;
+        if !in_block {
+            let cols: Vec<&str> = line.split('\t').collect();
+            let hdr_code = cols.get(1).map(|s| s.trim()).unwrap_or("");
+            keep_block = valid_codes.contains(hdr_code);
+            if !keep_block && !hdr_code.is_empty() {
+                any_pruned = true;
+            }
+            in_block = true;
+        }
+        if keep_block {
+            out.push_str(line.trim_end_matches('\r'));
+            out.push_str("\r\n");
+        }
+    }
+    fs::write(rezepte_path, encode_cp1252(&out)).map_err(|e| format!("Failed updating rezepte.dat: {e}"))?;
+    Ok(any_pruned)
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TBL[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 { TBL[((n >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TBL[(n & 0x3F) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Searches <data_dir>/bilder/*.jpg matching code (TLM_bild__FormCreate) and returns (filename, data_url).
+pub fn find_food_picture_data_url(data_dir: &Path, code: &str) -> Result<Option<(String, String)>, String> {
+    let c_up = code.trim().to_uppercase();
+    let bilder = data_dir.join("bilder");
+    if c_up.is_empty() || !bilder.is_dir() {
+        return Ok(None);
+    }
+    let rd = fs::read_dir(&bilder).map_err(|e| format!("Failed reading bilder folder: {e}"))?;
+    let mut matches: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext != "jpg" && ext != "jpeg" {
+            continue;
+        }
+        let fname = ent.file_name().to_string_lossy().to_string();
+        if fname.to_uppercase().contains(&c_up) {
+            matches.push((fname, p));
+        }
+    }
+    matches.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some((fname, p)) = matches.into_iter().next() {
+        let raw = fs::read(&p).map_err(|e| format!("Failed reading {}: {e}", p.display()))?;
+        return Ok(Some((fname, format!("data:image/jpeg;base64,{}", base64_encode(&raw)))));
+    }
+    Ok(None)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2430,10 +2650,12 @@ pub fn import_foods_txt(path: &Path) -> Result<Vec<FoodRecord>, String> {
         imported.push(FoodRecord {
             code,
             name,
+            synonyms: String::new(),
             nutrients,
             default_portion_g: def_g,
             portions: Vec::new(),
             kitchen_waste,
+            has_picture: false,
         });
     }
     Ok(imported)
@@ -3514,15 +3736,56 @@ mod tests {
         let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
         let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
 
-        // 1. save_bls lossless binary size & record roundtrip
+        // 1. save_bls lossless binary size & record roundtrip (including synonyms & has_picture 0x483)
+        let mut foods_rt = foods.clone();
+        foods_rt[0].synonyms = "Whole wheat bread; Vollkornbrot".into();
+        foods_rt[0].has_picture = true;
+        let orig_pic_count = foods.iter().filter(|f| f.has_picture).count();
+        assert!(orig_pic_count > 0);
         let tmp_bls = std::env::temp_dir().join("nutrisurvey_bls_rt.dat");
-        save_bls(&tmp_bls, &units, &foods).unwrap();
+        save_bls(&tmp_bls, &units, &foods_rt).unwrap();
         let bytes = fs::read(&tmp_bls).unwrap();
-        assert_eq!(bytes.len(), foods.len() * BLS_RECORD_SIZE);
+        assert_eq!(bytes.len(), foods_rt.len() * BLS_RECORD_SIZE);
         let reloaded_bls = parse_bls(&tmp_bls, &units).unwrap();
         let _ = fs::remove_file(&tmp_bls);
-        assert_eq!(reloaded_bls[0].code, foods[0].code);
+        assert_eq!(reloaded_bls[0].code, foods_rt[0].code);
+        assert_eq!(reloaded_bls[0].synonyms, "Whole wheat bread; Vollkornbrot");
+        assert!(reloaded_bls[0].has_picture);
+        assert_eq!(reloaded_bls.iter().skip(1).filter(|f| f.has_picture).count(), foods.iter().skip(1).filter(|f| f.has_picture).count());
         assert_eq!(reloaded_bls[0].portions.len(), foods[0].portions.len());
+
+        // 1b. lm_info.dat read/write roundtrip & rezepte.dat delete check/prune (1.4.2)
+        let tmp_lmi = std::env::temp_dir().join("nutrisurvey_lm_info_test.dat");
+        let _ = fs::remove_file(&tmp_lmi);
+        write_lm_info_entry(&tmp_lmi, "B101000", "Wholemeal bread", "Line one\nLine two").unwrap();
+        write_lm_info_entry(&tmp_lmi, "Z000001", "Extra food", "Z note").unwrap();
+        assert_eq!(read_lm_info_entry(&tmp_lmi, "B101000").unwrap(), "Line one\nLine two");
+        write_lm_info_entry(&tmp_lmi, "B101000", "Wholemeal bread", "Updated note").unwrap();
+        assert_eq!(read_lm_info_entry(&tmp_lmi, "B101000").unwrap(), "Updated note");
+        assert_eq!(read_lm_info_entry(&tmp_lmi, "Z000001").unwrap(), "Z note");
+        let _ = fs::remove_file(&tmp_lmi);
+        let _ = fs::remove_file(tmp_lmi.with_extension("bak"));
+
+        let tmp_rez = std::env::temp_dir().join("nutrisurvey_rez_prune_test.dat");
+        fs::write(
+            &tmp_rez,
+            encode_cp1252("100\t_999999\tDeleted Rec\r\nZusammensetzung:\r\n50\tF110121\tApple\r\n\r\n\r\n100\t_KEEP01\tKept Rec\r\nZusammensetzung:\r\n50\tB101000\tBread\r\n\r\n\r\n"),
+        )
+        .unwrap();
+        assert!(is_food_code_used_in_rezepte(&tmp_rez, "F110121").unwrap());
+        assert!(!is_food_code_used_in_rezepte(&tmp_rez, "F110").unwrap());
+        assert!(!is_food_code_used_in_rezepte(&tmp_rez, "_999999").unwrap());
+        assert!(!is_food_code_used_in_rezepte(&tmp_rez, "C101000").unwrap());
+        let mut foods_keep = foods[..1].to_vec();
+        let mut kept_rec = foods[0].clone();
+        kept_rec.code = "_KEEP01".into();
+        foods_keep.push(kept_rec);
+        let pruned = prune_rezepte_against_foods(&tmp_rez, &foods_keep).unwrap();
+        assert!(pruned);
+        let rez_after = fs::read_to_string(&tmp_rez).unwrap();
+        assert!(!rez_after.contains("_999999") && rez_after.contains("_KEEP01"));
+        let _ = fs::remove_file(&tmp_rez);
+        let _ = fs::remove_file(tmp_rez.with_extension("bak"));
 
         // 2. retention schemes + compute_recipe_nutrients
         let schemes = parse_retention_schemes(&dir.join("Naehrstoff_Erhaltung.dat")).unwrap();
@@ -3861,6 +4124,7 @@ mod tests {
         let mk = |code: &str, energy: f32, protein: f32| FoodRecord {
             code: code.into(),
             name: code.into(),
+            synonyms: String::new(),
             nutrients: {
                 let mut n = vec![0.0_f32; NUM_NUTRIENTS];
                 n[0] = energy;
@@ -3870,6 +4134,7 @@ mod tests {
             default_portion_g: 100.0,
             portions: Vec::new(),
             kitchen_waste: 0.0,
+            has_picture: false,
         };
         let foods = vec![mk("B1", 627.6, 10.0), mk("Z999999", 418.4, -1.0)];
         let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
@@ -3964,10 +4229,12 @@ mod tests {
             FoodRecord {
                 code: code.into(),
                 name: name.into(),
+                synonyms: String::new(),
                 nutrients,
                 default_portion_g: 100.0,
                 portions: Vec::new(),
                 kitchen_waste: 0.0,
+                has_picture: false,
             }
         };
         let foods = vec![
@@ -4060,9 +4327,9 @@ mod tests {
 0\tP123456\tPotato crisps\tPotato crisps (25 g)\n";
         fs::write(&tmp, sample.as_bytes()).unwrap();
         let foods = vec![
-            FoodRecord { code: "B101000".into(), name: "Mixed sausage".into(), nutrients: vec![], default_portion_g: 30.0, portions: vec![], kitchen_waste: 0.0 },
-            FoodRecord { code: "V416111".into(), name: "Lettuce salad with dressing (R)".into(), nutrients: vec![], default_portion_g: 65.0, portions: vec![], kitchen_waste: 0.0 },
-            FoodRecord { code: "P123456".into(), name: "Potato crisps".into(), nutrients: vec![], default_portion_g: 25.0, portions: vec![], kitchen_waste: 0.0 },
+            FoodRecord { code: "B101000".into(), name: "Mixed sausage".into(), synonyms: String::new(), nutrients: vec![], default_portion_g: 30.0, portions: vec![], kitchen_waste: 0.0, has_picture: false },
+            FoodRecord { code: "V416111".into(), name: "Lettuce salad with dressing (R)".into(), synonyms: String::new(), nutrients: vec![], default_portion_g: 65.0, portions: vec![], kitchen_waste: 0.0, has_picture: false },
+            FoodRecord { code: "P123456".into(), name: "Potato crisps".into(), synonyms: String::new(), nutrients: vec![], default_portion_g: 25.0, portions: vec![], kitchen_waste: 0.0, has_picture: false },
         ];
         let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
         let lines = parse_foodfreq_print_lines(&tmp, &by_code, &foods).unwrap();

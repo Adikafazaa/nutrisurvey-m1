@@ -100,7 +100,7 @@ const fmtHalfUp = (v, dec = 1) => {
   return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
 };
 
-function f32RoundHalfEven(v, dec = 1) {
+export function f32RoundHalfEven(v, dec = 1) {
   if (v == null || Number.isNaN(Number(v))) return "";
   const scale = 10 ** dec;
   const r = roundHalfEven(Math.fround(Number(v)) * scale) / scale;
