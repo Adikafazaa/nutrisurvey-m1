@@ -2309,10 +2309,18 @@ pub struct InterviewNode {
     pub code: String,
     pub name: String,
     pub freq_per_week: f32,
+    #[serde(default)]
+    pub portion_g: f32,
+    #[serde(default)]
+    pub default_portion_g: f32,
 }
 
-pub fn parse_interview(path: &Path) -> Result<Vec<InterviewNode>, String> {
-    let raw = fs::read(path).map_err(|e| format!("Failed reading intervie.dat: {e}"))?;
+pub fn parse_interview(
+    path: &Path,
+    foods_by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+) -> Result<Vec<InterviewNode>, String> {
+    let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
     let text = decode_cp1252(&raw);
     let mut nodes = Vec::new();
     for line in text.lines() {
@@ -2325,14 +2333,84 @@ pub fn parse_interview(path: &Path) -> Result<Vec<InterviewNode>, String> {
         let first = parts.next().unwrap_or("");
         let rest = parts.next().unwrap_or("").trim();
         let has_code = first.len() == 7 && first.chars().next().is_some_and(|c| c.is_ascii_uppercase() || c == '_');
+        if !has_code {
+            nodes.push(InterviewNode {
+                level: tabs,
+                code: String::new(),
+                name: t.to_string(),
+                freq_per_week: 0.0,
+                portion_g: 0.0,
+                default_portion_g: 0.0,
+            });
+            continue;
+        }
+        let code = first.to_string();
+        let db_idx = foods_by_code.get(&code).copied();
+        let default_portion_g = db_idx.map(|i| foods[i].default_portion_g).unwrap_or(0.0);
+        let chars: Vec<char> = t.chars().collect();
+        let parsed_marked = if chars.len() > 40 {
+            let freq_end = chars.len().min(44);
+            let freq_str: String = chars[40..freq_end].iter().collect();
+            freq_str
+                .trim()
+                .replace(',', ".")
+                .parse::<f32>()
+                .ok()
+                .filter(|&f| f > 0.0)
+                .map(|freq| {
+                    let raw_name: String = chars[8..40].iter().collect();
+                    let port = if chars.len() > 44 {
+                        let port_str: String = chars[44..].iter().collect();
+                        port_str.trim().replace(',', ".").parse::<f32>().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
+                    let full_name = db_idx.map(|i| foods[i].name.clone()).unwrap_or_else(|| raw_name.trim().to_string());
+                    (full_name, freq, port)
+                })
+        } else {
+            None
+        };
+        let (name, freq_per_week, portion_g) = parsed_marked.unwrap_or_else(|| {
+            let nm = if !rest.is_empty() { rest.to_string() } else { t.to_string() };
+            (nm, 0.0, 0.0)
+        });
         nodes.push(InterviewNode {
             level: tabs,
-            code: if has_code { first.to_string() } else { String::new() },
-            name: if has_code && !rest.is_empty() { rest.to_string() } else { t.to_string() },
-            freq_per_week: 0.0,
+            code,
+            name,
+            freq_per_week,
+            portion_g,
+            default_portion_g,
         });
     }
     Ok(nodes)
+}
+
+pub fn export_interview(nodes: &[InterviewNode]) -> String {
+    let mut out = String::new();
+    for n in nodes {
+        let indent = "\t".repeat(n.level as usize);
+        if n.code.trim().is_empty() {
+            out.push_str(&format!("{indent}{}\r\n", n.name.trim()));
+        } else if n.freq_per_week > 0.0 {
+            let raw_label = format!("{} {}", n.code.trim(), n.name.trim());
+            let mut label: String = raw_label.chars().take(40).collect();
+            while label.chars().count() < 40 {
+                label.push(' ');
+            }
+            let freq_str = if (n.freq_per_week - n.freq_per_week.round()).abs() > 0.01 {
+                format!("{:.2}", n.freq_per_week)
+            } else {
+                format!("{:<4}", n.freq_per_week.round() as i32)
+            };
+            let port_i = n.portion_g.round_ties_even() as i32;
+            out.push_str(&format!("{indent}{label}{freq_str}{port_i:>5}\r\n"));
+        } else {
+            out.push_str(&format!("{indent}{} {}\r\n", n.code.trim(), n.name.trim()));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

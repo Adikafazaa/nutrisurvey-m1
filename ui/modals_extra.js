@@ -712,6 +712,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
 
 // B12. TInterview — Diet History
 export async function openDietHistoryModal(onTransferPlan) {
+  if (!state.loaded) return;
   let nodes = [];
   try {
     nodes = await invoke("load_interview_cmd");
@@ -719,8 +720,28 @@ export async function openDietHistoryModal(onTransferPlan) {
     openMessageModal({ title: "Diet History", message: String(err) });
     return;
   }
-  let selIdx = nodes.findIndex((n) => n.code);
-  if (selIdx < 0) selIdx = 0;
+  let selIdx = 0;
+  let dirty = false;
+  let intFilePath = null;
+  const expanded = new Set();
+
+  const hasChildren = (idx) => idx >= 0 && idx + 1 < nodes.length && nodes[idx + 1].level > nodes[idx].level;
+  const isVisible = (idx) => {
+    let lvl = nodes[idx].level;
+    for (let i = idx - 1; i >= 0 && lvl > 0; i--) {
+      if (nodes[i].level < lvl) {
+        if (!expanded.has(i)) return false;
+        lvl = nodes[i].level;
+      }
+    }
+    return true;
+  };
+  const visibleIndices = () => {
+    const out = [];
+    for (let i = 0; i < nodes.length; i++) if (isVisible(i)) out.push(i);
+    return out;
+  };
+  let onKey = null;
 
   showModal({
     title: "Diet History",
@@ -734,7 +755,7 @@ export async function openDietHistoryModal(onTransferPlan) {
         <div class="dlg-col" style="width:140px;flex-shrink:0">
           <div style="text-align:center;font-size:11.5px;color:var(--muted)">Frequency<br/>per week</div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px" id="int-freq-grid">
-            ${[["0",0],["¼",0.25],["1",1],["2",2],["3",3],["4",4],["5",5],["6",6],["7",7]].map(([lbl,v]) => `<button type="button" data-f="${v}" style="padding:4px 0">${lbl}</button>`).join("")}
+            ${[["0",0],["0.25",0.25],["1",1],["2",2],["3",3],["4",4],["5",5],["6",6],["7",7]].map(([lbl,v]) => `<button type="button" data-f="${v}" style="padding:4px 0">${lbl}</button>`).join("")}
           </div>
           <button type="button" id="int-add">Add</button>
           <button type="button" id="int-rep">Replace</button>
@@ -747,25 +768,41 @@ export async function openDietHistoryModal(onTransferPlan) {
           <button type="button" id="int-cancel">Cancel</button>
         </div>
       </div>`,
+    onClose: () => {
+      if (onKey) document.removeEventListener("keydown", onKey);
+    },
     onMount: (bd) => {
       const treeEl = bd.querySelector("#int-tree");
       const subEl = bd.querySelector("#int-subpanel");
       const render = () => {
+        const scrollTop = treeEl.scrollTop;
         treeEl.innerHTML = "";
-        nodes.forEach((n, idx) => {
+        const vis = visibleIndices();
+        if (!vis.includes(selIdx) && vis.length) selIdx = vis[0];
+        for (const idx of vis) {
+          const n = nodes[idx];
+          const isBranch = !n.code && hasChildren(idx);
+          const arrow = isBranch ? (expanded.has(idx) ? "▾ " : "▸ ") : (n.code ? "" : "  ");
           const d = document.createElement("div");
           d.className = "cn-item" + (idx === selIdx ? " selected" : "");
           d.style.paddingLeft = `${8 + n.level * 16}px`;
-          const pTag = n.portionG ? `${Math.round(n.portionG)}g` : "";
-          d.innerHTML = `<span>${n.code ? "" : "<b>"}${esc(n.name)}${n.code ? "" : "</b>"}</span>${n.code && (n.freqPerWeek > 0 || pTag) ? `<span style="flex-shrink:0;color:var(--accent)">${n.freqPerWeek}/wk${pTag ? ` · ${pTag}` : ""}</span>` : ""}`;
-          d.onclick = () => { selIdx = idx; render(); };
+          const pTag = n.portionG > 0 ? `${roundHalfEven(n.portionG)}g` : "";
+          d.innerHTML = `<span>${n.code ? `<code>${esc(n.code)}</code> ` : "<b>"}${arrow}${esc(n.name)}${n.code ? "" : "</b>"}</span>${n.code && (n.freqPerWeek > 0 || pTag) ? `<span style="flex-shrink:0;color:var(--accent)">${n.freqPerWeek}/wk${pTag ? ` · ${pTag}` : ""}</span>` : ""}`;
+          d.onclick = () => {
+            selIdx = idx;
+            if (!n.code && hasChildren(idx)) {
+              if (expanded.has(idx)) expanded.delete(idx);
+              else expanded.add(idx);
+            }
+            render();
+          };
           d.ondblclick = () => {
             if (!n.code) return;
             selIdx = idx;
             openPortionsModal(0, {
               hideFrequency: true,
               foodCode: n.code,
-              onApplyGrams: (g) => { n.portionG = g; render(); },
+              onApplyGrams: (g) => { n.portionG = g; dirty = true; render(); },
             });
           };
           d.oncontextmenu = (e) => {
@@ -777,7 +814,7 @@ export async function openDietHistoryModal(onTransferPlan) {
             cm.innerHTML = "";
             cm.style.zIndex = "500";
             const acts = [
-              ...(n.code ? [0, 0.25, 1, 2, 3, 4, 5, 6, 7].map((fv) => ({ label: `Freq ${fv}/wk`, fn: () => { n.freqPerWeek = fv; render(); } })) : []),
+              ...(n.code ? [0, 0.25, 1, 2, 3, 4, 5, 6, 7].map((fv) => ({ label: `Freq ${fv}/wk`, fn: () => applyFreq(fv, fv === 0.25) })) : []),
               { label: "Add", fn: () => bd.querySelector("#int-add").click() },
               { label: "Replace", fn: () => bd.querySelector("#int-rep").click() },
               { label: "Contents", fn: () => bd.querySelector("#int-cnt").click() },
@@ -796,23 +833,120 @@ export async function openDietHistoryModal(onTransferPlan) {
             cm.style.top = `${Math.min(e.clientY, window.innerHeight - 280)}px`;
           };
           treeEl.appendChild(d);
+        }
+        treeEl.scrollTop = scrollTop;
+        const visPos = vis.indexOf(selIdx);
+        if (visPos >= 0) treeEl.children[visPos]?.scrollIntoView({ block: "nearest" });
+      };
+
+      const moveToNextVisible = () => {
+        const vis = visibleIndices();
+        const pos = vis.indexOf(selIdx);
+        if (pos >= 0 && pos + 1 < vis.length) selIdx = vis[pos + 1];
+      };
+
+      const applyFreq = (fVal, isQuarter = false) => {
+        const n = nodes[selIdx];
+        if (!n?.code) return;
+        if (isQuarter && n.freqPerWeek > 0 && n.freqPerWeek < 1) {
+          n.freqPerWeek = Math.round((n.freqPerWeek + 0.25) * 100) / 100;
+          dirty = true;
+          render();
+          return;
+        }
+        n.freqPerWeek = isQuarter ? 0.25 : fVal;
+        dirty = true;
+        if (n.freqPerWeek > 0) {
+          if (!(n.portionG > 0)) n.portionG = n.defaultPortionG > 0 ? n.defaultPortionG : 100;
+          render();
+          openPortionsModal(0, {
+            hideFrequency: true,
+            foodCode: n.code,
+            onApplyGrams: (g) => {
+              n.portionG = g;
+              dirty = true;
+              moveToNextVisible();
+              render();
+            },
+          });
+        } else {
+          n.portionG = 0;
+          moveToNextVisible();
+          render();
+        }
+      };
+
+      const saveInterview = async () => {
+        const sep = state.dataDir?.includes("\\") ? "\\" : "/";
+        const fallback = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}interview.int` : "interview.int";
+        let path;
+        try {
+          path = await save({ filters: [{ name: "Interviews", extensions: ["int"] }], defaultPath: intFilePath || fallback });
+        } catch (err) {
+          openMessageModal({ title: "Diet History", message: String(err) });
+          return false;
+        }
+        if (!path) return false;
+        try {
+          await invoke("save_interview_cmd", { path, nodes });
+        } catch (err) {
+          openMessageModal({ title: "Diet History", message: String(err) });
+          return false;
+        }
+        intFilePath = path;
+        dirty = false;
+        return true;
+      };
+
+      const confirmUnsaved = (onProceed) => {
+        if (!dirty) {
+          onProceed();
+          return;
+        }
+        openMessageModal({
+          title: "Confirm",
+          message: "The current interview is not saved! Do you want to save it?",
+          hideCloseX: true,
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                if (await saveInterview()) onProceed();
+              },
+            },
+            {
+              label: "No",
+              onClick: () => {
+                dirty = false;
+                onProceed();
+              },
+            },
+          ],
         });
       };
+
       bd.querySelectorAll("#int-freq-grid button").forEach((b) => {
         b.onclick = () => {
-          if (nodes[selIdx]?.code) {
-            nodes[selIdx].freqPerWeek = parseFloat(b.dataset.f);
-            selIdx = Math.min(nodes.length - 1, selIdx + 1);
-            render();
-          }
+          const fv = parseFloat(b.dataset.f);
+          applyFreq(fv, fv === 0.25);
         };
       });
       bd.querySelector("#int-add").onclick = () => {
         openFoodSelectModal({
           onPickFood: (h) => {
             const lvl = nodes[selIdx]?.level ?? 1;
-            nodes.splice(selIdx + 1, 0, { level: Math.max(1, lvl), code: h.code, name: h.name, freqPerWeek: 1 });
+            if (!nodes[selIdx]?.code) expanded.add(selIdx);
+            nodes.splice(selIdx + 1, 0, {
+              level: Math.max(1, lvl),
+              code: h.code,
+              name: h.name,
+              freqPerWeek: 0,
+              portionG: 0,
+              defaultPortionG: h.defaultPortionG || 0,
+            });
             selIdx += 1;
+            dirty = true;
             render();
           },
         });
@@ -821,55 +955,181 @@ export async function openDietHistoryModal(onTransferPlan) {
         if (!nodes[selIdx]) return;
         openFoodSelectModal({
           initialQuery: nodes[selIdx].name,
-          onPickFood: (h) => { nodes[selIdx].code = h.code; nodes[selIdx].name = h.name; render(); },
+          onPickFood: (h) => {
+            nodes[selIdx].code = h.code;
+            nodes[selIdx].name = h.name;
+            nodes[selIdx].freqPerWeek = 0;
+            nodes[selIdx].portionG = 0;
+            nodes[selIdx].defaultPortionG = h.defaultPortionG || 0;
+            dirty = true;
+            render();
+          },
         });
       };
       bd.querySelector("#int-cnt").onclick = async () => {
         const node = nodes[selIdx];
         if (!node?.code) return;
-        const hits = await invoke("search_foods_advanced_cmd", { query: node.code, groupPrefixes: [], criteria: [], useNormalPortion: false, kcal: state.kcal, displayIndices: state.displayIndices, limit: 5 });
-        const hit = hits.find((x) => x.code === node.code) || hits[0];
-        if (!hit) return;
-        subEl.classList.remove("hidden");
-        subEl.innerHTML = `<div style="font-size:11.5px"><b>Nutrient content per 100 g of ${esc(hit.name)}</b>: ${(hit.extraValues || []).slice(0, 6).map((v, i) => `${state.meta[state.displayIndices[i]]?.short_name || ""}=${v?.toFixed(1) ?? "-"}`).join(" · ")}</div>`;
-      };
-      bd.querySelector("#int-rec").onclick = async () => {
-        const recs = await invoke("get_recipes_cmd");
-        subEl.classList.remove("hidden");
-        subEl.innerHTML = `<div style="max-height:110px;overflow:auto;font-size:11.5px">${recs.slice(0, 40).map((r) => `<div><code>${esc(r.code)}</code> ${esc(r.name)} (${r.ingredients.length} items)</div>`).join("")}</div>`;
-      };
-      bd.querySelector("#int-save").onclick = () => {
-        localStorage.setItem("nsm1_interview", JSON.stringify(nodes));
-        openMessageModal({ title: "Diet History", message: "Diet History state saved locally." });
-      };
-      bd.querySelector("#int-open").onclick = () => {
-        const raw = localStorage.getItem("nsm1_interview");
-        if (raw) { try { nodes = JSON.parse(raw); render(); } catch {} }
-      };
-      bd.querySelector("#int-xfer").onclick = () => {
-        const newRows = [];
-        let meal = "BREAKFAST";
-        for (const n of nodes) {
-          if (!n.code && n.level === 0) {
-            meal = n.name.toUpperCase();
-            newRows.push({ kind: "heading", code: "", name: n.name, grams: 0, portion: "", gramsText: null, meal });
-          } else if (n.code && n.freqPerWeek > 0) {
-            const perDayG = Math.round((n.freqPerWeek * (n.portionG || 100)) / 7);
-            newRows.push({ kind: "food", code: n.code, name: n.name, grams: perDayG, portion: `${n.freqPerWeek}/wk`, gramsText: null, meal });
-          }
-        }
-        if (!newRows.length) {
-          openMessageModal({ title: "Diet History", message: "No items with frequency > 0 selected." });
+        const activeIdx = state.displayIndices.filter((ni) => state.meta[ni]?.name?.trim());
+        let hit;
+        try {
+          const hits = await invoke("search_foods_advanced_cmd", {
+            query: node.code,
+            groupPrefixes: [],
+            criteria: [],
+            useNormalPortion: false,
+            kcal: state.kcal,
+            displayIndices: activeIdx,
+            limit: 5,
+          });
+          hit = hits.find((x) => x.code === node.code) || hits[0];
+        } catch (err) {
+          openMessageModal({ title: "Diet History", message: String(err) });
           return;
         }
-        state.rows = padRows(newRows);
-        state.days = 7;
-        state.dirty = true;
-        closeModal();
-        onTransferPlan?.();
+        if (!hit) return;
+        subEl.classList.remove("hidden");
+        const rowsHtml = activeIdx
+          .map((ni, i) => {
+            const m = state.meta[ni] || {};
+            const val = hit.extraValues?.[i];
+            const valStr = val != null && Number.isFinite(val) ? formatNative(val, m.decimals ?? 1) : "-";
+            return `<tr><td>${esc(m.name || "")}</td><td class="num">${esc(valStr)}</td><td>${esc(m.unit || "")}</td></tr>`;
+          })
+          .join("");
+        subEl.innerHTML = `
+          <div class="flex-row" style="justify-content:space-between;margin-bottom:4px">
+            <b style="font-size:11.5px">Nutrient content per 100 g: ${esc(hit.name)}</b>
+            <button type="button" id="int-sub-ok" style="padding:2px 8px">OK</button>
+          </div>
+          <div style="max-height:130px;overflow:auto"><table class="modal-table"><tbody>${rowsHtml}</tbody></table></div>`;
+        subEl.querySelector("#int-sub-ok").onclick = () => subEl.classList.add("hidden");
+      };
+      bd.querySelector("#int-rec").onclick = async () => {
+        const node = nodes[selIdx];
+        if (!node?.code) return;
+        let rec = null;
+        try {
+          rec = await invoke("get_recipe_composition", { code: node.code });
+        } catch (err) {
+          openMessageModal({ title: "Diet History", message: String(err) });
+          return;
+        }
+        subEl.classList.remove("hidden");
+        if (!rec) {
+          subEl.innerHTML = `<div class="flex-row" style="justify-content:space-between"><span style="font-size:11.5px">${esc(node.name)}: not a recipe or no composition found.</span><button type="button" id="int-sub-ok" style="padding:2px 8px">OK</button></div>`;
+          subEl.querySelector("#int-sub-ok").onclick = () => subEl.classList.add("hidden");
+          return;
+        }
+        const ingRows = (rec.ingredients || [])
+          .map((ig) => `<tr><td class="num">${roundHalfEven(ig.grams)} g</td><td><code>${esc(ig.code)}</code></td><td>${esc(ig.name)}</td></tr>`)
+          .join("");
+        subEl.innerHTML = `
+          <div class="flex-row" style="justify-content:space-between;margin-bottom:4px">
+            <b style="font-size:11.5px">${esc(rec.code)} ${esc(rec.name)} (Yield: ${roundHalfEven(rec.yieldGrams || 0)} g)</b>
+            <button type="button" id="int-sub-ok" style="padding:2px 8px">OK</button>
+          </div>
+          <div style="max-height:130px;overflow:auto"><table class="modal-table"><tbody>${ingRows}</tbody></table></div>`;
+        subEl.querySelector("#int-sub-ok").onclick = () => subEl.classList.add("hidden");
+      };
+      bd.querySelector("#int-save").onclick = saveInterview;
+      bd.querySelector("#int-open").onclick = () => {
+        confirmUnsaved(async () => {
+          let path;
+          try {
+            path = await open({ filters: [{ name: "Interviews", extensions: ["int"] }], defaultPath: state.dataDir || undefined });
+          } catch (err) {
+            openMessageModal({ title: "Diet History", message: String(err) });
+            return;
+          }
+          if (!path) return;
+          try {
+            nodes = await invoke("open_interview_cmd", { path });
+            intFilePath = path;
+            dirty = false;
+            expanded.clear();
+            selIdx = 0;
+            render();
+          } catch (err) {
+            openMessageModal({ title: "Diet History", message: String(err) });
+          }
+        });
+      };
+      bd.querySelector("#int-xfer").onclick = () => {
+        confirmUnsaved(async () => {
+          const newRows = [];
+          let meal = "BREAKFAST";
+          let foodCount = 0;
+          for (const n of nodes) {
+            if (!n.code && n.level === 0) {
+              meal = n.name.toUpperCase();
+              newRows.push({ kind: "heading", code: "", name: n.name, grams: 0, portion: "", gramsText: null, meal });
+            } else if (n.code && n.freqPerWeek > 0) {
+              const portionG = n.portionG > 0 ? n.portionG : (n.defaultPortionG > 0 ? n.defaultPortionG : 100);
+              const perDayG = roundHalfEven((n.freqPerWeek * portionG) / 7);
+              newRows.push({ kind: "food", code: n.code, name: n.name, grams: perDayG, portion: "", gramsText: null, meal });
+              foodCount += 1;
+            }
+          }
+          if (!foodCount) {
+            openMessageModal({ title: "Diet History", message: "No items with frequency > 0 selected." });
+            return;
+          }
+          const sep = state.dataDir?.includes("\\") ? "\\" : "/";
+          const interviePath = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}intervie.epl` : "intervie.epl";
+          try {
+            await invoke("save_epl_grid", { path: interviePath, rows: newRows, footerLines: [] });
+          } catch (err) {
+            openMessageModal({ title: "Diet History", message: String(err) });
+            return;
+          }
+          state.rows = padRows(newRows);
+          state.days = 1;
+          state.recGroupIndex = 0;
+          state.targetEnergyKcal = null;
+          state.currentFilePath = interviePath;
+          state.ffqMode = false;
+          state.footerLines = [];
+          state.selectionRange = null;
+          state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
+          state.dirty = false;
+          closeModal();
+          onTransferPlan?.();
+        });
       };
       bd.querySelector("#int-help").onclick = () => openHelpModal("contents", 12);
-      bd.querySelector("#int-cancel").onclick = closeModal;
+      bd.querySelector("#int-cancel").onclick = () => confirmUnsaved(closeModal);
+
+      onKey = (e) => {
+        if (document.getElementById("modal-root")?.lastElementChild !== bd) return;
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (/^[0-7]$/.test(e.key)) {
+          e.preventDefault();
+          applyFreq(Number(e.key), false);
+        } else if (e.key === "v" || e.key === "V") {
+          e.preventDefault();
+          applyFreq(0.25, true);
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const vis = visibleIndices();
+          const pos = vis.indexOf(selIdx);
+          const nxt = e.key === "ArrowDown" ? pos + 1 : pos - 1;
+          if (nxt >= 0 && nxt < vis.length) {
+            selIdx = vis[nxt];
+            render();
+          }
+        } else if (e.key === "ArrowRight" && !nodes[selIdx]?.code && hasChildren(selIdx)) {
+          e.preventDefault();
+          expanded.add(selIdx);
+          render();
+        } else if (e.key === "ArrowLeft" && !nodes[selIdx]?.code && expanded.has(selIdx)) {
+          e.preventDefault();
+          expanded.delete(selIdx);
+          render();
+        }
+      };
+      document.addEventListener("keydown", onKey);
       render();
     },
   });

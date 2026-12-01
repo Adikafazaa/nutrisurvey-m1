@@ -8,7 +8,7 @@ use crate::core::{
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
     compute_nutrient_stats, compute_recipe_nutrients, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
-    export_foodfreq_grid, export_foods_txt, import_foods_txt, macro_energy_pct, nutrient_presets,
+    export_foodfreq_grid, export_foods_txt, export_interview, import_foods_txt, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
     parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
@@ -1221,7 +1221,19 @@ fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, St
 fn load_interview_cmd(state: State<Mutex<AppState>>) -> Result<Vec<InterviewNode>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    parse_interview(&dir.join("intervie.dat"))
+    parse_interview(&dir.join("intervie.dat"), &st.by_code, &st.foods)
+}
+
+#[tauri::command]
+fn open_interview_cmd(path: String, state: State<Mutex<AppState>>) -> Result<Vec<InterviewNode>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    parse_interview(&PathBuf::from(path), &st.by_code, &st.foods)
+}
+
+#[tauri::command]
+fn save_interview_cmd(path: String, nodes: Vec<InterviewNode>) -> Result<(), String> {
+    let content = export_interview(&nodes);
+    fs::write(path, encode_cp1252(&content)).map_err(|e| format!("Failed saving .int: {e}"))
 }
 
 #[tauri::command]
@@ -1367,6 +1379,8 @@ fn main() {
             build_shopping_list_cmd,
             load_foodfreq_cmd,
             load_interview_cmd,
+            open_interview_cmd,
+            save_interview_cmd,
             import_previous_version_cmd,
             load_anthro_children_cmd,
             save_anthro_children_cmd,

@@ -573,7 +573,13 @@ setHeaderHandlers({
       syncWorkspace();
     }));
   },
-  openDietHistory: () => openDietHistoryModal(syncWorkspace),
+  openDietHistory: () => {
+    if (!state.loaded) return;
+    openDietHistoryModal(() => {
+      populateRecGroups();
+      syncWorkspace();
+    });
+  },
   openFoodSearch: openFoodSearchModal,
   openModifyFoodDb: () => openModifyFoodDbModal(() => loadFolder(state.dataDir)),
   openIncludeFoods: () => openIncludeFoodsModal(() => loadFolder(state.dataDir)),
