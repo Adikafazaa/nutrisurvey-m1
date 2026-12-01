@@ -6,7 +6,7 @@ use crate::core::{
     analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
     compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
-    compute_nutrient_stats, compute_recipe_nutrients, compute_row_values,
+    compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_recipe_nutrients, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
     export_foodfreq_grid, export_foods_txt, export_interview, import_foods_txt, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
@@ -15,10 +15,10 @@ use crate::core::{
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, rows_to_diet_items,
     save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
-    search_foods_advanced, simulate_weight_curve, unroll_recipe_items, AnthroChild,
+    search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
-    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NutrientCriterion, NutrientMeta,
+    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
     NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
@@ -275,6 +275,35 @@ fn search_foods_advanced_cmd(
         &indices,
         sort_mode.as_deref().unwrap_or("none"),
         limit,
+    ))
+}
+
+#[tauri::command]
+fn compute_nutrient_stats_for_groups_cmd(
+    group_prefixes: Vec<String>,
+    state: State<Mutex<AppState>>,
+) -> Result<Vec<[f32; 2]>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    Ok(compute_nutrient_stats_for_groups(&st.foods, &group_prefixes))
+}
+
+#[tauri::command]
+fn search_foods_nutrients_cmd(
+    mode: String,
+    group_prefixes: Vec<String>,
+    criteria: Vec<NutrientCriterion>,
+    use_normal_portion: bool,
+    kcal: bool,
+    state: State<Mutex<AppState>>,
+) -> Result<Vec<NativeNutrientSearchRow>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    Ok(search_foods_nutrients_native(
+        &st.foods,
+        &mode,
+        &group_prefixes,
+        &criteria,
+        use_normal_portion,
+        kcal,
     ))
 }
 
@@ -1350,6 +1379,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load_dataset,
             search_foods_advanced_cmd,
+            compute_nutrient_stats_for_groups_cmd,
+            search_foods_nutrients_cmd,
             import_epl_grid,
             save_epl_grid,
             write_and_open_rtf,

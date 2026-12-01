@@ -100,14 +100,21 @@ const fmtHalfUp = (v, dec = 1) => {
   return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
 };
 
-function formatStatPair(stats, ni, usePortionScale = false) {
-  const fmt = (raw) => {
-    if (raw == null || raw < 0) return "0.0";
-    const v = ni === 0 && state.kcal ? raw / 4.184 : raw;
-    return v >= 10 ? v.toFixed(0) : v.toFixed(1);
+function f32RoundHalfEven(v, dec = 1) {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const scale = 10 ** dec;
+  const r = roundHalfEven(Math.fround(Number(v)) * scale) / scale;
+  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+}
+
+function formatStatPair(stats, ni) {
+  const conv = (raw) => {
+    if (raw == null || raw < 0) return 0;
+    return ni === 0 && state.kcal ? Math.fround(Number(raw)) / 4.184 : Math.fround(Number(raw));
   };
-  const maxIdx = usePortionScale && (stats?.length ?? 0) >= 4 ? 2 : 0;
-  return [fmt(stats?.[maxIdx]), fmt(stats?.[maxIdx + 1])];
+  const maxV = conv(stats?.[0]);
+  const meanV = conv(stats?.[1]);
+  return [maxV, f32RoundHalfEven(maxV, 0), f32RoundHalfEven(meanV, 2)];
 }
 
 export const RTF_A4_PREAMBLE = "{\\rtf1{\\fonttbl{\\f0\\fnil Times New Roman;}}\\paperw11906\\paperh16838\\marglsxn1133\\margrsxn1133\\margtsxn1133\\margbsxn1133";
@@ -1121,10 +1128,18 @@ export function openHeadingsModal(targetRow = state.activeCell.row) {
 
 // 4. TSearch (Food search — 634x496 native 2-col: Left 24 Food Groups + 2 CheckBoxes, Right Criteria Grid + Amount TrackBar1)
 export function openFoodSearchModal() {
-  const validMeta = state.meta.filter((m) => m.name.trim());
+  if (!state.loaded) return;
+  const activeMeta = state.displayIndices.map((ni) => state.meta[ni]).filter((m) => m && m.name.trim());
   const selectedGroups = new Set();
   const criteriaState = new Map(); // ni -> { op: "", amount: "" }
-  let activeCritIdx = validMeta[0]?.index ?? 0;
+  let groupStats = state.nutrientStats.map((s) => [s?.[0] ?? 0, s?.[1] ?? 0]);
+  let activeCritIdx = activeMeta[0]?.index ?? 0;
+
+  const activeMaxVal = (ni) => {
+    const raw = groupStats[ni]?.[0] ?? 0;
+    return ni === 0 && state.kcal ? Math.fround(Number(raw)) / 4.184 : Math.fround(Number(raw));
+  };
+  const decForNutrient = (ni) => (state.meta[ni]?.decimals === 0 ? 0 : activeMaxVal(ni) >= 10 ? 1 : 2);
 
   showModal({
     title: "Food search",
@@ -1154,13 +1169,14 @@ export function openFoodSearchModal() {
         <label class="dlg-radio"><input id="ts-bygrp" type="checkbox" tabindex="8" /> Sorting results according to food groups</label>
       </div>`,
     buttons: [
-      { label: "Reset", left: true, tabindex: 9, onClick: (bd) => {
+      { label: "Reset", left: true, tabindex: 9, onClick: async (bd) => {
         selectedGroups.clear();
         criteriaState.clear();
         bd.querySelector("#ts-trackbar").value = "0";
         bd.querySelector("#ts-tb-val").textContent = "0";
         bd.querySelector("#ts-portion").checked = false;
         bd.querySelector("#ts-bygrp").checked = false;
+        groupStats = state.nutrientStats.map((s) => [s?.[0] ?? 0, s?.[1] ?? 0]);
         bd.dispatchEvent(new CustomEvent("ts-rerender"));
       }},
       { label: "Help", tabindex: 4, onClick: () => openHelpModal("contents", 14) },
@@ -1171,9 +1187,21 @@ export function openFoodSearchModal() {
       const grpEl = bd.querySelector("#ts-grps");
       const tbEl = bd.querySelector("#ts-crit-tb");
       const portionEl = bd.querySelector("#ts-portion");
+      const byGrpEl = bd.querySelector("#ts-bygrp");
       const tbBar = bd.querySelector("#ts-trackbar");
       const tbLbl = bd.querySelector("#ts-tb-val");
       const groups = state.groups?.length ? state.groups : FOOD_GROUPS;
+
+      const refreshStats = async () => {
+        try {
+          groupStats = await invoke("compute_nutrient_stats_for_groups_cmd", {
+            groupPrefixes: Array.from(selectedGroups),
+          });
+        } catch {
+          groupStats = state.nutrientStats.map((s) => [s?.[0] ?? 0, s?.[1] ?? 0]);
+        }
+        renderCriteria();
+      };
 
       const renderGroups = () => {
         grpEl.innerHTML = "";
@@ -1185,21 +1213,113 @@ export function openFoodSearchModal() {
             if (selectedGroups.has(pfx)) selectedGroups.delete(pfx);
             else selectedGroups.add(pfx);
             renderGroups();
+            refreshStats();
           };
           grpEl.appendChild(div);
         });
       };
 
+      const runSearch = async (mode, criteria) => {
+        let hits;
+        try {
+          hits = await invoke("search_foods_nutrients_cmd", {
+            mode,
+            groupPrefixes: Array.from(selectedGroups),
+            criteria,
+            useNormalPortion: portionEl.checked,
+            kcal: state.kcal,
+          });
+        } catch (err) {
+          openMessageModal({ title: "Food search", message: String(err) });
+          return;
+        }
+        const eUnit = unitEnergyLabel();
+        const sortByGroup = byGrpEl.checked;
+        const formatRowLine = (h) => {
+          if (mode === "d") {
+            const c = criteria[0];
+            const m = state.meta[c.nutrientIndex];
+            const u = m?.unit || "";
+            const dec = decForNutrient(c.nutrientIndex);
+            return `${escRtf(h.name)}\\tab ${f32RoundHalfEven(h.values[0], dec)} ${escRtf(u)}/1000 ${escRtf(eUnit)}\\tab ${f32RoundHalfEven(h.values[1], dec)} ${escRtf(u)}/100 g\\par `;
+          }
+          if (mode === "=") {
+            return `\\tab ${f32RoundHalfEven(h.values[0], 0)} g\\tab  ${escRtf(h.name)}\\tab  ${f32RoundHalfEven(h.energy100g, 0)} ${escRtf(eUnit)}/100 g\\par `;
+          }
+          if (mode === "e") {
+            const c = criteria[0];
+            const m = state.meta[c.nutrientIndex];
+            const u = c.nutrientIndex === 0 ? eUnit : (m?.unit || "");
+            const dec = decForNutrient(c.nutrientIndex);
+            const pTag = portionEl.checked ? ` (${h.portionG > 0 ? f32RoundHalfEven(h.portionG, 0) : "100"} g)` : "";
+            const tail = c.nutrientIndex === 0 ? "" : `\\tab ${f32RoundHalfEven(h.energy100g, 0)} ${escRtf(eUnit)}/100 g`;
+            return `${escRtf(h.name)}${pTag}\\tab ${f32RoundHalfEven(h.values[0], dec)} ${escRtf(u)}${tail}\\par `;
+          }
+          const pTag = portionEl.checked ? ` (${h.portionG > 0 ? f32RoundHalfEven(h.portionG, 0) : "100"} g)` : "";
+          const vals = h.values.map((v) => f32RoundHalfEven(v, 1));
+          return `${escRtf(h.name)}${pTag}\\tab ${vals.join("\\tab ")}\\par `;
+        };
+
+        const rtf = [`${RTF_A4_PREAMBLE}\\pard\\f0\\fs24 `];
+        if (mode === "d") {
+          const m = state.meta[criteria[0].nutrientIndex];
+          rtf.push(`\\b Foods sorted according to the nutrient density of ${escRtf(m?.name || "")}\\b0\\tqr\\tx6000\\tqr\\tx8500\\par\\par `);
+        } else if (mode === "=") {
+          const c = criteria[0];
+          const m = state.meta[c.nutrientIndex];
+          const u = c.nutrientIndex === 0 ? eUnit : (m?.unit || "");
+          rtf.push(`\\b Food amounts for ${f32RoundHalfEven(c.value, 1)} ${escRtf(u)} ${escRtf(m?.name || "")}\\b0\\tqr\\tx700\\tql\\tx900\\tqr\\tx7000\\par\\par `);
+        } else if (mode === "e") {
+          const c = criteria[0];
+          const m = state.meta[c.nutrientIndex];
+          const u = c.nutrientIndex === 0 ? eUnit : (m?.unit || "");
+          const stRaw = criteriaState.get(c.nutrientIndex)?.amount ?? String(c.value);
+          const basis = portionEl.checked ? "Portion" : "100 g";
+          rtf.push(`\\b Foods with ${escRtf(c.op)} ${escRtf(stRaw)} ${escRtf(u)} ${escRtf(m?.name || "")}/${basis}\\b0\\tqr\\tx6000\\tqr\\tx8500\\par\\par `);
+        } else {
+          const desc = criteria.map((c) => {
+            const m = state.meta[c.nutrientIndex];
+            const u = c.nutrientIndex === 0 ? eUnit : (m?.unit || "");
+            const stRaw = criteriaState.get(c.nutrientIndex)?.amount ?? String(c.value);
+            return `${escRtf(c.op)} ${escRtf(stRaw)} ${escRtf(u)} ${escRtf(m?.short_name || "")}`;
+          }).join(", ");
+          const tabs = criteria.map((_, i) => `\\tqr\\tx${5200 + i * 1200}`).join("");
+          const heads = criteria.map((c) => escRtf(state.meta[c.nutrientIndex]?.short_name || "")).join("\\tab ");
+          rtf.push(`\\b Searching of several nutrients (${desc})\\b0 ${tabs}\\par\\par \\tab ${heads}\\par\\par `);
+        }
+
+        if (sortByGroup) {
+          for (const [pfx, nm] of groups) {
+            const gRows = hits.filter((h) => (h.code || "").charAt(0).toUpperCase() === pfx);
+            if (!gRows.length) continue;
+            rtf.push(`(${escRtf(pfx)}) ${escRtf(nm)}\\par\\par `);
+            gRows.forEach((h) => rtf.push(formatRowLine(h)));
+            rtf.push("\\par\\par ");
+          }
+        } else {
+          hits.forEach((h) => rtf.push(formatRowLine(h)));
+        }
+
+        if (selectedGroups.size > 0 && selectedGroups.size < groups.length) {
+          rtf.push("\\par\\par\\b Food groups which were checked:\\par\\par\\b0 ");
+          groups.forEach(([pfx, nm]) => {
+            if (selectedGroups.has(pfx)) rtf.push(`(${escRtf(pfx)}) ${escRtf(nm)}\\par `);
+          });
+        }
+        rtf.push("\\pard }");
+        await openRawRtf(rtf.join(""));
+      };
+
       const renderCriteria = () => {
         tbEl.innerHTML = "";
-        const useP = portionEl.checked;
-        validMeta.forEach((m) => {
+        activeMeta.forEach((m) => {
           const st = criteriaState.get(m.index) || { op: "", amount: "" };
-          const [maxTxt, meanTxt] = formatStatPair(state.nutrientStats[m.index], m.index, useP);
+          const [, maxTxt, meanTxt] = formatStatPair(groupStats[m.index], m.index);
           const unit = m.index === 0 ? unitEnergyLabel() : m.unit;
           const tr = document.createElement("tr");
           tr.dataset.ni = String(m.index);
           if ((st.op && st.amount !== "") || m.index === activeCritIdx) tr.classList.add("selected");
+          const densityOpt = m.index === 0 ? "" : `<option value="density" ${st.op === "density" ? "selected" : ""}>Density</option>`;
           tr.innerHTML = `
             <td>${esc(m.short_name)}${unit ? ` <span style="color:var(--muted)">(${esc(unit)})</span>` : ""}</td>
             <td class="num">${maxTxt}</td>
@@ -1209,32 +1329,61 @@ export function openFoodSearchModal() {
               <option value=">" ${st.op === ">" ? "selected" : ""}>&gt;</option>
               <option value="<" ${st.op === "<" ? "selected" : ""}>&lt;</option>
               <option value="=" ${st.op === "=" ? "selected" : ""}>=</option>
-              <option value="density" ${st.op === "density" ? "selected" : ""}>Density</option>
+              ${densityOpt}
             </select></td>
             <td class="num"><input class="ts-amt" type="number" step="0.1" value="${esc(st.amount)}" style="width:66px;text-align:right" /></td>`;
           const opSel = tr.querySelector(".ts-op");
           const amtInp = tr.querySelector(".ts-amt");
-          tr.onfocus = tr.onclick = () => { activeCritIdx = m.index; };
-          opSel.onchange = () => {
+          const markActive = () => {
             activeCritIdx = m.index;
+            tbEl.querySelectorAll("tr.selected").forEach((r) => {
+              const ni = Number(r.dataset.ni);
+              const cst = criteriaState.get(ni);
+              if (!cst?.op || cst?.amount === "") r.classList.remove("selected");
+            });
+            tr.classList.add("selected");
+          };
+          tr.onfocus = tr.onclick = markActive;
+          const handleOp = () => {
+            markActive();
             if (opSel.value === "=") {
+              const prevOp = criteriaState.get(m.index)?.op || "";
+              opSel.value = prevOp;
               openInputBoxModal({
                 title: "Amount",
                 prompt: "Please enter the amount of the nutrient",
                 type: "number",
-                value: amtInp.value || "0",
+                value: amtInp.value || "",
                 onOk: (val) => {
-                  amtInp.value = val;
-                  criteriaState.set(m.index, { op: "=", amount: val });
-                  tbBar.value = String(Math.min(10000, Math.max(0, Math.round(parseFloat(val) || 0))));
-                  tbLbl.textContent = val || "0";
+                  const num = parseNativeFloat(val);
+                  if (Number.isNaN(num) || num < 0) return;
+                  opSel.value = "=";
+                  amtInp.value = String(val);
+                  criteriaState.set(m.index, { op: "=", amount: String(val) });
+                  tbLbl.textContent = String(val);
+                  runSearch("=", [{ nutrientIndex: m.index, op: "=", value: num }]);
                 },
               });
+              return;
+            }
+            if (opSel.value === "density" && m.index !== 0) {
+              criteriaState.set(m.index, { op: "density", amount: amtInp.value });
+              runSearch("d", [{ nutrientIndex: m.index, op: "density", value: 0 }]);
+              return;
             }
             criteriaState.set(m.index, { op: opSel.value, amount: amtInp.value });
           };
+          opSel.onchange = handleOp;
+          opSel.onkeydown = (ev) => {
+            const k = ev.key.toLowerCase();
+            if (k === "=" || (k === "d" && m.index !== 0) || k === ">" || k === "<" || k === "backspace") {
+              ev.preventDefault();
+              opSel.value = k === "backspace" ? "" : k === "d" ? "density" : k;
+              handleOp();
+            }
+          };
           amtInp.oninput = () => {
-            activeCritIdx = m.index;
+            markActive();
             if (amtInp.value !== "" && !opSel.value) opSel.value = ">";
             criteriaState.set(m.index, { op: opSel.value, amount: amtInp.value });
           };
@@ -1243,71 +1392,35 @@ export function openFoodSearchModal() {
       };
 
       tbBar.oninput = () => {
-        const v = tbBar.value;
-        tbLbl.textContent = v;
+        const maxStat = activeMaxVal(activeCritIdx);
+        const scaled = (Number(tbBar.value) * maxStat) / 10000;
+        const fmt = maxStat >= 10 ? f32RoundHalfEven(scaled, 0) : f32RoundHalfEven(scaled, 1);
+        tbLbl.textContent = fmt;
         const tr = tbEl.querySelector(`tr[data-ni="${activeCritIdx}"]`);
         if (tr) {
           const opSel = tr.querySelector(".ts-op");
           const amtInp = tr.querySelector(".ts-amt");
           if (!opSel.value) opSel.value = ">";
-          amtInp.value = v;
-          criteriaState.set(activeCritIdx, { op: opSel.value, amount: v });
+          amtInp.value = fmt;
+          criteriaState.set(activeCritIdx, { op: opSel.value, amount: fmt });
         }
       };
-      portionEl.onchange = renderCriteria;
       bd.addEventListener("ts-rerender", () => { renderGroups(); renderCriteria(); });
       bd.addEventListener("ts-run", async () => {
         const criteria = [];
-        criteriaState.forEach((v, ni) => {
+        activeMeta.forEach((m) => {
+          const v = criteriaState.get(m.index);
+          if (!v || (v.op !== ">" && v.op !== "<")) return;
           const val = parseNativeFloat(v.amount);
-          if (v.op && !Number.isNaN(val)) criteria.push({ nutrientIndex: ni, op: v.op, value: val });
+          if (!Number.isNaN(val) && criteria.length < 10) {
+            criteria.push({ nutrientIndex: m.index, op: v.op, value: val });
+          }
         });
-        const sortByGroup = bd.querySelector("#ts-bygrp").checked;
-        const critCols = criteria.length ? criteria.map((c) => c.nutrientIndex).slice(0, 5) : [0];
-        const hits = await invoke("search_foods_advanced_cmd", {
-          query: "",
-          groupPrefixes: Array.from(selectedGroups),
-          criteria,
-          useNormalPortion: portionEl.checked,
-          kcal: state.kcal,
-          tolerancePct: 10.0,
-          sortByGroup,
-          displayIndices: critCols,
-          limit: 500,
-        });
-        if (!hits.length) {
-          openMessageModal({ title: "Information", message: "No food found! Please try less letters, no capitals or different writing." });
+        if (!criteria.length) {
+          closeModal();
           return;
         }
-        const colNames = critCols.map((ni) => {
-          const m = state.meta[ni];
-          const u = ni === 0 ? unitEnergyLabel() : (m?.unit || "");
-          return `${m?.short_name || `N${ni}`}${u ? ` (${u})` : ""}`;
-        });
-        const title = `Food search${portionEl.checked ? " (normal portion)" : " (per 100 g)"}`;
-        const rtf = [
-          `${RTF_A4_PREAMBLE}\\pard\\f0\\fs30\\b ${escRtf(title)}\\b0\\fs24\\par\\par `,
-          `\\tqr\\tx6000\\tqr\\tx8500 Food\\tab ${colNames.map(escRtf).join("\\tab ")}\\par\\pard ${RTF_RULE_US78}\\par \\tqr\\tx6000\\tqr\\tx8500 `,
-        ];
-        let lastGrp = "";
-        hits.forEach((h) => {
-          if (sortByGroup) {
-            const g = (h.code || "?")[0].toUpperCase();
-            if (g !== lastGrp) {
-              lastGrp = g;
-              const gInfo = groups.find(([p]) => p === g);
-              rtf.push(`\\par\\b (${escRtf(g)}) ${escRtf(gInfo ? gInfo[1] : `Group ${g}`)}\\b0\\par `);
-            }
-          }
-          const vals = critCols.map((_, ci) => {
-            const v = h.extraValues?.[ci];
-            return v != null ? formatNative(v, 1) : "-";
-          });
-          rtf.push(`${escRtf(h.name)}\\tab ${vals.join("\\tab ")}\\par `);
-        });
-        rtf.push("\\pard\\par}");
-        closeModal();
-        await openRawRtf(rtf.join(""));
+        await runSearch(criteria.length === 1 ? "e" : "m", criteria);
       });
       renderGroups();
       renderCriteria();

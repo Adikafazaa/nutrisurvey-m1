@@ -1285,6 +1285,149 @@ pub fn search_foods_advanced(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NativeNutrientSearchRow {
+    pub code: String,
+    pub name: String,
+    pub portion_g: f32,
+    pub energy_100g: f32,
+    pub values: Vec<f32>,
+}
+
+fn food_val_100g(f: &FoodRecord, ni: usize, kcal: bool) -> Option<f32> {
+    let raw = *f.nutrients.get(ni)?;
+    if raw < 0.0 {
+        return None;
+    }
+    if ni == 0 && kcal {
+        Some(((raw as f64) / (KCAL_FACTOR as f64)) as f32)
+    } else {
+        Some(raw)
+    }
+}
+
+/// Searches foods following TSearch__Suche 1:1 native modes ('d', '=', 'e', 'm').
+pub fn search_foods_nutrients_native(
+    foods: &[FoodRecord],
+    mode: &str,
+    group_prefixes: &[String],
+    criteria: &[NutrientCriterion],
+    use_normal_portion: bool,
+    kcal: bool,
+) -> Vec<NativeNutrientSearchRow> {
+    let caps: Vec<String> = group_prefixes
+        .iter()
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let e_div = if kcal { KCAL_FACTOR as f64 } else { 1.0_f64 };
+    let mut rows: Vec<(f32, NativeNutrientSearchRow)> = Vec::new();
+
+    for f in foods {
+        if !caps.is_empty() {
+            let first = f.code.chars().next().map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_default();
+            if !caps.iter().any(|p| p == &first) {
+                continue;
+            }
+        }
+        let energy_100g = ((f.nutrients.first().copied().unwrap_or(0.0).max(0.0) as f64) / e_div) as f32;
+        match mode {
+            "d" => {
+                let Some(c) = criteria.first() else { break; };
+                if c.nutrient_index == 0 { break; }
+                let e_raw = f.nutrients.first().copied().unwrap_or(0.0);
+                if e_raw <= 0.0 { continue; }
+                let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { continue; };
+                let e_disp = (e_raw as f64) / e_div;
+                if e_disp <= 0.0 { continue; }
+                let density = ((1000.0_f64 / e_disp) * (v100 as f64)) as f32;
+                rows.push((density, NativeNutrientSearchRow {
+                    code: f.code.clone(),
+                    name: f.name.clone(),
+                    portion_g: f.default_portion_g,
+                    energy_100g,
+                    values: vec![density, v100],
+                }));
+            }
+            "=" => {
+                let Some(c) = criteria.first() else { break; };
+                let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { continue; };
+                if v100 <= 0.0 || c.value < 0.0 { continue; }
+                let g_needed = (((c.value as f64) * 100.0_f64) / (v100 as f64)) as f32;
+                if !g_needed.is_finite() || g_needed >= 10000.0 { continue; }
+                rows.push((v100, NativeNutrientSearchRow {
+                    code: f.code.clone(),
+                    name: f.name.clone(),
+                    portion_g: f.default_portion_g,
+                    energy_100g,
+                    values: vec![g_needed],
+                }));
+            }
+            "e" => {
+                let Some(c) = criteria.first() else { break; };
+                let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { continue; };
+                let scale = if use_normal_portion && f.default_portion_g > 0.0 {
+                    (f.default_portion_g as f64) / 100.0_f64
+                } else {
+                    1.0_f64
+                };
+                let val = ((v100 as f64) * scale) as f32;
+                let matched = match c.op.as_str() {
+                    ">" => val > c.value,
+                    "<" => val < c.value,
+                    _ => false,
+                };
+                if !matched { continue; }
+                rows.push((val, NativeNutrientSearchRow {
+                    code: f.code.clone(),
+                    name: f.name.clone(),
+                    portion_g: f.default_portion_g,
+                    energy_100g,
+                    values: vec![val],
+                }));
+            }
+            "m" => {
+                let active_crit: Vec<&NutrientCriterion> = criteria.iter().take(10).collect();
+                if active_crit.is_empty() { break; }
+                let scale = if use_normal_portion && f.default_portion_g > 0.0 {
+                    (f.default_portion_g as f64) / 100.0_f64
+                } else {
+                    1.0_f64
+                };
+                let mut vals = Vec::with_capacity(active_crit.len());
+                let mut ok = true;
+                for c in active_crit {
+                    let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { ok = false; break; };
+                    let val = ((v100 as f64) * scale) as f32;
+                    let matched = match c.op.as_str() {
+                        ">" => val > c.value,
+                        "<" => val < c.value,
+                        _ => false,
+                    };
+                    if !matched { ok = false; break; }
+                    vals.push(val);
+                }
+                if !ok { continue; }
+                rows.push((0.0, NativeNutrientSearchRow {
+                    code: f.code.clone(),
+                    name: f.name.clone(),
+                    portion_g: f.default_portion_g,
+                    energy_100g,
+                    values: vals,
+                }));
+            }
+            _ => break,
+        }
+        if rows.len() >= 30000 { break; }
+    }
+
+    if matches!(mode, "d" | "=" | "e") {
+        rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecipeIngredient {
     pub grams: f32,
     pub code: String,
@@ -1433,6 +1576,45 @@ pub fn compute_nutrient_stats(foods: &[FoodRecord]) -> Vec<[f32; 4]> {
                 (0.0, 0.0)
             };
             [max_100[k], m100, max_p[k], mp]
+        })
+        .collect()
+}
+
+/// Computes per-100g [max, mean] statistics matching TSearch__StatBerechnen for selected food groups.
+pub fn compute_nutrient_stats_for_groups(foods: &[FoodRecord], group_prefixes: &[String]) -> Vec<[f32; 2]> {
+    let caps: Vec<String> = group_prefixes
+        .iter()
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut max_100 = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut sum_100 = vec![0.0_f64; NUM_NUTRIENTS];
+    let mut counts = vec![0_usize; NUM_NUTRIENTS];
+    for f in foods {
+        if !caps.is_empty() {
+            let first = f.code.chars().next().map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_default();
+            if !caps.iter().any(|p| p == &first) {
+                continue;
+            }
+        }
+        for (k, &v) in f.nutrients.iter().enumerate() {
+            if v >= 0.0 {
+                if v > max_100[k] {
+                    max_100[k] = v;
+                }
+                sum_100[k] += v as f64;
+                counts[k] += 1;
+            }
+        }
+    }
+    (0..NUM_NUTRIENTS)
+        .map(|k| {
+            let mean = if counts[k] > 0 {
+                (sum_100[k] / (counts[k] as f64)) as f32
+            } else {
+                0.0
+            };
+            [max_100[k], mean]
         })
         .collect()
 }
@@ -3271,6 +3453,43 @@ mod tests {
             true, true, 10.0, true, &[], "none", 20,
         );
         assert!(!dense_c.is_empty());
+
+        // 2b. Native 1.4.1 TSearch modes & group stats
+        let f_stats = compute_nutrient_stats_for_groups(&foods, &["F".into()]);
+        assert_eq!(f_stats.len(), NUM_NUTRIENTS);
+        assert!(f_stats[0][0] > 0.0 && f_stats[0][1] > 0.0);
+
+        let nat_d = search_foods_nutrients_native(
+            &foods, "d", &["F".into()],
+            &[NutrientCriterion { nutrient_index: 27, op: "density".into(), value: 0.0 }],
+            false, true,
+        );
+        assert!(!nat_d.is_empty() && nat_d[0].values[0] >= nat_d.last().unwrap().values[0]);
+
+        let nat_eq = search_foods_nutrients_native(
+            &foods, "=", &["F".into()],
+            &[NutrientCriterion { nutrient_index: 0, op: "=".into(), value: 50.0 }],
+            false, true,
+        );
+        assert!(!nat_eq.is_empty() && nat_eq.iter().all(|r| r.values[0] > 0.0 && r.values[0] < 10000.0));
+        assert!(nat_eq[0].values[0] <= nat_eq.last().unwrap().values[0]);
+
+        let nat_e = search_foods_nutrients_native(
+            &foods, "e", &[],
+            &[NutrientCriterion { nutrient_index: 2, op: ">".into(), value: 25.0 }],
+            true, true,
+        );
+        assert!(!nat_e.is_empty() && nat_e[0].values[0] >= nat_e.last().unwrap().values[0]);
+
+        let nat_m = search_foods_nutrients_native(
+            &foods, "m", &[],
+            &[
+                NutrientCriterion { nutrient_index: 2, op: ">".into(), value: 20.0 },
+                NutrientCriterion { nutrient_index: 3, op: "<".into(), value: 15.0 },
+            ],
+            false, true,
+        );
+        assert!(!nat_m.is_empty() && nat_m.iter().all(|r| r.values.len() == 2 && r.values[0] > 20.0 && r.values[1] < 15.0));
 
         // 3. compute_food_group_distribution & use_12_30_58 target analysis
         let items = parse_diet_epl(&dir.join("diet.epl"), &by_code, &foods).unwrap();

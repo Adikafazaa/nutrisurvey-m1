@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `27` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `28` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0`
-  - **`[PENDING]`:** `75` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `74` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -93,7 +93,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 ### 04. Menu Food (`04-menu-food/`) [8 Aktif]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `1.4.1` | Search foods for nutrients... (`Ctrl+F`) | `04-menu-food/1.4.1_search_foods_for_nutrients_ctrl_f.md` | `[PENDING]` | — |
+| `1.4.1` | Search foods for nutrients... (`Ctrl+F`) | [1.4.1_search_foods_for_nutrients_ctrl_f.md](04-menu-food/1.4.1_search_foods_for_nutrients_ctrl_f.md) | `[DONE]` | Manual QA PASS 100% (VERIFIED 1:1 — `1A, 2A, 3A`: 24 active nutrients, group-dynamic `max(0)`/`Ø(2)`, TrackBar `%maxStat`, `=` gram `<10000` & `Density` `/1000 kcal` auto-run, `OK` 1..10 `>`/`<`, no cap/popup, `TSearch` stays open); 0 Zona Terlarang |
 | `1.4.2` | Modify food database... | `04-menu-food/1.4.2_modify_food_database.md` | `[PENDING]` | — |
 | `1.4.3` | Include more foods from other databases... | `04-menu-food/1.4.3_include_more_foods_from_other_databases.md` | `[PENDING]` | — |
 | `1.4.4` | Change portion sizes... | `04-menu-food/1.4.4_change_portion_sizes.md` | `[PENDING]` | — |
