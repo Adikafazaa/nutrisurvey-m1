@@ -447,8 +447,42 @@ function openMultiDiagramModal(res, avgRows, avgMacro) {
 }
 
 // B11. TEinkauf — Shopping list
+const SHOPPING_HISTORY_KEY = "nsm1_shopping_history";
+
+function shoppingPathKey(p) {
+  const n = String(p || "").replace(/[\\/]+/g, "/");
+  return /^[a-z]:\//i.test(n) || n.startsWith("//") ? n.toLowerCase() : n;
+}
+
+function loadShoppingHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHOPPING_HISTORY_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const p of raw) {
+      if (typeof p !== "string" || !p.trim()) continue;
+      const k = shoppingPathKey(p);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(p);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveShoppingHistory(paths) {
+  try {
+    localStorage.setItem(SHOPPING_HISTORY_KEY, JSON.stringify(paths));
+  } catch {}
+}
+
 export function openShoppingListModal() {
-  const selPaths = state.currentFilePath ? [state.currentFilePath] : [];
+  if (!state.loaded) return;
+  const historyPaths = loadShoppingHistory();
+  const selected = new Set();
   showModal({
     title: "Shopping list",
     width: "460px",
@@ -467,55 +501,61 @@ export function openShoppingListModal() {
       { label: "Help", onClick: () => openHelpModal("contents", 11) },
       { label: "Cancel", onClick: closeModal },
       { label: "OK", primary: true, onClick: async (bd) => {
-        if (!selPaths.length) {
-          openMessageModal({ title: "Shopping list", message: "Please select at least one .epl file." });
+        const chosenPaths = historyPaths.filter((p) => selected.has(p));
+        if (!chosenPaths.length) {
+          closeModal();
           return;
         }
-        const rawF = parseNativeFloat(bd.querySelector("#sh-factor").value);
+        saveShoppingHistory(historyPaths);
+        const rawFactorStr = bd.querySelector("#sh-factor").value.trim();
+        const rawF = parseNativeFloat(rawFactorStr);
         const factor = Number.isFinite(rawF) && rawF >= 0 && rawF <= 10000 ? rawF : 1;
+        const factorDisp = rawFactorStr && factor === rawF ? rawFactorStr : String(factor);
         const asExcel = bd.querySelector("#sh-excel").checked;
         let rawList;
         try {
-          rawList = await invoke("build_shopping_list_cmd", { paths: selPaths, factor });
+          rawList = await invoke("build_shopping_list_cmd", { paths: chosenPaths, factor });
         } catch (err) {
           openMessageModal({ title: "Shopping list", message: String(err) });
           return;
         }
         const list = Array.isArray(rawList) ? rawList : [];
         closeModal();
-        const fileNames = selPaths.map(baseName).join(", ");
-        const titleTxt = factor === 1
-          ? "Your shopping list:"
-          : `Your shopping list (Factor ${factor}):`;
+        const fileNames = chosenPaths.map(baseName).join(", ");
         const mainGroups = FOOD_GROUPS.filter(([c]) => c !== "_");
         const byGroup = new Map(mainGroups.map(([c, lbl]) => [c, { label: `(${c}) ${lbl}`, items: [] }]));
         for (const it of list) {
           const g = (it.code || "").charAt(0).toUpperCase();
-          if (!byGroup.has(g)) byGroup.set(g, { label: `(${g}) Other`, items: [] });
-          byGroup.get(g).items.push(it);
+          const grp = byGroup.get(g);
+          if (grp) grp.items.push(it);
         }
 
         if (asExcel) {
-          const tsv = [titleTxt, `Food records: ${fileNames}`, ""];
+          const excelTitle = factor === 1
+            ? "Your shopping list"
+            : `Your shopping list (Factor ${factorDisp}):`;
+          const tsv = [excelTitle, "", `Food records: ${fileNames}, `, ""];
           for (const grp of byGroup.values()) {
             if (!grp.items.length) continue;
             tsv.push(grp.label);
-            for (const it of grp.items) tsv.push(`${Math.round(it.grams)} g\t${it.name}`);
-            tsv.push("");
+            for (const it of grp.items) tsv.push(`${Math.round(it.grams)}\tg ${it.name}`);
           }
           await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
           return;
         }
 
+        const rtfTitle = factor === 1
+          ? "Your shopping list: "
+          : `Your shopping list (Factor ${factorDisp}): `;
         const rtf = [
-          `${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(titleTxt)}\\b0\\fs24\\par\\par `,
+          `${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(rtfTitle)}\\b0\\fs24\\par\\par `,
           `Food records: ${escRtf(fileNames)}\\par\\par `,
         ];
         for (const grp of byGroup.values()) {
           if (!grp.items.length) continue;
-          rtf.push(`\\b ${escRtf(grp.label)}\\b0\\par `);
+          rtf.push(`${escRtf(grp.label)}\\par\\par `);
           for (const it of grp.items) {
-            rtf.push(`${String(Math.round(it.grams)).padStart(5, " ")} g \\tab ${escRtf(it.name)}\\par `);
+            rtf.push(`${Math.round(it.grams)} g ${escRtf(it.name)}\\par `);
           }
           rtf.push("\\par ");
         }
@@ -524,15 +564,34 @@ export function openShoppingListModal() {
       }},
     ],
     onMount: (bd) => {
-      let cur = 0;
+      let lastAnchor = -1;
       const box = bd.querySelector("#sh-files");
       const render = () => {
         box.innerHTML = "";
-        selPaths.forEach((p, i) => {
+        historyPaths.forEach((p, i) => {
           const d = document.createElement("div");
-          d.className = "cn-item" + (i === cur ? " selected" : "");
+          d.className = "cn-item" + (selected.has(p) ? " selected" : "");
+          d.title = p;
           d.innerHTML = `<span>${esc(baseName(p))}</span>`;
-          d.onclick = () => { cur = i; render(); };
+          d.onclick = (e) => {
+            if (e.ctrlKey || e.metaKey) {
+              if (selected.has(p)) selected.delete(p);
+              else selected.add(p);
+              lastAnchor = i;
+            } else if (e.shiftKey && lastAnchor >= 0) {
+              const lo = Math.min(lastAnchor, i);
+              const hi = Math.max(lastAnchor, i);
+              for (let idx = lo; idx <= hi; idx++) selected.add(historyPaths[idx]);
+            } else if (selected.size === 1 && selected.has(p)) {
+              selected.clear();
+              lastAnchor = -1;
+            } else {
+              selected.clear();
+              selected.add(p);
+              lastAnchor = i;
+            }
+            render();
+          };
           box.appendChild(d);
         });
       };
@@ -544,10 +603,29 @@ export function openShoppingListModal() {
           openMessageModal({ title: "Shopping list", message: String(err) });
           return;
         }
-        (Array.isArray(picked) ? picked : picked ? [picked] : []).forEach((p) => { if (!selPaths.includes(p)) selPaths.push(p); });
+        const items = Array.isArray(picked) ? picked : picked ? [picked] : [];
+        for (const p of items) {
+          const k = shoppingPathKey(p);
+          const existing = historyPaths.find((x) => shoppingPathKey(x) === k);
+          if (existing) {
+            selected.add(existing);
+          } else {
+            historyPaths.push(p);
+            selected.add(p);
+          }
+        }
+        saveShoppingHistory(historyPaths);
         render();
       };
-      bd.querySelector("#sh-rm").onclick = () => { if (selPaths[cur]) { selPaths.splice(cur, 1); cur = Math.max(0, cur - 1); render(); } };
+      bd.querySelector("#sh-rm").onclick = () => {
+        if (!selected.size) return;
+        const kept = historyPaths.filter((p) => !selected.has(p));
+        historyPaths.splice(0, historyPaths.length, ...kept);
+        selected.clear();
+        lastAnchor = -1;
+        saveShoppingHistory(historyPaths);
+        render();
+      };
       render();
     },
   });

@@ -1159,25 +1159,38 @@ fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<A
     for p in &paths {
         let raw_items = parse_diet_epl(&PathBuf::from(p), &st.by_code, &st.foods)?;
         for it in unroll_recipe_items(&raw_items, &st.recipes) {
-            let entry_name = st
-                .by_code
-                .get(&it.code)
-                .map(|&i| st.foods[i].name.clone())
-                .unwrap_or(it.name);
+            let pfx = it.code.chars().next().unwrap_or_default().to_ascii_uppercase();
+            // Q3=A: Native skips _/X/Y not found in rezepte.dat and requires code in bls.dat
+            if matches!(pfx, '_' | 'X' | 'Y') {
+                continue;
+            }
+            let Some(&idx) = st.by_code.get(&it.code) else {
+                continue;
+            };
+            let entry_name = st.foods[idx].name.clone();
             let e = sums.entry(it.code).or_insert_with(|| (entry_name, 0.0));
-            e.1 += it.grams * mul;
+            // Q1=A: Accumulate raw f32 grams first; multiply by factor once at output
+            e.1 += it.grams;
         }
     }
-    let mut out: Vec<DietItem> = sums
+    let mut raw_out: Vec<(String, String, String, f32)> = sums
         .into_iter()
-        .map(|(code, (name, grams))| DietItem {
-            meal: code.chars().take(1).collect::<String>().to_ascii_uppercase(),
-            grams: grams.round(),
+        .map(|(code, (name, raw_grams))| {
+            let meal = code.chars().take(1).collect::<String>().to_ascii_uppercase();
+            (meal, code, name, raw_grams)
+        })
+        .collect();
+    // Q1=A: Native FUN_0048c744 sorts ascending by raw f32 grams then outputs downto 1 (grams descending)
+    raw_out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.3.total_cmp(&a.3)).then_with(|| a.1.cmp(&b.1)));
+    let out: Vec<DietItem> = raw_out
+        .into_iter()
+        .map(|(meal, code, name, raw_grams)| DietItem {
+            meal,
+            grams: ((raw_grams as f64) * (mul as f64)).round_ties_even() as f32,
             code,
             name,
         })
         .collect();
-    out.sort_by(|a, b| a.meal.cmp(&b.meal).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
