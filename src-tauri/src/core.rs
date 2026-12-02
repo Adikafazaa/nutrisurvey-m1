@@ -2420,6 +2420,238 @@ pub fn prune_rezepte_against_foods(rezepte_path: &Path, foods: &[FoodRecord]) ->
     Ok(any_pruned)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FtaLoadItem {
+    pub food: FoodRecord,
+    pub use_flags: String,
+}
+
+fn parse_intervie_codes(path: &Path) -> std::collections::HashSet<String> {
+    let mut codes = std::collections::HashSet::new();
+    let Ok(raw) = fs::read(path) else { return codes; };
+    let text = decode_cp1252(&raw);
+    for line in text.lines() {
+        let bytes = line.as_bytes();
+        // Native FormActivate c:L95586: food lines start with tabs/whitespace (< '0')
+        if bytes.first().is_none_or(|&b| b >= b'0') {
+            continue;
+        }
+        let trimmed = line.trim_start_matches(|c: char| (c as u32) < 0x30);
+        let tb = trimmed.as_bytes();
+        // Native c:L95606: strip tabs, second char < ':' (0x3A) identifies a 7-char food code
+        if tb.len() >= 2 && tb[1] < b':' {
+            let code: String = trimmed.chars().take(7).collect();
+            if !code.is_empty() {
+                codes.insert(code);
+            }
+        }
+    }
+    codes
+}
+
+fn parse_rezepte_col1_codes(path: &Path) -> std::collections::HashSet<String> {
+    let mut codes = std::collections::HashSet::new();
+    let Ok(raw) = fs::read(path) else { return codes; };
+    let text = decode_cp1252(&raw);
+    for line in text.lines() {
+        if let Some(col1) = line.split('\t').nth(1) {
+            let c: String = col1.trim().chars().take(7).collect();
+            if !c.is_empty() {
+                codes.insert(c);
+            }
+        }
+    }
+    codes
+}
+
+/// Loads an additional `.fta` database and computes Native `TGesamtBls` `Use` flags:
+/// `n` (in `bls.dat` with leading byte < `'['`), `d` (`deckung.dat`),
+/// `r` (`rezepte.dat`), and `i` (`intervie.dat`).
+pub fn load_fta_items_with_flags(
+    data_dir: &Path,
+    fta_path: &Path,
+    units: &HashMap<u8, String>,
+    bls_foods: &[FoodRecord],
+) -> Result<Vec<FtaLoadItem>, String> {
+    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path))?;
+
+    let mut bls_all: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(bls_foods.len());
+    let mut bls_n: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(bls_foods.len());
+    for f in bls_foods {
+        let c = f.code.as_str();
+        bls_all.insert(c);
+        if c.as_bytes().first().is_some_and(|&b| b < b'[') {
+            bls_n.insert(c);
+        }
+    }
+
+    let deckung_codes: std::collections::HashSet<String> = parse_deckung(&data_dir.join("deckung.dat"))
+        .map(|cats| cats.into_iter().flat_map(|(_, codes)| codes).collect())
+        .unwrap_or_default();
+    let rezepte_codes = parse_rezepte_col1_codes(&data_dir.join("rezepte.dat"));
+    let intervie_codes = parse_intervie_codes(&data_dir.join("intervie.dat"));
+
+    Ok(fta_foods
+        .into_iter()
+        .map(|mut food| {
+            food.name = food.name.trim_end().to_string();
+            let c = food.code.as_str();
+            let mut flags = String::new();
+            if bls_n.contains(c) {
+                flags.push('n');
+            }
+            if bls_all.contains(c) && deckung_codes.contains(c) {
+                flags.push('d');
+            }
+            if bls_all.contains(c) && rezepte_codes.contains(c) {
+                flags.push('r');
+            }
+            if intervie_codes.contains(c) {
+                flags.push('i');
+            }
+            FtaLoadItem { food, use_flags: flags }
+        })
+        .collect())
+}
+
+fn find_rezeptebls_block(rez_bls_text: &str, recipe_code: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let lines: Vec<&str> = rez_bls_text.lines().collect();
+    let start_idx = lines.iter().position(|line| {
+        let t = line.trim();
+        !t.is_empty()
+            && !t.starts_with("Zusammensetzung")
+            && !t.starts_with("Composition")
+            && line.split('\t').nth(1).is_some_and(|c| c.trim() == recipe_code)
+    })?;
+
+    let mut block_lines = Vec::new();
+    let mut ing_codes = Vec::new();
+    for (offset, &raw_line) in lines[start_idx..].iter().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        if offset >= 2 && line.trim().is_empty() {
+            break;
+        }
+        if offset >= 2 {
+            if let Some(col1) = line.split('\t').nth(1) {
+                let ic: String = col1.trim().chars().take(7).collect();
+                if !ic.is_empty() {
+                    ing_codes.push(ic);
+                }
+            }
+        }
+        block_lines.push(line.to_string());
+    }
+    if block_lines.is_empty() { None } else { Some((block_lines, ing_codes)) }
+}
+
+/// Native `TGesamtBls__Button2Click` (`Save and Close`): transfers marked records (preserving
+/// full 1,156-byte fields, trimming right spaces on `name`), skips existing `'n'`/duplicate codes,
+/// imports `X`/`Y` recipes + ingredients from `rezeptebls.dat` when source starts with `gesamter_bls`,
+/// sorts `bls_foods` ascending by `Code`, and saves `bls.dat` (+ `.bak`).
+pub fn import_fta_records(
+    data_dir: &Path,
+    fta_path: &Path,
+    units: &HashMap<u8, String>,
+    bls_foods: &mut Vec<FoodRecord>,
+    marked_indices: &[usize],
+) -> Result<(usize, bool), String> {
+    const MAX_BLS_FOODS: usize = 29_998;
+    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path))?;
+
+    let mut fta_by_code: HashMap<String, usize> = HashMap::with_capacity(fta_foods.len());
+    for (idx, f) in fta_foods.iter().enumerate() {
+        fta_by_code.entry(f.code.clone()).or_insert(idx);
+    }
+
+    let mut existing_all: std::collections::HashSet<String> = bls_foods.iter().map(|f| f.code.clone()).collect();
+    let mut imported_codes = Vec::new();
+    let mut seen_idx = std::collections::HashSet::new();
+
+    for &idx in marked_indices {
+        if !seen_idx.insert(idx) {
+            continue;
+        }
+        let Some(src) = fta_foods.get(idx) else { continue; };
+        if bls_foods.len() >= MAX_BLS_FOODS {
+            break;
+        }
+        // Anti-overwrite guardrail: never overwrite an existing bls.dat code
+        if existing_all.contains(&src.code) {
+            continue;
+        }
+        let mut rec = src.clone();
+        rec.name = rec.name.trim_end().to_string();
+        existing_all.insert(rec.code.clone());
+        imported_codes.push(rec.code.clone());
+        bls_foods.push(rec);
+    }
+
+    let mut imported_count = imported_codes.len();
+    let mut recipes_updated = false;
+    let is_gesamter_bls = fta_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().starts_with("gesamter_bls"));
+    let rez_bls_path = data_dir.join("rezeptebls.dat");
+
+    if is_gesamter_bls && rez_bls_path.exists() {
+        let xy_codes: Vec<String> = imported_codes
+            .into_iter()
+            .filter(|c| c.starts_with('X') || c.starts_with('Y'))
+            .collect();
+        if !xy_codes.is_empty() {
+            let rez_bls_raw = fs::read(&rez_bls_path)
+                .map_err(|e| format!("Failed reading rezeptebls.dat: {e}"))?;
+            let rez_bls_text = decode_cp1252(&rez_bls_raw);
+            let rez_path = data_dir.join("rezepte.dat");
+            let mut rez_out = if rez_path.exists() {
+                let _ = fs::copy(&rez_path, rez_path.with_extension("bak"));
+                decode_cp1252(&fs::read(&rez_path).unwrap_or_default())
+            } else {
+                String::new()
+            };
+            let existing_rez_headers = parse_rezepte(&rez_path).unwrap_or_default();
+
+            for rcode in xy_codes {
+                if existing_rez_headers.contains_key(&rcode) {
+                    continue;
+                }
+                if let Some((block_lines, ing_codes)) = find_rezeptebls_block(&rez_bls_text, &rcode) {
+                    if !rez_out.is_empty() {
+                        let trimmed = rez_out.trim_end_matches(&['\r', '\n'][..]).to_string();
+                        rez_out = format!("{trimmed}\r\n\r\n\r\n");
+                    }
+                    rez_out.push_str(&block_lines.join("\r\n"));
+                    rez_out.push_str("\r\n");
+                    recipes_updated = true;
+
+                    for ing_code in ing_codes {
+                        if bls_foods.len() >= MAX_BLS_FOODS || existing_all.contains(&ing_code) {
+                            continue;
+                        }
+                        if let Some(&f_idx) = fta_by_code.get(&ing_code) {
+                            let mut ing_rec = fta_foods[f_idx].clone();
+                            ing_rec.name = ing_rec.name.trim_end().to_string();
+                            existing_all.insert(ing_rec.code.clone());
+                            bls_foods.push(ing_rec);
+                            imported_count += 1;
+                        }
+                    }
+                }
+            }
+            if recipes_updated {
+                fs::write(&rez_path, encode_cp1252(&rez_out))
+                    .map_err(|e| format!("Failed updating rezepte.dat: {e}"))?;
+            }
+        }
+    }
+
+    bls_foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+    save_bls(&data_dir.join("bls.dat"), units, bls_foods)?;
+    Ok((imported_count, recipes_updated))
+}
+
 fn base64_encode(bytes: &[u8]) -> String {
     const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
@@ -4346,5 +4578,92 @@ mod tests {
         assert_eq!(lines[3].kind, "heading");
         assert_eq!(lines[3].text, "LUNCH");
         assert!(lines.iter().all(|l| !l.text.contains("Potato crisps")));
+    }
+
+    #[test]
+    fn fta_flags_cross_reference_and_gesamter_bls_import_with_recipes() {
+        let dir = std::env::temp_dir().join(format!("nutrisurvey_fta_143_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut units = HashMap::new();
+        units.insert(100_u8, "g".to_string());
+        units.insert(102_u8, "Portion".to_string());
+
+        let mk_food = |code: &str, name: &str, syn: &str, kj: f32, waste: f32| -> FoodRecord {
+            let mut n = vec![0.0_f32; NUM_NUTRIENTS];
+            n[0] = kj;
+            n[2] = 5.5;
+            FoodRecord {
+                code: code.into(),
+                name: name.into(),
+                synonyms: syn.into(),
+                nutrients: n,
+                default_portion_g: 100.0,
+                portions: vec![PortionOption { grams: 45.0, label: "g".into() }],
+                kitchen_waste: waste,
+                has_picture: false,
+            }
+        };
+
+        let mut active_bls = vec![
+            mk_food("B101000", "Wholemeal bread", "", 900.0, 0.0),
+            mk_food("F110121", "Apple fresh", "", 218.0, 10.0),
+            mk_food("_014800", "Apple sauce (R)", "", 350.0, 0.0),
+        ];
+        save_bls(&dir.join("bls.dat"), &units, &active_bls).unwrap();
+        fs::write(dir.join("deckung.dat"), encode_cp1252("þCalcium\r\nB101000\r\n")).unwrap();
+        fs::write(
+            dir.join("rezepte.dat"),
+            encode_cp1252("1825\t_014800\tApple sauce (R)\r\nZusammensetzung:\r\n1500\tF110121\tApple fresh\r\n\r\n"),
+        ).unwrap();
+        fs::write(
+            dir.join("intervie.dat"),
+            encode_cp1252("Breakfast\r\n\tBeverages\r\n\t\t\tB101000 Wholemeal bread\r\n\t\t\tZ100002 Oat porridge\r\n"),
+        ).unwrap();
+
+        let fta_path = dir.join("gesamter_bls_test.fta");
+        let fta_foods = vec![
+            mk_food("B101000", "Wholemeal bread dup", "bread", 999.0, 5.0),
+            mk_food("Z100002", "Oat porridge   ", "oats;porridge", 1400.0, 3.5),
+            mk_food("X900001", "Custom Stew (R)  ", "", 620.0, 0.0),
+            mk_food("Z100001", "Missing Stew Ing  ", "secret ing", 410.0, 2.0),
+            mk_food("_014800", "Apple sauce (R)", "", 350.0, 0.0),
+        ];
+        save_bls(&fta_path, &units, &fta_foods).unwrap();
+        fs::write(
+            dir.join("rezeptebls.dat"),
+            encode_cp1252("500\tX900001\tCustom Stew (R)\r\nZusammensetzung:\r\n250\tZ100001\tMissing Stew Ing\r\n\r\n"),
+        ).unwrap();
+
+        let items = load_fta_items_with_flags(&dir, &fta_path, &units, &active_bls).unwrap();
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[0].use_flags, "ndi");
+        assert_eq!(items[1].use_flags, "i");
+        assert_eq!(items[1].food.name, "Oat porridge");
+        assert_eq!(items[2].use_flags, "");
+        assert_eq!(items[4].use_flags, "r"); // '_' skipped from 'n' (c:L95521)
+
+        // Try importing idx 0 ('n'-protected duplicate!), 1 (Z100002), and 2 (X900001 -> drags Z100001)
+        let (_cnt, rez_updated) = import_fta_records(&dir, &fta_path, &units, &mut active_bls, &[0, 1, 2]).unwrap();
+        assert!(rez_updated);
+        // Must not overwrite B101000, must insert X900001, Z100001, Z100002, trimmed & sorted ascending by code
+        let codes: Vec<&str> = active_bls.iter().map(|f| f.code.as_str()).collect();
+        assert_eq!(codes, vec!["B101000", "F110121", "X900001", "Z100001", "Z100002", "_014800"]);
+        let b101 = active_bls.iter().find(|f| f.code == "B101000").unwrap();
+        assert_eq!(b101.name, "Wholemeal bread");
+        assert!((b101.nutrients[0] - 900.0).abs() < 1e-4);
+        let z2 = active_bls.iter().find(|f| f.code == "Z100002").unwrap();
+        assert_eq!(z2.name, "Oat porridge");
+        assert_eq!(z2.synonyms, "oats;porridge");
+        assert!((z2.kitchen_waste - 3.5).abs() < 1e-4);
+
+        let reloaded_rez = parse_rezepte(&dir.join("rezepte.dat")).unwrap();
+        assert!(reloaded_rez.contains_key("X900001"));
+        assert_eq!(reloaded_rez["X900001"].ingredients[0].code, "Z100001");
+        assert!(dir.join("bls.bak").exists());
+        assert!(dir.join("rezepte.bak").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

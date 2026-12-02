@@ -1841,60 +1841,154 @@ export async function openModifyFoodDbModal(onDbChanged) {
   });
 }
 
-// B15 + B16. TFoodselform -> TGesamtBls — Include more foods from other databases
+// B15 + B16. TFoodselform -> TGesamtBls — Include more foods from other databases (1:1 Native)
 export async function openIncludeFoodsModal(onDbChanged) {
-  const ftas = await invoke("list_fta_files_cmd");
-  if (!ftas.length) {
-    openMessageModal({ title: "Food database selection", message: `No *.fta databases found in ${state.dataDir}` });
+  if (!state.loaded) return;
+  let ftas = [];
+  try {
+    ftas = await invoke("list_fta_files_cmd");
+  } catch (err) {
+    openMessageModal({ title: "Food database selection", message: String(err) });
     return;
   }
-  let selFta = ftas[0];
+  let selIdx = ftas.length ? 0 : -1;
+  const confirmSelection = async () => {
+    const chosen = selIdx >= 0 && selIdx < ftas.length ? ftas[selIdx] : null;
+    closeModal();
+    if (chosen) {
+      await openTransferFtaModal(chosen, onDbChanged);
+    }
+  };
   showModal({
     title: "Food database selection",
-    width: "360px",
+    width: "373px",
+    footerAlign: "center",
     bodyHtml: `
-      <div style="font-size:12px;margin-bottom:6px">Please select a database from which you want to import foods</div>
-      <div class="cn-list" id="fta-list" style="min-height:140px;max-height:220px"></div>`,
+      <div style="text-align:center;font-size:12px;line-height:1.45;margin-bottom:8px">
+        <div>Please select a database</div>
+        <div>from which you want to import foods</div>
+      </div>
+      <div class="cn-list" id="fta-list" tabindex="0" style="min-height:130px;max-height:185px;outline:none"></div>`,
     buttons: [
-      { label: "Cancel", onClick: closeModal },
-      { label: "OK", primary: true, onClick: async () => {
-        closeModal();
-        await openTransferFtaModal(selFta, onDbChanged);
-      }},
+      { label: "OK", primary: true, onClick: confirmSelection },
     ],
     onMount: (bd) => {
       const box = bd.querySelector("#fta-list");
+      const okBtn = bd.querySelector(".modal-footer .btn-primary");
       const render = () => {
         box.innerHTML = "";
-        ftas.forEach((f) => {
+        ftas.forEach((f, idx) => {
           const d = document.createElement("div");
-          d.className = "cn-item" + (f === selFta ? " selected" : "");
+          d.className = "cn-item" + (idx === selIdx ? " selected" : "");
           d.innerHTML = `<span>${esc(f)}</span>`;
-          d.onclick = () => { selFta = f; render(); };
-          d.ondblclick = async () => { closeModal(); await openTransferFtaModal(selFta, onDbChanged); };
+          d.onclick = () => { selIdx = idx; render(); box.focus(); };
+          d.ondblclick = () => { selIdx = idx; confirmSelection(); };
           box.appendChild(d);
         });
+        box.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+      };
+      box.onkeydown = (e) => {
+        if (!ftas.length) {
+          if (e.key === "Enter") { e.preventDefault(); confirmSelection(); }
+          return;
+        }
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          selIdx = Math.min(ftas.length - 1, Math.max(0, selIdx + 1));
+          render();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          selIdx = Math.max(0, selIdx - 1);
+          render();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          selIdx = 0;
+          render();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          selIdx = ftas.length - 1;
+          render();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          confirmSelection();
+        }
       };
       render();
+      if (ftas.length) box.focus();
+      else okBtn?.focus();
     },
   });
 }
 
 async function openTransferFtaModal(fileName, onDbChanged) {
-  const extFoods = await invoke("load_fta_foods_cmd", { fileName });
-  const marked = new Set();
-  let filterQ = "";
+  let rawItems = [];
+  try {
+    rawItems = await invoke("load_fta_with_flags_cmd", { fileName });
+  } catch (err) {
+    openMessageModal({ title: "Include more foods", message: String(err) });
+    return;
+  }
+
+  const items = rawItems.map((it, idx) => ({
+    idx,
+    food: it.food,
+    useFlags: it.useFlags || "",
+  }));
+
+  const nutCols = [];
+  for (let ni = 0; ni < state.meta.length; ni++) {
+    const m = state.meta[ni];
+    if (ni === 0 || (m?.short_name || "").trim()) {
+      nutCols.push(ni);
+    }
+  }
+
+  const W_CODE = 78;
+  const W_FOOD = 260;
+  const W_USE = 56;
+  const W_NUT = 78;
+  const HDR_H = 26;
+  const ROW_H = 25;
+
+  const cols = [
+    { kind: "code", label: "Code", width: W_CODE, align: "left", left: 0 },
+    { kind: "name", label: "Foods", width: W_FOOD, align: "left", left: W_CODE },
+    { kind: "use", label: "Use", width: W_USE, align: "center", left: W_CODE + W_FOOD },
+    ...nutCols.map((ni) => {
+      const m = state.meta[ni];
+      return {
+        kind: "nut",
+        ni,
+        label: ni === 0 ? "kJ" : (m?.short_name || `N${ni}`),
+        dec: m?.decimals ?? (ni === 0 ? 0 : 1),
+        width: W_NUT,
+        align: "right",
+      };
+    }),
+  ];
+  const TOTAL_W = cols.reduce((s, c) => s + c.width, 0);
+
+  let inSearch = false;
+  let lastQuery = "";
+  let visIndices = items.map((_, i) => i);
+  let selVisIdx = 0;
+  let lastSpanKey = "";
+
+  const formatGbCell = (it, c) => {
+    if (c.kind === "code") return it.food.code || "";
+    if (c.kind === "name") return it.food.name || "";
+    if (c.kind === "use") return it.useFlags || "";
+    const v = it.food.nutrients?.[c.ni];
+    return v == null || v < 0 ? "" : f32RoundHalfEven(v, c.dec);
+  };
+
   showModal({
     title: "Include more foods",
-    width: "760px",
+    width: "min(94vw, 980px)",
     bodyHtml: `
-      <div style="font-size:12px;margin-bottom:6px">Please mark the foods for the transfer into the standard database</div>
-      <div class="dlg-split" style="align-items:flex-start">
-        <div class="modal-scroll" style="flex:1;max-height:360px"><table class="modal-table">
-          <thead><tr><th>Code</th><th>Foods</th><th>Use</th><th class="num">kJ</th></tr></thead>
-          <tbody id="gb-tb"></tbody>
-        </table></div>
-        <div class="dlg-vbtns" style="width:120px">
+      <div class="empf-toolbar" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12px">Please mark the foods for the transfer into the standard database</span>
+        <div class="flex-row" style="gap:6px;flex-wrap:wrap">
           <button type="button" id="gb-srch">Searching</button>
           <button type="button" id="gb-mark">Mark</button>
           <button type="button" id="gb-all">All</button>
@@ -1902,49 +1996,244 @@ async function openTransferFtaModal(fileName, onDbChanged) {
           <button type="button" id="gb-cancel">Cancel</button>
           <button type="button" id="gb-save" class="btn-primary">Save and Close</button>
         </div>
-      </div>`,
+      </div>
+      <div class="modal-scroll" id="gb-wrap" style="max-height:58vh;height:58vh;position:relative" tabindex="0"></div>`,
     onMount: (bd) => {
-      let cur = 0;
-      const tb = bd.querySelector("#gb-tb");
-      const view = () => {
-        const ql = filterQ.toLowerCase();
-        const rows = (ql ? extFoods.filter((f) => f.name.toLowerCase().includes(ql) || f.code.toLowerCase().includes(ql)) : extFoods).slice(0, 400);
-        tb.innerHTML = "";
-        rows.forEach((f, idx) => {
-          const tr = document.createElement("tr");
-          if (idx === cur) tr.classList.add("selected");
-          const on = marked.has(f.code);
-          tr.innerHTML = `<td><code>${esc(f.code)}</code></td><td>${esc(f.name)}</td><td>${on ? "X" : ""}</td><td class="num">${f.nutrients[0] >= 0 ? Math.round(f.nutrients[0]) : ""}</td>`;
-          tr.onclick = () => { cur = idx; view(); };
-          tr.ondblclick = () => { if (on) marked.delete(f.code); else marked.add(f.code); view(); };
-          tb.appendChild(tr);
+      const wrap = bd.querySelector("#gb-wrap");
+      const srchBtn = bd.querySelector("#gb-srch");
+      const colGroupHtml = `<colgroup>${cols.map((c) => `<col style="width:${c.width}px"/>`).join("")}</colgroup>`;
+      const stickyCls = (ci) => (ci < 2 ? "gb-sticky" : ci === 2 ? "gb-sticky gb-sticky-edge" : "");
+      const stickyStyle = (ci) => {
+        const c = cols[ci];
+        if (ci <= 2) return `width:${c.width}px;min-width:${c.width}px;max-width:${c.width}px;left:${c.left}px;`;
+        return "";
+      };
+
+      const ensureRowVisible = (visIdx) => {
+        const top = visIdx * ROW_H;
+        const viewH = Math.max(ROW_H, (wrap.clientHeight || 400) - HDR_H);
+        if (top < wrap.scrollTop) {
+          wrap.scrollTop = top;
+        } else if (top + ROW_H > wrap.scrollTop + viewH) {
+          wrap.scrollTop = top + ROW_H - viewH;
+        }
+      };
+
+      const renderRowHtml = (visIdx) => {
+        const it = items[visIndices[visIdx]];
+        const hasN = it.useFlags.includes("n");
+        const hasM = it.useFlags.includes("m");
+        const rowCls = [
+          visIdx === selVisIdx ? "selected" : "",
+          hasN ? "gb-has-n" : "",
+          hasM ? "gb-has-m" : "",
+        ].filter(Boolean).join(" ");
+        const tds = cols.map((c, ci) => {
+          const alignCls = c.align === "right" ? "num" : c.kind === "use" ? "gb-use" : "";
+          const cls = [alignCls, stickyCls(ci)].filter(Boolean).join(" ");
+          const st = stickyStyle(ci);
+          const clsAttr = cls ? ` class="${cls}"` : "";
+          const stAttr = st ? ` style="${st}"` : "";
+          return `<td data-r="${visIdx}" data-c="${ci}"${clsAttr}${stAttr}>${esc(formatGbCell(it, c))}</td>`;
+        }).join("");
+        return `<tr data-r="${visIdx}"${rowCls ? ` class="${rowCls}"` : ""}>${tds}</tr>`;
+      };
+
+      const renderGrid = (force = false) => {
+        const prevScrollTop = wrap.scrollTop;
+        const prevScrollLeft = wrap.scrollLeft;
+        const total = visIndices.length;
+        if (total === 0) selVisIdx = 0;
+        else selVisIdx = Math.max(0, Math.min(total - 1, selVisIdx));
+
+        const viewH = wrap.clientHeight || 420;
+        const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
+        const visCount = Math.ceil(viewH / ROW_H) + 10;
+        const end = Math.min(total, start + visCount);
+
+        let tbl = wrap.querySelector("#gb-htbl");
+        const spanKey = `${start}:${end}:${selVisIdx}:${total}:${inSearch}`;
+        if (!force && spanKey === lastSpanKey && tbl) return;
+        lastSpanKey = spanKey;
+
+        if (!tbl) {
+          const hdrCells = cols.map((c, ci) => {
+            const alignCls = c.align === "right" ? "num" : c.kind === "use" ? "gb-use" : "";
+            const cls = [alignCls, stickyCls(ci)].filter(Boolean).join(" ");
+            const st = stickyStyle(ci);
+            return `<th${cls ? ` class="${cls}"` : ""}${st ? ` style="${st}"` : ""}>${esc(c.label)}</th>`;
+          }).join("");
+          wrap.innerHTML = `<table id="gb-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>${hdrCells}</tr></thead><tbody id="gb-tb"></tbody></table>`;
+          tbl = wrap.querySelector("#gb-htbl");
+        }
+
+        const tb = tbl.querySelector("#gb-tb");
+        const topH = start * ROW_H;
+        const botH = Math.max(0, (total - end) * ROW_H);
+        const parts = [];
+        if (topH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${cols.length}" style="height:${topH}px"></td></tr>`);
+        for (let vi = start; vi < end; vi++) parts.push(renderRowHtml(vi));
+        if (botH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${cols.length}" style="height:${botH}px"></td></tr>`);
+        tb.innerHTML = parts.join("");
+
+        if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
+        if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+      };
+
+      const toggleMarkAt = (visIdx) => {
+        if (visIdx < 0 || visIdx >= visIndices.length) return;
+        const it = items[visIndices[visIdx]];
+        if (!it || it.useFlags.includes("n")) return;
+        it.useFlags = it.useFlags.includes("m")
+          ? it.useFlags.replace("m", "")
+          : it.useFlags + "m";
+        renderGrid(true);
+      };
+
+      wrap.addEventListener("scroll", () => renderGrid(false));
+      wrap.addEventListener("mousedown", (e) => {
+        const tr = e.target.closest("tbody tr[data-r]");
+        if (!tr) return;
+        const vi = Number(tr.dataset.r);
+        if (Number.isFinite(vi)) {
+          selVisIdx = vi;
+          wrap.querySelector("#gb-tb tr.selected")?.classList.remove("selected");
+          tr.classList.add("selected");
+          lastSpanKey = lastSpanKey.replace(/^([^:]+:[^:]+:)[^:]+(:.*)$/, `$1${selVisIdx}$2`);
+        }
+      });
+      wrap.addEventListener("dblclick", (e) => {
+        const tr = e.target.closest("tbody tr[data-r]");
+        if (!tr) return;
+        const vi = Number(tr.dataset.r);
+        if (Number.isFinite(vi)) {
+          selVisIdx = vi;
+          toggleMarkAt(vi);
+        }
+      });
+      wrap.addEventListener("keydown", (e) => {
+        if (!visIndices.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          selVisIdx = Math.min(visIndices.length - 1, selVisIdx + 1);
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          selVisIdx = Math.max(0, selVisIdx - 1);
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === "PageDown") {
+          e.preventDefault();
+          const step = Math.max(1, Math.floor(((wrap.clientHeight || 400) - HDR_H) / ROW_H) - 1);
+          selVisIdx = Math.min(visIndices.length - 1, selVisIdx + step);
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === "PageUp") {
+          e.preventDefault();
+          const step = Math.max(1, Math.floor(((wrap.clientHeight || 400) - HDR_H) / ROW_H) - 1);
+          selVisIdx = Math.max(0, selVisIdx - step);
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          selVisIdx = 0;
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          selVisIdx = visIndices.length - 1;
+          ensureRowVisible(selVisIdx);
+          renderGrid(true);
+        } else if (e.key === " " || e.key.toLowerCase() === "m") {
+          e.preventDefault();
+          toggleMarkAt(selVisIdx);
+        }
+      });
+
+      srchBtn.onclick = () => {
+        if (inSearch) {
+          inSearch = false;
+          srchBtn.textContent = "Searching";
+          visIndices = items.map((_, i) => i);
+          selVisIdx = 0;
+          wrap.scrollTop = 0;
+          renderGrid(true);
+          wrap.focus({ preventScroll: true });
+          return;
+        }
+        openInputBoxModal({
+          title: "Searching",
+          prompt: "Please enter the food for searching",
+          value: lastQuery,
+          onOk: (q) => {
+            lastQuery = q;
+            const ql = String(q ?? "").toLowerCase();
+            const matches = ql
+              ? items.reduce((acc, it, i) => {
+                  if ((it.food.name || "").toLowerCase().includes(ql)) acc.push(i);
+                  return acc;
+                }, [])
+              : [];
+            if (!matches.length) {
+              openMessageModal({ title: "Information", message: "No food found with this letters" });
+              return;
+            }
+            inSearch = true;
+            visIndices = matches;
+            selVisIdx = 0;
+            srchBtn.textContent = "Back";
+            wrap.scrollTop = 0;
+            renderGrid(true);
+            wrap.focus({ preventScroll: true });
+          },
         });
       };
-      bd.querySelector("#gb-srch").onclick = () => {
-        if (filterQ) { filterQ = ""; bd.querySelector("#gb-srch").textContent = "Searching"; view(); return; }
-        openInputBoxModal({ title: "Searching", prompt: "Food name:", onOk: (q) => { filterQ = q; bd.querySelector("#gb-srch").textContent = q ? "Back" : "Searching"; cur = 0; view(); } });
-      };
+
       bd.querySelector("#gb-mark").onclick = () => {
-        const ql = filterQ.toLowerCase();
-        const rows = (ql ? extFoods.filter((f) => f.name.toLowerCase().includes(ql)) : extFoods);
-        const f = rows[cur];
-        if (f) { if (marked.has(f.code)) marked.delete(f.code); else marked.add(f.code); view(); }
+        toggleMarkAt(selVisIdx);
+        wrap.focus({ preventScroll: true });
       };
-      bd.querySelector("#gb-all").onclick = () => { extFoods.forEach((f) => marked.add(f.code)); view(); };
+
+      bd.querySelector("#gb-all").onclick = () => {
+        for (const idx of visIndices) {
+          const it = items[idx];
+          if (!it.useFlags.includes("n") && !it.useFlags.includes("m")) {
+            it.useFlags += "m";
+          }
+        }
+        renderGrid(true);
+        wrap.focus({ preventScroll: true });
+      };
+
       bd.querySelector("#gb-help").onclick = () => openHelpModal("contents", 16);
       bd.querySelector("#gb-cancel").onclick = closeModal;
-      bd.querySelector("#gb-save").onclick = async () => {
-        const base = await invoke("get_all_foods_cmd");
-        const byCode = new Map(base.map((f, i) => [f.code, i]));
-        extFoods.filter((f) => marked.has(f.code)).forEach((f) => {
-          if (byCode.has(f.code)) base[byCode.get(f.code)] = f;
-          else base.push(f);
+      bd.querySelector("#gb-save").onclick = () => {
+        openMessageModal({
+          title: "Include more foods",
+          message: "Do you want to save modifications?",
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                const markedIndices = items.filter((it) => it.useFlags.includes("m")).map((it) => it.idx);
+                try {
+                  await invoke("import_fta_foods_cmd", { fileName, markedIndices });
+                  closeModal();
+                  await onDbChanged?.();
+                } catch (err) {
+                  openMessageModal({ title: "Include more foods", message: String(err) });
+                }
+              },
+            },
+            { label: "No" },
+          ],
         });
-        await invoke("save_bls_foods_cmd", { foods: base });
-        closeModal();
-        onDbChanged?.();
       };
-      view();
+
+      renderGrid(true);
+      wrap.focus();
     },
   });
 }

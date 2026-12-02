@@ -9,7 +9,7 @@ use crate::core::{
     compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_recipe_nutrients, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
     export_foodfreq_grid, export_foods_txt, export_interview, find_food_picture_data_url, import_foods_txt,
-    is_food_code_used_in_rezepte, macro_energy_pct, nutrient_presets,
+    import_fta_records, is_food_code_used_in_rezepte, load_fta_items_with_flags, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
     parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
@@ -20,7 +20,7 @@ use crate::core::{
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
-    FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit,
+    FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
     GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
     NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
@@ -968,6 +968,32 @@ fn load_fta_foods_cmd(file_name: String, state: State<Mutex<AppState>>) -> Resul
 }
 
 #[tauri::command]
+fn load_fta_with_flags_cmd(file_name: String, state: State<Mutex<AppState>>) -> Result<Vec<FtaLoadItem>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    let path = dir.join(&file_name);
+    load_fta_items_with_flags(&dir, &path, &st.units, &st.foods)
+}
+
+#[tauri::command]
+fn import_fta_foods_cmd(
+    file_name: String,
+    marked_indices: Vec<usize>,
+    state: State<Mutex<AppState>>,
+) -> Result<usize, String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    let path = dir.join(&file_name);
+    let units = st.units.clone();
+    let (count, recipes_updated) = import_fta_records(&dir, &path, &units, &mut st.foods, &marked_indices)?;
+    if recipes_updated {
+        st.recipes = parse_rezepte(&dir.join("rezepte.dat")).unwrap_or_default();
+    }
+    st.by_code = st.foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+    Ok(count)
+}
+
+#[tauri::command]
 fn get_recipes_cmd(state: State<Mutex<AppState>>) -> Result<Vec<RecipeEntry>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let mut list: Vec<RecipeEntry> = st.recipes.values().cloned().collect();
@@ -1456,6 +1482,8 @@ fn main() {
             import_foods_txt_cmd,
             list_fta_files_cmd,
             load_fta_foods_cmd,
+            load_fta_with_flags_cmd,
+            import_fta_foods_cmd,
             get_recipes_cmd,
             save_recipe_cmd,
             save_sprache_cmd,

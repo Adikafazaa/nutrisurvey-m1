@@ -807,6 +807,99 @@ select {
   outline: none;
 }
 
+/* 1.4.3 Include More Foods (#gb-htbl) — isolated opaque sticky layers (40 > 30 > 20 > 1), 3 frozen left cols */
+#gb-wrap { outline: none; }
+#gb-htbl {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11.5px;
+}
+#gb-htbl th, #gb-htbl td {
+  box-sizing: border-box;
+  padding: 0 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+#gb-htbl th.num, #gb-htbl td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#gb-htbl th.gb-use, #gb-htbl td.gb-use {
+  text-align: center;
+}
+#gb-htbl td.gb-use {
+  font-weight: 600;
+}
+#gb-htbl tr.gb-has-n td.gb-use {
+  color: var(--muted);
+  font-weight: 400;
+}
+#gb-htbl tr.gb-has-m td.gb-use {
+  color: var(--accent);
+  font-weight: 700;
+}
+#gb-htbl thead tr:nth-child(1) th {
+  position: sticky;
+  top: 0px;
+  height: 26px;
+  max-height: 26px;
+  line-height: 25px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+}
+#gb-htbl thead tr:nth-child(1) th.gb-sticky {
+  z-index: 40;
+  background-color: var(--lf-sticky-hdr-bg);
+}
+#gb-htbl tbody tr:not(.gb-spacer) td {
+  position: relative;
+  z-index: 1;
+  height: 25px;
+  max-height: 25px;
+  line-height: 24px;
+  background-color: var(--lf-sticky-bg);
+}
+#gb-htbl tbody tr.selected td {
+  background-color: var(--lf-sticky-sel-bg);
+}
+#gb-htbl tbody tr:not(.gb-spacer):hover td {
+  background-color: var(--lf-sticky-hover-bg);
+  cursor: pointer;
+}
+#gb-htbl tbody tr.selected:hover td {
+  background-color: var(--lf-sticky-sel-hover-bg);
+}
+#gb-htbl tbody tr:not(.gb-spacer) td.gb-sticky {
+  position: sticky;
+  z-index: 20;
+  background-color: var(--lf-sticky-bg);
+}
+#gb-htbl tbody tr.selected td.gb-sticky {
+  background-color: var(--lf-sticky-sel-bg);
+}
+#gb-htbl tbody tr:not(.gb-spacer):hover td.gb-sticky {
+  background-color: var(--lf-sticky-hover-bg);
+}
+#gb-htbl tbody tr.selected:hover td.gb-sticky {
+  background-color: var(--lf-sticky-sel-hover-bg);
+}
+#gb-htbl .gb-sticky-edge {
+  border-right: 2px solid var(--border-strong);
+  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.12);
+}
+#gb-htbl tbody tr.gb-spacer td {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  cursor: default;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
