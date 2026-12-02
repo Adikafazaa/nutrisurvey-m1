@@ -3,10 +3,10 @@
 pub mod core;
 
 use crate::core::{
-    analyze_meal, analyze_plan_with_indices, analyze_single_food, calculate_totals,
+    analyze_meal, analyze_plan_with_indices, analyze_single_food, build_recipe_workspace, calculate_totals,
     compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
-    compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_recipe_nutrients, compute_row_values,
+    compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_row_values,
     compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
     export_foodfreq_grid, export_foods_txt, export_interview, find_food_picture_data_url, import_foods_txt,
     import_fta_records, is_food_code_used_in_rezepte, load_fta_items_with_flags, macro_energy_pct, nutrient_presets,
@@ -15,14 +15,15 @@ use crate::core::{
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, prune_rezepte_against_foods,
-    read_lm_info_entry, rows_to_diet_items,
-    save_anthro_children, save_bls, save_rcd, save_record_as_recipe_to_disk, save_rezepte, save_sprache_full,
+    read_lm_info_entry, recalculate_all_recipes_to_disk, rows_to_diet_items,
+    save_anthro_children, save_bls, save_changed_recipe_to_disk, save_rcd, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
     GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
-    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry, RecipeIngredient,
+    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecalculateRecipesResult,
+    RecipeEntry, RecipeIngredient, RecipeWorkspaceData,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
@@ -1002,38 +1003,46 @@ fn get_recipes_cmd(state: State<Mutex<AppState>>) -> Result<Vec<RecipeEntry>, St
 }
 
 #[tauri::command]
+fn get_recipes_workspace_cmd(state: State<Mutex<AppState>>) -> Result<RecipeWorkspaceData, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    build_recipe_workspace(&dir, &st.foods, &st.recipes)
+}
+
+#[tauri::command]
 fn save_recipe_cmd(
     recipe: RecipeEntry,
-    yield_ratio: f32,
-    retention_factors: Vec<f32>,
+    yield_text: String,
+    factor_texts: Vec<String>,
     state: State<Mutex<AppState>>,
-) -> Result<FoodRecord, String> {
+) -> Result<Option<FoodRecord>, String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let nutrients = compute_recipe_nutrients(&recipe.ingredients, &st.by_code, &st.foods, yield_ratio, &retention_factors);
-    let total_raw: f32 = recipe.ingredients.iter().map(|i| i.grams.max(0.0)).sum();
-    let rec_food = FoodRecord {
-        code: recipe.code.clone(),
-        name: recipe.name.clone(),
-        synonyms: String::new(),
-        nutrients,
-        default_portion_g: if total_raw > 0.0 { total_raw * yield_ratio.max(0.01) } else { 100.0 },
-        portions: Vec::new(),
-        kitchen_waste: 0.0,
-        has_picture: false,
-    };
-    st.recipes.insert(recipe.code.clone(), recipe);
-    let all_recipes: Vec<RecipeEntry> = st.recipes.values().cloned().collect();
-    save_rezepte(&dir.join("rezepte.dat"), &all_recipes)?;
-    if let Some(&idx) = st.by_code.get(&rec_food.code) {
-        st.foods[idx] = rec_food.clone();
-    } else {
-        let new_idx = st.foods.len();
-        st.by_code.insert(rec_food.code.clone(), new_idx);
-        st.foods.push(rec_food.clone());
-    }
-    save_bls(&dir.join("bls.dat"), &st.units, &st.foods)?;
-    Ok(rec_food)
+    let AppState {
+        ref units,
+        ref mut foods,
+        ref mut by_code,
+        ref mut recipes,
+        ..
+    } = *st;
+    save_changed_recipe_to_disk(&dir, units, foods, by_code, recipes, recipe, &yield_text, &factor_texts)
+}
+
+#[tauri::command]
+fn recalculate_all_recipes_cmd(
+    display_indices: Vec<usize>,
+    state: State<Mutex<AppState>>,
+) -> Result<RecalculateRecipesResult, String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    let AppState {
+        ref units,
+        ref meta,
+        ref mut foods,
+        ref by_code,
+        ..
+    } = *st;
+    recalculate_all_recipes_to_disk(&dir, units, meta, foods, by_code, &display_indices)
 }
 
 #[tauri::command]
@@ -1503,7 +1512,9 @@ fn main() {
             load_fta_with_flags_cmd,
             import_fta_foods_cmd,
             get_recipes_cmd,
+            get_recipes_workspace_cmd,
             save_recipe_cmd,
+            recalculate_all_recipes_cmd,
             save_record_as_recipe_cmd,
             save_sprache_cmd,
             run_multi_analysis_cmd,

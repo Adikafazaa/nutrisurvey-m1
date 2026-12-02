@@ -2797,24 +2797,32 @@ pub fn compute_recipe_nutrients(
     yield_ratio: f32,
     retention_factors: &[f32],
 ) -> Vec<f32> {
-    let total_raw: f32 = ingredients.iter().map(|i| i.grams.max(0.0)).sum();
-    if total_raw <= 0.0 {
+    let total_raw: f32 = ingredients
+        .iter()
+        .filter(|i| i.grams.is_finite() && i.grams > 0.0)
+        .map(|i| i.grams as f64)
+        .sum::<f64>() as f32;
+    if !total_raw.is_finite() || total_raw <= 0.0 {
         return vec![-1.16955e-7; NUM_NUTRIENTS];
     }
-    let yr = if yield_ratio > 0.0 { yield_ratio } else { 1.0 };
-    let mut out = vec![0.0_f32; NUM_NUTRIENTS];
+    let yr = if yield_ratio.is_finite() && yield_ratio > 0.0 { yield_ratio } else { 1.0 };
+    let mut acc = vec![0.0_f32; NUM_NUTRIENTS];
     let mut seen = vec![false; NUM_NUTRIENTS];
     for ing in ingredients {
+        let g = ing.grams;
+        if !g.is_finite() || g <= 0.0 {
+            continue;
+        }
         if let Some(&fidx) = by_code.get(&ing.code) {
-            let w = ing.grams.max(0.0) / total_raw;
             for (k, &v) in foods[fidx].nutrients.iter().enumerate() {
-                if v >= 0.0 {
-                    out[k] += w * v;
+                if v >= 0.0 && v.is_finite() {
+                    acc[k] = ((v as f64 / 100.0) * (g as f64) + (acc[k] as f64)) as f32;
                     seen[k] = true;
                 }
             }
         }
     }
+    let mut out = vec![0.0_f32; NUM_NUTRIENTS];
     for k in 0..NUM_NUTRIENTS {
         if k == 1 {
             continue;
@@ -2822,11 +2830,16 @@ pub fn compute_recipe_nutrients(
         if !seen[k] {
             out[k] = -1.16955e-7;
         } else {
-            let rf = *retention_factors.get(k).unwrap_or(&1.0);
-            out[k] = (out[k] * rf) / yr;
+            let rf = retention_factors
+                .get(k)
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(1.0);
+            let pre = ((acc[k] as f64 * 100.0) / (total_raw as f64 * yr as f64)) as f32;
+            out[k] = (pre as f64 * rf as f64) as f32;
         }
     }
-    // Native TRezepte (0x50b8df..0x50b937): Water derived from mass balance over solid/volatile macronutrients + KPON
+    // Native TRezepte (0x50b8df..0x50b937 / 0x50d3xx): Water derived from mass balance over dry/volatile components
     let dry_mass: f32 = [2, 3, 4, 5, 6, 7, 8, 54]
         .iter()
         .filter(|&&idx| seen[idx] && out[idx] > 0.0)
@@ -2837,14 +2850,11 @@ pub fn compute_recipe_nutrients(
 }
 
 pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> {
-    if path.exists() {
-        let _ = fs::copy(path, path.with_extension("bak"));
-    }
     let mut out = String::new();
     for rec in recipes {
         let raw_sum: f32 = rec.ingredients.iter().map(|i| i.grams.max(0.0)).sum();
         let header_g = if rec.yield_grams > 0.0 { rec.yield_grams } else { raw_sum };
-        out.push_str(&format!("{:.0}\t{}\t{}\r\nZusammensetzung:\r\n", header_g, rec.code, rec.name));
+        out.push_str(&format!("{:.2}\t{}\t{}\r\nZusammensetzung:\r\n", header_g, rec.code, rec.name));
         for ing in &rec.ingredients {
             if ing.notes.trim().is_empty() {
                 out.push_str(&format!("{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name));
@@ -2860,7 +2870,590 @@ pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> 
         }
         out.push_str("///\r\n");
     }
-    fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving rezepte.dat: {e}"))
+    write_dat_with_backup(path, &encode_cp1252(&out), "rezepte.dat")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AusbeuteEntry {
+    pub code: String,
+    pub name: String,
+    pub yield_text: String,
+    pub factor_texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeWorkspaceItem {
+    pub code: String,
+    pub name: String,
+    pub yield_grams: f32,
+    pub ingredients: Vec<RecipeIngredient>,
+    pub notes: String,
+    pub yield_text: String,
+    pub factor_texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeWorkspaceData {
+    pub items: Vec<RecipeWorkspaceItem>,
+    pub food_energy_kj: HashMap<String, f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecalculateRecipesResult {
+    pub has_errors: bool,
+    pub error_count: usize,
+    pub error_text: String,
+    pub updated_recipes: usize,
+    pub vergleich_written: bool,
+}
+
+fn parse_ausbeute_factor(s: &str) -> f32 {
+    let t = s.trim().replace(',', ".");
+    if t.is_empty() {
+        return 1.0;
+    }
+    match t.parse::<f32>() {
+        Ok(v) if v.is_finite() && v > 0.0 => v,
+        _ => 1.0,
+    }
+}
+
+pub fn parse_ausbeute(path: &Path) -> Result<HashMap<String, AusbeuteEntry>, String> {
+    if !path.exists() {
+        return Ok(HashMap::new());
+    }
+    let raw = fs::read(path).map_err(|e| format!("Failed reading ausbeute.dat: {e}"))?;
+    let text = decode_cp1252(&raw);
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        let code = cols.first().map(|s| s.trim()).unwrap_or("").to_string();
+        if code.is_empty() {
+            continue;
+        }
+        let name = cols.get(1).map(|s| s.trim_end()).unwrap_or("").to_string();
+        let yield_text = cols.get(2).map(|s| s.trim().replace(',', ".")).unwrap_or_default();
+        let factor_texts: Vec<String> = (0..NUM_NUTRIENTS)
+            .map(|k| cols.get(3 + k).map(|s| s.trim().replace(',', ".")).unwrap_or_default())
+            .collect();
+        map.insert(
+            code.clone(),
+            AusbeuteEntry {
+                code,
+                name,
+                yield_text,
+                factor_texts,
+            },
+        );
+    }
+    Ok(map)
+}
+
+pub fn save_ausbeute(path: &Path, entries: &[AusbeuteEntry]) -> Result<(), String> {
+    let mut out = String::new();
+    for e in entries {
+        let code = e.code.replace(['\r', '\n', '\t'], " ").trim().to_string();
+        if code.is_empty() {
+            continue;
+        }
+        let name = e.name.replace(['\r', '\n', '\t'], " ").trim_end().to_string();
+        let ytxt = e.yield_text.replace(['\r', '\n', '\t'], "").trim().replace(',', ".");
+        out.push_str(&format!("{code}\t{name}\t{ytxt}\t"));
+        for k in 0..NUM_NUTRIENTS {
+            let f = e
+                .factor_texts
+                .get(k)
+                .map(|s| s.replace(['\r', '\n', '\t'], "").trim().replace(',', "."))
+                .unwrap_or_default();
+            out.push_str(&f);
+            out.push('\t');
+        }
+        out.push_str("\r\n");
+    }
+    write_dat_with_backup(path, &encode_cp1252(&out), "ausbeute.dat")
+}
+
+pub fn build_recipe_workspace(
+    data_dir: &Path,
+    foods: &[FoodRecord],
+    recipes: &HashMap<String, RecipeEntry>,
+) -> Result<RecipeWorkspaceData, String> {
+    let aus_map = parse_ausbeute(&data_dir.join("ausbeute.dat"))?;
+    let mut items = Vec::new();
+    // Native TRezepte__FormCreate (0x50a590): '_' recipes first, then 'X'/'Y' recipes in bls.dat order
+    for group in ['_', 'X', 'Y'] {
+        for f in foods {
+            if !f.code.starts_with(group) {
+                continue;
+            }
+            let rec = recipes.get(&f.code);
+            let aus = aus_map.get(&f.code);
+            items.push(RecipeWorkspaceItem {
+                code: f.code.clone(),
+                name: f.name.clone(),
+                yield_grams: rec.map(|r| r.yield_grams).unwrap_or(f.default_portion_g),
+                ingredients: rec.map(|r| r.ingredients.clone()).unwrap_or_default(),
+                notes: rec.map(|r| r.notes.clone()).unwrap_or_default(),
+                yield_text: aus.map(|a| a.yield_text.clone()).unwrap_or_default(),
+                factor_texts: aus
+                    .map(|a| a.factor_texts.clone())
+                    .unwrap_or_else(|| vec![String::new(); NUM_NUTRIENTS]),
+            });
+        }
+    }
+    let food_energy_kj: HashMap<String, f32> = foods
+        .iter()
+        .map(|f| {
+            let kj = f.nutrients.first().copied().filter(|&v| v >= 0.0 && v.is_finite()).unwrap_or(0.0);
+            (f.code.clone(), kj)
+        })
+        .collect();
+    Ok(RecipeWorkspaceData { items, food_energy_kj })
+}
+
+fn format_rezepte_block(rec: &RecipeEntry, raw_sum: f32) -> String {
+    let mut blk = format!(
+        "{:.2}\t{}\t{}\r\nZusammensetzung:\r\n",
+        raw_sum,
+        rec.code,
+        rec.name.replace(['\r', '\n', '\t'], " ").trim_end()
+    );
+    for ing in &rec.ingredients {
+        let cname = ing.name.replace(['\r', '\n', '\t'], " ");
+        let cnotes = ing.notes.replace(['\r', '\n', '\t'], " ").trim().to_string();
+        if cnotes.is_empty() {
+            blk.push_str(&format!("{}\t{}\t{}\t\r\n", ing.grams, ing.code, cname));
+        } else {
+            blk.push_str(&format!("{}\t{}\t{}\t{}\r\n", ing.grams, ing.code, cname, cnotes));
+        }
+    }
+    if !rec.notes.trim().is_empty() {
+        blk.push_str("0\r\n");
+        for nl in rec.notes.lines() {
+            blk.push_str(&format!("{}\r\n", nl.trim_end()));
+        }
+        blk.push_str("///");
+    }
+    blk
+}
+
+/// Replaces or deletes a single recipe block inside raw `rezepte.dat` text, preserving all other recipes verbatim.
+fn update_rezepte_block_text(existing_text: &str, target_code: &str, replacement: Option<&str>) -> String {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut cur_lines: Vec<String> = Vec::new();
+    let mut cur_code = String::new();
+    let mut in_block = false;
+    let mut blank_run = 0_usize;
+
+    let flush_block = |blocks: &mut Vec<String>, lines: &mut Vec<String>, code: &mut String, replaced: &mut bool| {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            code.clear();
+            return;
+        }
+        if *code == target_code {
+            *replaced = true;
+            if let Some(rep) = replacement {
+                blocks.push(rep.trim_end_matches(&['\r', '\n'][..]).to_string());
+            }
+        } else {
+            blocks.push(lines.join("\r\n"));
+        }
+        lines.clear();
+        code.clear();
+    };
+
+    let mut replaced = false;
+    for raw_line in existing_text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let t = line.trim();
+        if t == "///" || t == "---" || t == "***" {
+            if in_block {
+                cur_lines.push(line.to_string());
+                flush_block(&mut blocks, &mut cur_lines, &mut cur_code, &mut replaced);
+                in_block = false;
+            }
+            blank_run = 0;
+            continue;
+        }
+        if t.is_empty() {
+            if in_block {
+                blank_run += 1;
+                cur_lines.push(String::new());
+                if blank_run >= 2 {
+                    flush_block(&mut blocks, &mut cur_lines, &mut cur_code, &mut replaced);
+                    in_block = false;
+                }
+            }
+            continue;
+        }
+        blank_run = 0;
+        let cols: Vec<&str> = line.split('\t').collect();
+        let looks_like_header = cols.len() >= 3
+            && !t.starts_with("Zusammensetzung")
+            && !t.starts_with("Composition")
+            && cols
+                .get(1)
+                .and_then(|s| s.trim().chars().next())
+                .is_some_and(|c| c == '_' || c == 'X' || c == 'Y');
+        if in_block && looks_like_header && cur_lines.len() >= 2 {
+            flush_block(&mut blocks, &mut cur_lines, &mut cur_code, &mut replaced);
+            in_block = false;
+        }
+        if !in_block {
+            cur_code = cols.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
+            in_block = true;
+        }
+        cur_lines.push(line.to_string());
+    }
+    if in_block {
+        flush_block(&mut blocks, &mut cur_lines, &mut cur_code, &mut replaced);
+    }
+    if !replaced {
+        if let Some(rep) = replacement {
+            blocks.push(rep.trim_end_matches(&['\r', '\n'][..]).to_string());
+        }
+    }
+    if blocks.is_empty() {
+        String::new()
+    } else {
+        format!("{}\r\n\r\n", blocks.join("\r\n\r\n\r\n"))
+    }
+}
+
+/// Native `TRezepte__BitBtn1Click` (`0x50add0`): preserves existing `default_portion_g`, `portions`, `synonyms`,
+/// saves `rezepte.dat` (`+ .bak`), `ausbeute.dat` (`+ .bak`), and updates only `nutrients` in `bls.dat` (`+ .bak`)
+/// with rollback if saving `bls.dat` fails.
+pub fn save_changed_recipe_to_disk(
+    data_dir: &Path,
+    units: &HashMap<u8, String>,
+    foods: &mut Vec<FoodRecord>,
+    by_code: &mut HashMap<String, usize>,
+    recipes: &mut HashMap<String, RecipeEntry>,
+    recipe: RecipeEntry,
+    yield_text: &str,
+    factor_texts: &[String],
+) -> Result<Option<FoodRecord>, String> {
+    const SP_101: &str = "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.";
+
+    let active: Vec<RecipeIngredient> = recipe
+        .ingredients
+        .iter()
+        .filter(|i| i.grams.is_finite() && i.grams > 0.0 && !i.code.trim().is_empty())
+        .cloned()
+        .collect();
+    if active
+        .iter()
+        .any(|i| i.code.starts_with('_') || i.code.starts_with('X') || i.code.starts_with('Y'))
+    {
+        return Err(SP_101.to_string());
+    }
+    let total_raw: f32 = active.iter().map(|i| i.grams as f64).sum::<f64>() as f32;
+    if total_raw > 99999.0 {
+        return Err(SP_101.to_string());
+    }
+
+    let rez_path = data_dir.join("rezepte.dat");
+    let aus_path = data_dir.join("ausbeute.dat");
+    let orig_rez_bytes = if rez_path.exists() {
+        Some(fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?)
+    } else {
+        None
+    };
+    let orig_rez_text = orig_rez_bytes.as_deref().map(decode_cp1252).unwrap_or_default();
+    let orig_aus_bytes = if aus_path.exists() {
+        Some(fs::read(&aus_path).map_err(|e| format!("Failed reading ausbeute.dat: {e}"))?)
+    } else {
+        None
+    };
+    let mut aus_map = parse_ausbeute(&aus_path)?;
+
+    // Native BitBtn1Click (0x50b090..0x50bde6): 0 active ingredients / total <= 0 omits recipe from rezepte.dat
+    if active.is_empty() || !total_raw.is_finite() || total_raw <= 0.0 {
+        let next_rez = update_rezepte_block_text(&orig_rez_text, &recipe.code, None);
+        write_dat_with_backup(&rez_path, &encode_cp1252(&next_rez), "rezepte.dat")?;
+        if aus_map.remove(&recipe.code).is_some() {
+            let mut entries: Vec<AusbeuteEntry> = aus_map.into_values().collect();
+            entries.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+            save_ausbeute(&aus_path, &entries)?;
+        }
+        recipes.remove(&recipe.code);
+        return Ok(None);
+    }
+
+    let clean_recipe = RecipeEntry {
+        code: recipe.code.trim().to_string(),
+        name: recipe.name.trim_end().to_string(),
+        yield_grams: total_raw,
+        ingredients: active
+            .iter()
+            .map(|ing| {
+                let cname = by_code
+                    .get(&ing.code)
+                    .and_then(|&idx| foods.get(idx))
+                    .map(|f| f.name.clone())
+                    .unwrap_or_else(|| ing.name.clone());
+                RecipeIngredient {
+                    grams: ing.grams,
+                    code: ing.code.clone(),
+                    name: cname,
+                    notes: ing.notes.replace(['\r', '\n', '\t'], " ").trim().to_string(),
+                }
+            })
+            .collect(),
+        notes: recipe.notes.clone(),
+    };
+
+    let yr = parse_ausbeute_factor(yield_text);
+    let clean_factors_txt: Vec<String> = (0..NUM_NUTRIENTS)
+        .map(|k| {
+            factor_texts
+                .get(k)
+                .map(|s| s.replace(['\r', '\n', '\t'], "").trim().replace(',', "."))
+                .unwrap_or_default()
+        })
+        .collect();
+    let factors: Vec<f32> = clean_factors_txt.iter().map(|s| parse_ausbeute_factor(s)).collect();
+    let nutrients = compute_recipe_nutrients(&clean_recipe.ingredients, by_code, foods, yr, &factors);
+
+    let mut next_foods = foods.clone();
+    let updated_food = if let Some(&idx) = by_code.get(&clean_recipe.code) {
+        next_foods[idx].nutrients = nutrients;
+        next_foods[idx].clone()
+    } else {
+        let nf = FoodRecord {
+            code: clean_recipe.code.clone(),
+            name: clean_recipe.name.clone(),
+            synonyms: String::new(),
+            nutrients,
+            default_portion_g: 0.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture: false,
+        };
+        next_foods.push(nf.clone());
+        next_foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+        nf
+    };
+
+    let block_str = format_rezepte_block(&clean_recipe, total_raw);
+    let next_rez_text = update_rezepte_block_text(&orig_rez_text, &clean_recipe.code, Some(&block_str));
+    write_dat_with_backup(&rez_path, &encode_cp1252(&next_rez_text), "rezepte.dat")?;
+
+    let clean_y = yield_text.replace(['\r', '\n', '\t'], "").trim().replace(',', ".");
+    let has_custom_aus = !clean_y.is_empty() || clean_factors_txt.iter().any(|s| !s.is_empty());
+    let aus_changed = if has_custom_aus {
+        aus_map.insert(
+            clean_recipe.code.clone(),
+            AusbeuteEntry {
+                code: clean_recipe.code.clone(),
+                name: clean_recipe.name.clone(),
+                yield_text: clean_y,
+                factor_texts: clean_factors_txt,
+            },
+        );
+        true
+    } else {
+        aus_map.remove(&clean_recipe.code).is_some()
+    };
+    if aus_changed {
+        let mut entries: Vec<AusbeuteEntry> = aus_map.into_values().collect();
+        entries.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+        if let Err(err) = save_ausbeute(&aus_path, &entries) {
+            match orig_rez_bytes {
+                Some(prev) => {
+                    clear_readonly_attr(&rez_path);
+                    let _ = fs::write(&rez_path, prev);
+                }
+                None => {
+                    let _ = fs::remove_file(&rez_path);
+                }
+            }
+            return Err(err);
+        }
+    }
+
+    if let Err(err) = save_bls(&data_dir.join("bls.dat"), units, &next_foods) {
+        match orig_rez_bytes {
+            Some(prev) => {
+                clear_readonly_attr(&rez_path);
+                let _ = fs::write(&rez_path, prev);
+            }
+            None => {
+                let _ = fs::remove_file(&rez_path);
+            }
+        }
+        if aus_changed {
+            match orig_aus_bytes {
+                Some(prev) => {
+                    clear_readonly_attr(&aus_path);
+                    let _ = fs::write(&aus_path, prev);
+                }
+                None => {
+                    let _ = fs::remove_file(&aus_path);
+                }
+            }
+        }
+        return Err(err);
+    }
+
+    *foods = next_foods;
+    by_code.clear();
+    for (i, f) in foods.iter().enumerate() {
+        by_code.insert(f.code.clone(), i);
+    }
+    recipes.insert(clean_recipe.code.clone(), clean_recipe);
+    Ok(Some(updated_food))
+}
+
+/// Native `TRezepte__Button4Click` (`0x50ced0`): recalculates all recipes in `rezepte.dat` using current
+/// `bls.dat` + `ausbeute.dat` (preserving `default_portion_g`, `portions`, `synonyms`), writes `rezfehler.txt`,
+/// saves `bls.dat` (`+ .bak`), and writes `vergleich.txt` if `gesamter_bls.fta` exists.
+pub fn recalculate_all_recipes_to_disk(
+    data_dir: &Path,
+    units: &HashMap<u8, String>,
+    meta: &[NutrientMeta],
+    foods: &mut Vec<FoodRecord>,
+    by_code: &HashMap<String, usize>,
+    display_indices: &[usize],
+) -> Result<RecalculateRecipesResult, String> {
+    let rez_path = data_dir.join("rezepte.dat");
+    if !rez_path.exists() {
+        return Err("rezepte.dat not found in dataset folder.".to_string());
+    }
+    let recipes_map = parse_rezepte(&rez_path)?;
+    let aus_map = parse_ausbeute(&data_dir.join("ausbeute.dat"))?;
+
+    let mut codes: Vec<String> = recipes_map.keys().cloned().collect();
+    codes.sort();
+
+    let mut errors: Vec<String> = Vec::new();
+    let mut next_foods = foods.clone();
+    let mut updated_recipes = 0_usize;
+
+    for code in &codes {
+        let rec = &recipes_map[code];
+        let mut ing_sum = 0.0_f64;
+        for ing in &rec.ingredients {
+            if ing.grams.is_finite() && ing.grams > 0.0 && by_code.contains_key(&ing.code) {
+                ing_sum += ing.grams as f64;
+            }
+        }
+        // Native 0x50d185 (_DAT_0050de88 = 4.05 g)
+        if (ing_sum - rec.yield_grams as f64).abs() > 4.05 {
+            let diff = (ing_sum - rec.yield_grams as f64).abs();
+            errors.push(format!(
+                "Weight of recipe not identical with weights of food in recipe: {} {:.2} g",
+                rec.name, diff
+            ));
+        }
+
+        if let Some(&fidx) = by_code.get(code) {
+            let (yr, factors) = if let Some(aus) = aus_map.get(code) {
+                (
+                    parse_ausbeute_factor(&aus.yield_text),
+                    aus.factor_texts.iter().map(|s| parse_ausbeute_factor(s)).collect(),
+                )
+            } else {
+                (1.0, vec![1.0; NUM_NUTRIENTS])
+            };
+            let new_nuts = compute_recipe_nutrients(&rec.ingredients, by_code, foods, yr, &factors);
+            next_foods[fidx].nutrients = new_nuts;
+            updated_recipes += 1;
+        }
+    }
+
+    // Native 0x50d6e8: '_' foods in bls.dat lacking documentation in rezepte.dat
+    for f in foods.iter() {
+        if f.code.starts_with('_') && !recipes_map.contains_key(&f.code) {
+            errors.push(format!("No documentation for recipe in rezepte.dat: {}", f.name));
+        }
+    }
+
+    // Native 0x50d81b..0x50d8a0: '_' ingredient inside rezepte.dat missing from bls.dat
+    for code in &codes {
+        for ing in &recipes_map[code].ingredients {
+            if ing.code.starts_with('_') && !by_code.contains_key(&ing.code) {
+                errors.push(format!("No food in food database for the following recipe: {}", ing.name));
+            }
+        }
+    }
+
+    save_bls(&data_dir.join("bls.dat"), units, &next_foods)?;
+
+    let error_text = if errors.is_empty() {
+        String::new()
+    } else {
+        format!("{}\r\n", errors.join("\r\n"))
+    };
+    let rezfehler_path = data_dir.join("rezfehler.txt");
+    clear_readonly_attr(&rezfehler_path);
+    fs::write(&rezfehler_path, encode_cp1252(&error_text))
+        .map_err(|e| format!("Failed writing rezfehler.txt: {e}"))?;
+
+    let mut vergleich_written = false;
+    let fta_path = data_dir.join("gesamter_bls.fta");
+    if fta_path.exists() {
+        if let Ok(fta_foods) = parse_bls(&fta_path, units) {
+            let idx_order: Vec<usize> = if display_indices.is_empty() {
+                (0..NUM_NUTRIENTS)
+                    .filter(|&i| meta.get(i).is_some_and(|m| !m.name.trim().is_empty()))
+                    .collect()
+            } else {
+                display_indices.to_vec()
+            };
+            let mut vout = String::from("BLS\tFoods\t");
+            for &ni in &idx_order {
+                let nname = meta.get(ni).map(|m| m.name.as_str()).unwrap_or("");
+                vout.push_str(&format!("{nname}\tneu\t"));
+            }
+            vout.push_str("\r\n");
+
+            for fta in &fta_foods {
+                let Some(&bidx) = by_code.get(&fta.code) else { continue; };
+                let bls = &next_foods[bidx];
+                vout.push_str(&format!("{}\t{}\t", fta.code, fta.name));
+                for &ni in &idx_order {
+                    let fv = fta.nutrients.get(ni).copied().unwrap_or(-1.16955e-7);
+                    let bv = bls.nutrients.get(ni).copied().unwrap_or(-1.16955e-7);
+                    let pct_diff = if fv > 1e-5 {
+                        ((fv as f64 - bv as f64).abs() * 100.0) / fv as f64
+                    } else {
+                        0.0
+                    };
+                    if pct_diff > 1.0 {
+                        vout.push_str(&format!("{fv:.3}\t{bv:.3}\t"));
+                    } else {
+                        vout.push_str(&format!("{fv:.3}\t\t"));
+                    }
+                }
+                vout.push_str("\r\n");
+            }
+            let vpath = data_dir.join("vergleich.txt");
+            clear_readonly_attr(&vpath);
+            fs::write(&vpath, encode_cp1252(&vout))
+                .map_err(|e| format!("Failed writing vergleich.txt: {e}"))?;
+            vergleich_written = true;
+        }
+    }
+
+    *foods = next_foods;
+    Ok(RecalculateRecipesResult {
+        has_errors: !errors.is_empty(),
+        error_count: errors.len(),
+        error_text,
+        updated_recipes,
+        vergleich_written,
+    })
 }
 
 /// Native `FUN_0048e7fc`: generates `_NNMM00`..`_NNMM99` from the first two CP-1252 bytes (`b - 0x40`),
@@ -5112,6 +5705,134 @@ mod tests {
         for fname in ["bls.dat", "bls.bak", "rezepte.dat", "rezepte.bak"] {
             clear_readonly_attr(&dir.join(fname));
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn change_recipe_preserves_portions_persists_ausbeute_and_recalculates_all() {
+        let dir = std::env::temp_dir().join(format!("nutrisurvey_trez_146_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut units = HashMap::new();
+        units.insert(41_u8, "Glass".to_string());
+
+        let mut nut_a = vec![-1.16955e-7_f32; NUM_NUTRIENTS];
+        nut_a[0] = 400.0;
+        nut_a[2] = 10.0;
+        let mut nut_rec = vec![-1.16955e-7_f32; NUM_NUTRIENTS];
+        nut_rec[0] = 400.0;
+        nut_rec[2] = 10.0;
+
+        let mut foods = vec![
+            FoodRecord {
+                code: "A100000".into(),
+                name: "Item A".into(),
+                synonyms: String::new(),
+                nutrients: nut_a,
+                default_portion_g: 50.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+                has_picture: false,
+            },
+            FoodRecord {
+                code: "_014800".into(),
+                name: "Existing Recipe".into(),
+                synonyms: "AltName".into(),
+                nutrients: nut_rec,
+                default_portion_g: 150.0,
+                portions: vec![PortionOption { label: "Glass".into(), grams: 200.0 }],
+                kitchen_waste: 5.0,
+                has_picture: true,
+            },
+        ];
+        save_bls(&dir.join("bls.dat"), &units, &foods).unwrap();
+        fs::write(
+            dir.join("rezepte.dat"),
+            b"100.00\t_014800\tExisting Recipe\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n\r\n",
+        )
+        .unwrap();
+
+        let mut by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let mut recipes = parse_rezepte(&dir.join("rezepte.dat")).unwrap();
+
+        // 1. Save with decimal yield 0.9 and factor 0.8 at nutrient[2] preserves portions/synonyms/default_portion_g
+        let mut factor_texts = vec![String::new(); NUM_NUTRIENTS];
+        factor_texts[2] = "0.8".to_string();
+        let edited = RecipeEntry {
+            code: "_014800".into(),
+            name: "Existing Recipe".into(),
+            yield_grams: 100.0,
+            ingredients: vec![RecipeIngredient {
+                grams: 100.0,
+                code: "A100000".into(),
+                name: "Item A".into(),
+                notes: "2 Glass".into(),
+            }],
+            notes: "Boil gently".into(),
+        };
+        let saved_opt = save_changed_recipe_to_disk(
+            &dir,
+            &units,
+            &mut foods,
+            &mut by_code,
+            &mut recipes,
+            edited.clone(),
+            "0.9",
+            &factor_texts,
+        )
+        .unwrap();
+        let saved = saved_opt.unwrap();
+        assert!((saved.default_portion_g - 150.0).abs() < 1e-4);
+        assert_eq!(saved.synonyms, "AltName");
+        assert_eq!(saved.portions.len(), 1);
+        assert_eq!(saved.portions[0].label, "Glass");
+        assert!((saved.nutrients[0] - (400.0 / 0.9)).abs() < 1e-2);
+        assert!((saved.nutrients[2] - ((10.0 / 0.9) * 0.8)).abs() < 1e-3);
+        assert!((saved.nutrients[10] - (-1.16955e-7)).abs() < 1e-10);
+
+        let ws = build_recipe_workspace(&dir, &foods, &recipes).unwrap();
+        assert_eq!(ws.items.len(), 1);
+        assert_eq!(ws.items[0].yield_text, "0.9");
+        assert_eq!(ws.items[0].factor_texts[2], "0.8");
+        assert_eq!(ws.items[0].notes, "Boil gently");
+        assert_eq!(ws.items[0].ingredients[0].notes, "2 Glass");
+
+        // 2. Reject nested X/Y/_ or > 99999 g with sp[101]
+        let mut bad = edited.clone();
+        bad.ingredients[0].code = "Y123456".into();
+        assert!(save_changed_recipe_to_disk(&dir, &units, &mut foods, &mut by_code, &mut recipes, bad, "", &factor_texts)
+            .unwrap_err()
+            .contains("10000 g"));
+        let mut huge = edited;
+        huge.ingredients[0].grams = 100000.0;
+        assert!(save_changed_recipe_to_disk(&dir, &units, &mut foods, &mut by_code, &mut recipes, huge, "", &factor_texts)
+            .unwrap_err()
+            .contains("10000 g"));
+
+        // 3. Recalculate after ingredient update & check rezfehler.txt + vergleich.txt
+        foods[by_code["A100000"]].nutrients[0] = 500.0;
+        // Inject header-weight mismatch > 4.05 g and FTA for vergleich.txt
+        fs::write(
+            dir.join("rezepte.dat"),
+            b"200.00\t_014800\tExisting Recipe\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n\r\n",
+        )
+        .unwrap();
+        save_bls(&dir.join("gesamter_bls.fta"), &units, &[foods[0].clone()]).unwrap();
+        let meta = vec![NutrientMeta { index: 0, name: "Energy".into(), short_name: "kcal".into(), unit: "kJ".into(), code: "E".into(), decimals: 1 }];
+        let recalc = recalculate_all_recipes_to_disk(&dir, &units, &meta, &mut foods, &by_code, &[0]).unwrap();
+        assert_eq!(recalc.updated_recipes, 1);
+        assert!(recalc.has_errors);
+        assert!(recalc.error_text.contains("Weight of recipe not identical"));
+        assert!(recalc.vergleich_written);
+        assert!(dir.join("rezfehler.txt").exists());
+        assert!(dir.join("vergleich.txt").exists());
+        assert!((foods[by_code["_014800"]].nutrients[0] - (500.0 / 0.9)).abs() < 1e-2);
+
+        // 4. Regression: single-blank-line separation between blocks must not swallow next recipe on edit
+        let single_gap = "100.00\t_014800\tExisting Recipe\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n\r\n100.00\t_023700\tOther\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n";
+        let updated = update_rezepte_block_text(single_gap, "_014800", None);
+        assert!(!updated.contains("_014800") && updated.contains("_023700"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

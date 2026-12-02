@@ -2781,21 +2781,81 @@ export async function openEditPortionSizesModal(onDbChanged) {
 
 // B18. TRezepte — Reading and changing of recipes
 export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {}) {
-  const recipes = await invoke("get_recipes_cmd");
-  if (prefillRecipe) recipes.unshift(prefillRecipe);
+  let workspace;
+  try {
+    workspace = await invoke("get_recipes_workspace_cmd");
+  } catch (err) {
+    openMessageModal({ title: "Error", message: String(err) });
+    return;
+  }
+
+  let recipes = (workspace.items || []).map((r) => ({
+    ...r,
+    ingredients: (r.ingredients || []).map((i) => ({ ...i })),
+    factorTexts: [...(r.factorTexts || [])],
+  }));
+  const energyKjMap = { ...(workspace.foodEnergyKj || {}) };
+  if (prefillRecipe) {
+    recipes.unshift({
+      ...prefillRecipe,
+      ingredients: (prefillRecipe.ingredients || []).map((i) => ({ ...i })),
+      yieldText: "",
+      factorTexts: new Array(state.meta.length || 224).fill(""),
+    });
+  }
+
+  const cloneRecipe = (r) =>
+    r
+      ? {
+          code: r.code,
+          name: r.name,
+          yieldGrams: r.yieldGrams || 0,
+          ingredients: (r.ingredients || []).map((i) => ({
+            grams: Number(i.grams) || 0,
+            code: String(i.code || ""),
+            name: String(i.name || ""),
+            notes: String(i.notes || ""),
+          })),
+          notes: String(r.notes || ""),
+          yieldText: String(r.yieldText || ""),
+          factorTexts: [...(r.factorTexts || new Array(state.meta.length || 224).fill(""))],
+        }
+      : null;
+
   let selRecIdx = 0;
   let selIngIdx = 0;
-  let activeScheme = state.retention[0] || null;
-  let yieldPct = activeScheme ? Math.round(activeScheme.yieldRatio * 100) : 100;
-  let retentionFactors = [...(activeScheme?.factors || new Array(state.meta.length || 225).fill(1))];
+  let dirty = false;
+  let activeRec = cloneRecipe(recipes[0]);
+  let yieldText = activeRec?.yieldText ?? "";
+  let factorTexts = [...(activeRec?.factorTexts || new Array(state.meta.length || 224).fill(""))];
+  let activeSchemeId = null;
+  let lastSearch = "";
+
+  const RETENTION_EN_LABELS = [
+    "Boiled", "Steamed", "Braised", "Fried pan", "Fried oven", "Friteuse",
+    "Boiled", "Steamed", "Braised", "Fried pan", "Fried oven",
+    "Pan", "Oven", "Friteuse",
+    "Baked oven",
+  ];
+  const KCAL_FACTOR = 4.184;
+  const energyHdr = state.kcal ? "kcal" : "kJ";
+  const showPortionCol = Boolean(state.showPortionCol);
+  const fmtRatio = (v) => (Number.isFinite(v) ? String(Number(Math.fround(v).toFixed(3))) : "");
+  const fmtGrams = (g) => (!Number.isFinite(g) || g <= 0 ? "0" : String(Number(g.toFixed(2))));
+  const calcEnergyText = (ing) => {
+    const kj100 = Number(energyKjMap[ing.code] || 0);
+    const val100 = state.kcal ? kj100 / KCAL_FACTOR : kj100;
+    const e = ((val100 / 100.0) * (Number(ing.grams) || 0));
+    return formatNative(e, 1);
+  };
 
   showModal({
     title: "Reading and changing of recipes",
-    width: "860px",
+    width: "890px",
     bodyHtml: `
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Please choose a recipe and edit it in the right tables</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Please select a recipe and change it in the right spreadsheets</div>
       <div class="dlg-split" style="align-items:flex-start">
-        <div class="dlg-col" style="width:240px;flex-shrink:0">
+        <div class="dlg-col" style="width:255px;flex-shrink:0">
           <div class="cn-list" id="rz-list" style="min-height:175px;height:175px"></div>
           <label style="font-size:11.5px;color:var(--muted)">Annotations</label>
           <textarea id="rz-notes" rows="3"></textarea>
@@ -2809,13 +2869,19 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             </div>
           </fieldset>
         </div>
-        <div class="dlg-col" style="flex:1">
+        <div class="dlg-col" style="flex:1;min-width:0">
           <div class="dlg-split" style="align-items:flex-start">
-            <div class="modal-scroll" style="flex:1;height:185px"><table class="modal-table">
-              <thead><tr><th class="num">Amount</th><th>Code</th><th>Food</th></tr></thead>
+            <div class="modal-scroll" id="rz-ing-wrap" style="flex:1;height:185px"><table id="rz-ing-tbl">
+              <thead><tr>
+                <th class="num" style="width:28px">#</th>
+                <th>Food</th>
+                <th class="num" style="width:68px">Amount</th>
+                ${showPortionCol ? `<th style="width:76px">Portions</th>` : ""}
+                <th class="num" style="width:64px">${energyHdr}</th>
+              </tr></thead>
               <tbody id="rz-ing-tb"></tbody>
             </table></div>
-            <fieldset class="dlg-groupbox" style="width:110px;flex-shrink:0">
+            <fieldset class="dlg-groupbox" style="width:108px;flex-shrink:0">
               <legend>Food</legend>
               <button type="button" id="rz-add">Add</button>
               <button type="button" id="rz-del">Delete</button>
@@ -2828,10 +2894,10 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
           </div>
           <div style="font-size:11.5px;margin-top:2px">Yield and Retention during the preparation of the recipe</div>
           <div class="dlg-split" style="align-items:flex-start">
-            <div class="dlg-col" style="width:170px;flex-shrink:0">
-              <div class="flex-row" style="gap:6px;flex-wrap:nowrap"><label style="white-space:nowrap">Yield (%)</label><input id="rz-yield" type="number" min="1" max="500" value="${yieldPct}" style="width:68px" /></div>
-              <div class="modal-scroll" style="height:155px"><table class="modal-table">
-                <thead><tr><th>Nutrient</th><th class="num">Yield</th></tr></thead>
+            <div class="dlg-col" style="width:185px;flex-shrink:0">
+              <div class="flex-row" style="gap:6px;flex-wrap:nowrap"><label style="white-space:nowrap">Yield</label><input id="rz-yield" type="text" value="${esc(yieldText)}" placeholder="1.0" style="width:68px;text-align:right" /></div>
+              <div class="modal-scroll" id="rz-ret-wrap" style="height:155px"><table id="rz-ret-tbl">
+                <thead><tr><th style="width:102px">Nutrient</th><th class="num" style="width:64px">Yield</th></tr></thead>
                 <tbody id="rz-ret-tb"></tbody>
               </table></div>
             </div>
@@ -2850,17 +2916,115 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
       const yieldInp = bd.querySelector("#rz-yield");
       const schEl = bd.querySelector("#rz-schemes");
 
-      const makeSchemeBtn = (s) => {
+      const loadRecipeAt = (idx) => {
+        selRecIdx = Math.max(0, Math.min(recipes.length - 1, idx));
+        selIngIdx = 0;
+        activeRec = cloneRecipe(recipes[selRecIdx]);
+        yieldText = activeRec?.yieldText ?? "";
+        factorTexts = [...(activeRec?.factorTexts || new Array(state.meta.length || 224).fill(""))];
+        activeSchemeId = null;
+        dirty = false;
+        yieldInp.value = yieldText;
+        renderSchemes();
+        renderRetention();
+        render();
+      };
+
+      const saveCurrentRecipe = async (closeAfter) => {
+        if (!activeRec) return true;
+        const ings = activeRec.ingredients || [];
+        if (ings.some((i) => i.code.startsWith("_") || i.code.startsWith("X") || i.code.startsWith("Y"))) {
+          openMessageModal({
+            title: "Information",
+            message: "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.",
+          });
+          return false;
+        }
+        const tot = ings.reduce((a, b) => a + (Number(b.grams) > 0 ? Number(b.grams) : 0), 0);
+        if (tot > 99999.0) {
+          openMessageModal({
+            title: "Information",
+            message: "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.",
+          });
+          return false;
+        }
+        try {
+          const cleanYield = String(yieldInp.value ?? "").replace(",", ".").trim();
+          const payloadRec = {
+            code: activeRec.code,
+            name: activeRec.name,
+            yieldGrams: tot,
+            ingredients: ings,
+            notes: notesEl.value,
+          };
+          await invoke("save_recipe_cmd", {
+            recipe: payloadRec,
+            yieldText: cleanYield,
+            factorTexts,
+          });
+          recipes[selRecIdx] = {
+            ...payloadRec,
+            ingredients: payloadRec.ingredients.map((i) => ({ ...i })),
+            yieldText: cleanYield,
+            factorTexts: [...factorTexts],
+          };
+          if (tot <= 0) {
+            recipes[selRecIdx].ingredients = [];
+          }
+          dirty = false;
+          if (closeAfter) {
+            closeModal();
+          }
+          await onDbChanged?.();
+          return true;
+        } catch (err) {
+          openMessageModal({ title: "Error", message: String(err) });
+          return false;
+        }
+      };
+
+      const confirmSaveIfDirty = (onProceed) => {
+        if (!dirty) {
+          onProceed();
+          return;
+        }
+        openMessageModal({
+          title: "Confirm",
+          message: "The current recipe is not saved. Do you want to save it?",
+          hideCloseX: true,
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                if (await saveCurrentRecipe(false)) {
+                  onProceed();
+                }
+              },
+            },
+            {
+              label: "No",
+              onClick: () => {
+                dirty = false;
+                onProceed();
+              },
+            },
+          ],
+        });
+      };
+
+      const makeSchemeBtn = (s, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = `${s.name}`;
-        if (activeScheme?.id === s.id) btn.className = "btn-primary";
+        btn.textContent = RETENTION_EN_LABELS[idx] || s.name;
+        if (activeSchemeId === s.id) btn.className = "btn-primary";
         btn.title = s.groupLabel;
         btn.onclick = () => {
-          activeScheme = s;
-          yieldPct = Math.round(s.yieldRatio * 100);
-          yieldInp.value = String(yieldPct);
-          retentionFactors = [...(s.factors || new Array(state.meta.length || 225).fill(1))];
+          activeSchemeId = s.id;
+          yieldText = fmtRatio(s.yieldRatio);
+          yieldInp.value = yieldText;
+          factorTexts = (s.factors || new Array(state.meta.length || 224).fill(1)).map((f) => fmtRatio(f));
+          dirty = true;
           renderSchemes();
           renderRetention();
         };
@@ -2871,10 +3035,10 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         schEl.innerHTML = "";
         const all = state.retention || [];
         const groups = [
-          { title: "With cooking liquid", items: all.slice(0, 6) },
-          { title: "Without cooking liquid", items: all.slice(6, 11) },
-          { title: "Breaded heated in", items: all.slice(11, 14) },
-          { title: "", items: all.slice(14) },
+          { title: "With cooking liquid", items: all.slice(0, 6), offset: 0 },
+          { title: "Without cooking liquid", items: all.slice(6, 11), offset: 6 },
+          { title: "Breaded heated in", items: all.slice(11, 14), offset: 11 },
+          { title: "", items: all.slice(14), offset: 14 },
         ];
         groups.forEach((grp) => {
           if (!grp.items.length) return;
@@ -2884,12 +3048,12 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             box.style.padding = "4px 6px";
             box.innerHTML = `<legend>${esc(grp.title)}</legend><div class="retention-grid"></div>`;
             const grid = box.querySelector(".retention-grid");
-            grp.items.forEach((s) => grid.appendChild(makeSchemeBtn(s)));
+            grp.items.forEach((s, i) => grid.appendChild(makeSchemeBtn(s, grp.offset + i)));
             schEl.appendChild(box);
           } else {
             const row = document.createElement("div");
             row.className = "retention-grid";
-            grp.items.forEach((s) => row.appendChild(makeSchemeBtn(s)));
+            grp.items.forEach((s, i) => row.appendChild(makeSchemeBtn(s, grp.offset + i)));
             schEl.appendChild(row);
           }
         });
@@ -2905,12 +3069,14 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         });
         order.forEach((ni) => {
           const m = state.meta[ni];
-          const pct = Math.round((retentionFactors[ni] ?? 1) * 100);
+          const valStr = factorTexts[ni] ?? "";
           const tr = document.createElement("tr");
-          tr.innerHTML = `<td>${esc(m.short_name || m.name)}</td><td class="num"><input type="number" min="0" max="500" step="1" value="${pct}" style="width:46px;padding:1px 3px;text-align:right"/>%</td>`;
-          tr.querySelector("input").onchange = (e) => {
-            const v = parseNativeFloat(e.target.value);
-            retentionFactors[ni] = Number.isNaN(v) ? 1 : Math.max(0, Math.min(500, v) / 100);
+          tr.innerHTML = `<td title="${esc(m.name)}">${esc(m.short_name || m.name)}</td><td class="num"><input type="text" value="${esc(valStr)}" placeholder="1.0" style="width:52px;padding:1px 3px;text-align:right"/></td>`;
+          const inp = tr.querySelector("input");
+          inp.oninput = (e) => {
+            const raw = String(e.target.value ?? "").replace(",", ".").replace(/[^0-9.]/g, "");
+            factorTexts[ni] = raw;
+            dirty = true;
           };
           retTb.appendChild(tr);
         });
@@ -2921,122 +3087,221 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         recipes.forEach((r, idx) => {
           const d = document.createElement("div");
           d.className = "cn-item" + (idx === selRecIdx ? " selected" : "");
-          d.innerHTML = `<span>${esc(r.name)}</span>`;
-          d.onclick = () => { selRecIdx = idx; selIngIdx = 0; render(); };
+          d.textContent = `${r.code} ${r.name}`;
+          d.onclick = () => {
+            if (idx === selRecIdx) return;
+            confirmSaveIfDirty(() => loadRecipeAt(idx));
+          };
           listEl.appendChild(d);
         });
-        const rec = recipes[selRecIdx];
-        notesEl.value = rec?.notes || "";
+        listEl.querySelector(".cn-item.selected")?.scrollIntoView({ block: "nearest" });
+        notesEl.value = activeRec?.notes || "";
         ingTb.innerHTML = "";
-        (rec?.ingredients || []).forEach((ing, idx) => {
+        (activeRec?.ingredients || []).forEach((ing, idx) => {
           const tr = document.createElement("tr");
           if (idx === selIngIdx) tr.classList.add("selected");
-          tr.innerHTML = `<td class="num"><input type="number" step="1" value="${Math.round(ing.grams)}" style="width:60px;text-align:right"/></td>
-            <td><code>${esc(ing.code)}</code></td><td>${esc(ing.name)}</td>`;
+          tr.innerHTML = `
+            <td class="num">${idx + 1}</td>
+            <td title="${esc(ing.code)} ${esc(ing.name)}">${esc(ing.name)}</td>
+            <td class="num"><input type="text" class="rz-amt" value="${esc(fmtGrams(ing.grams))}" style="width:56px;text-align:right;padding:1px 3px"/></td>
+            ${showPortionCol ? `<td title="${esc(ing.notes || "")}">${esc(ing.notes || "")}</td>` : ""}
+            <td class="num rz-en">${esc(calcEnergyText(ing))}</td>`;
           tr.onclick = () => {
             selIngIdx = idx;
             Array.from(ingTb.children).forEach((rowEl, ri) => rowEl.classList.toggle("selected", ri === idx));
           };
-          tr.querySelector("input").onchange = (e) => { ing.grams = parseNativeFloat(e.target.value) || 0; };
+          const amtInp = tr.querySelector(".rz-amt");
+          amtInp.oninput = (e) => {
+            const v = parseNativeFloat(String(e.target.value ?? "").replace(",", "."));
+            ing.grams = Number.isFinite(v) && v >= 0 ? v : 0;
+            dirty = true;
+            const enCell = tr.querySelector(".rz-en");
+            if (enCell) enCell.textContent = calcEnergyText(ing);
+          };
           ingTb.appendChild(tr);
         });
       };
 
-      notesEl.onchange = () => { if (recipes[selRecIdx]) recipes[selRecIdx].notes = notesEl.value; };
-      yieldInp.onchange = () => { yieldPct = Math.max(1, parseNativeFloat(yieldInp.value) || 100); };
+      notesEl.oninput = () => {
+        if (activeRec) {
+          activeRec.notes = notesEl.value;
+          dirty = true;
+        }
+      };
+      yieldInp.oninput = () => {
+        yieldText = String(yieldInp.value ?? "").replace(",", ".").replace(/[^0-9.]/g, "");
+        dirty = true;
+      };
+
       bd.querySelector("#rz-srch").onclick = () => {
+        if (!recipes.length) return;
         openInputBoxModal({
-          title: "Search recipe",
-          prompt: "Recipe name:",
+          title: "Searching",
+          prompt: "Please enter the food for searching",
+          value: lastSearch,
           onOk: (q) => {
-            const idx = recipes.findIndex((r) => r.name.toLowerCase().includes(q.toLowerCase()));
-            if (idx >= 0) { selRecIdx = idx; render(); }
+            const term = String(q ?? "").trim();
+            if (!term) return;
+            lastSearch = term;
+            const qLow = term.toLowerCase();
+            let found = -1;
+            for (let i = selRecIdx + 1; i < recipes.length; i++) {
+              const hay = `${recipes[i].code} ${recipes[i].name}`.toLowerCase();
+              if (hay.includes(qLow)) {
+                found = i;
+                break;
+              }
+            }
+            if (found >= 0) {
+              confirmSaveIfDirty(() => loadRecipeAt(found));
+            } else {
+              openMessageModal({
+                title: "Information",
+                message: "No food found! Please try less letters, no capitals or different writing.",
+                onClose: () => confirmSaveIfDirty(() => loadRecipeAt(0)),
+              });
+            }
           },
         });
       };
+
       bd.querySelector("#rz-add").onclick = () => {
-        const rec = recipes[selRecIdx];
-        if (!rec) return;
+        if (!activeRec) return;
         openFoodSelectModal({
           onPickFood: (h) => {
-            if (h.code.startsWith("_")) {
-              openMessageModal({ title: "Recipe", message: "A recipe cannot contain another recipe." });
+            if (h.code.startsWith("_") || h.code.startsWith("X") || h.code.startsWith("Y")) {
+              openMessageModal({
+                title: "Information",
+                message: "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.",
+              });
               return;
             }
-            rec.ingredients.push({ grams: h.defaultPortionG > 0 ? h.defaultPortionG : 100, code: h.code, name: h.name, notes: "" });
+            if (!(h.code in energyKjMap) && Number.isFinite(h.energyKcal)) {
+              energyKjMap[h.code] = Math.max(0, h.energyKcal * KCAL_FACTOR);
+            }
+            const item = { grams: h.defaultPortionG > 0 ? h.defaultPortionG : 100, code: h.code, name: h.name, notes: "" };
+            const insertAt = Math.max(0, Math.min(activeRec.ingredients.length, selIngIdx));
+            activeRec.ingredients.splice(insertAt, 0, item);
+            selIngIdx = insertAt;
+            dirty = true;
             render();
           },
         });
       };
+
       bd.querySelector("#rz-del").onclick = () => {
-        const rec = recipes[selRecIdx];
-        if (rec?.ingredients[selIngIdx]) { rec.ingredients.splice(selIngIdx, 1); selIngIdx = Math.max(0, selIngIdx - 1); render(); }
+        if (activeRec?.ingredients[selIngIdx]) {
+          activeRec.ingredients.splice(selIngIdx, 1);
+          selIngIdx = Math.max(0, selIngIdx - 1);
+          dirty = true;
+          render();
+        }
       };
+
       bd.querySelector("#rz-portion").onclick = () => {
-        const rec = recipes[selRecIdx];
-        const ing = rec?.ingredients?.[selIngIdx];
+        const ing = activeRec?.ingredients?.[selIngIdx];
         if (!ing) return;
         openPortionsModal(0, {
           hideFrequency: false,
           foodCode: ing.code,
-          onApplyGrams: (g) => {
+          onApplyGrams: (g, portionText) => {
             ing.grams = g;
+            ing.notes = String(portionText || "");
+            dirty = true;
             render();
           },
         });
       };
+
       bd.querySelector("#rz-recalc").onclick = () => {
-        const rec = recipes[selRecIdx];
-        if (rec) {
-          const rawSum = (rec.ingredients || []).reduce((a, b) => a + (b.grams || 0), 0);
-          rec.yieldGrams = Math.max(1, Math.round(rawSum * (yieldPct / 100)));
-        }
-        renderRetention();
-      };
-      bd.querySelector("#rz-copy").onclick = () => {
-        const rec = recipes[selRecIdx];
-        if (!rec) return;
-        commitMutation((s) => {
-          s.rows[s.activeCell.row] = { kind: "food", code: rec.code, name: rec.name, grams: Math.round(rec.yieldGrams || 100), portion: "", gramsText: null, meal: s.rows[s.activeCell.row]?.meal || "BREAKFAST" };
+        confirmSaveIfDirty(() => {
+          openMessageModal({
+            title: "Recipe",
+            message: "Do you want to recalculate the recipes?",
+            buttons: [
+              {
+                label: "Yes",
+                primary: true,
+                onClick: async () => {
+                  try {
+                    const res = await invoke("recalculate_all_recipes_cmd", {
+                      displayIndices: state.displayIndices,
+                    });
+                    await onDbChanged?.();
+                    const ws = await invoke("get_recipes_workspace_cmd");
+                    recipes = (ws.items || []).map((r) => ({
+                      ...r,
+                      ingredients: (r.ingredients || []).map((i) => ({ ...i })),
+                      factorTexts: [...(r.factorTexts || [])],
+                    }));
+                    Object.assign(energyKjMap, ws.foodEnergyKj || {});
+                    loadRecipeAt(selRecIdx);
+                    if (res.hasErrors) {
+                      openMessageModal({
+                        title: "Information",
+                        message: "Please check file rezfehler.txt for errors in the recipe database!",
+                      });
+                    }
+                  } catch (err) {
+                    openMessageModal({ title: "Error", message: String(err) });
+                  }
+                },
+              },
+              { label: "No" },
+            ],
+          });
         });
+      };
+
+      bd.querySelector("#rz-copy").onclick = () => {
+        if (!activeRec) return;
+        const ings = (activeRec.ingredients || []).filter((i) => Number(i.grams) > 0 && i.code);
+        commitMutation((s) => {
+          const rows = ings.map((i) => ({
+            kind: "food",
+            code: i.code,
+            name: i.name,
+            grams: Number(i.grams),
+            portion: i.notes || "",
+            gramsText: null,
+            meal: "BREAKFAST",
+          }));
+          s.rows = padRows(rows);
+          s.activeCell = { row: 0, col: s.showCodeCol ? 2 : 1 };
+          s.selectionRange = null;
+        });
+        dirty = false;
         closeModal();
       };
+
       bd.querySelector("#rz-print").onclick = async () => {
-        const rec = recipes[selRecIdx];
-        if (!rec) return;
+        if (!activeRec) return;
         // Native TRezepte__Button2Click (0x50c9b8): recipe title, ingredients + col4 annotations, and Memo1 notes only
-        const rtf = [`${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(rec.name)}\\fs24\\b0\\par\\par `];
-        for (const i of rec.ingredients || []) {
+        const rtf = [`${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(activeRec.name)}\\fs24\\b0\\par\\par `];
+        for (const i of activeRec.ingredients || []) {
           const noteSuffix = i.notes && i.notes.trim() ? ` (${escRtf(i.notes.trim())})` : "";
-          rtf.push(`${Math.round(i.grams)} g \\tab ${escRtf(i.name)}${noteSuffix}\\par `);
+          rtf.push(`${escRtf(fmtGrams(i.grams))} g \\tab ${escRtf(i.name)}${noteSuffix}\\par `);
         }
         rtf.push("\\par ");
-        if (rec.notes && rec.notes.trim()) {
-          for (const nl of rec.notes.split(/\r?\n/)) {
+        if (notesEl.value && notesEl.value.trim()) {
+          for (const nl of notesEl.value.split(/\r?\n/)) {
             if (nl.trim()) rtf.push(`${escRtf(nl.trim())}\\par `);
           }
         }
         rtf.push("}");
         await openRawRtf(rtf.join(""));
       };
+
       bd.querySelector("#rz-help").onclick = () => openHelpModal("contents", 18);
-      bd.querySelector("#rz-cancel").onclick = closeModal;
-      bd.querySelector("#rz-save").onclick = async () => {
-        const rec = recipes[selRecIdx];
-        if (!rec) return;
-        const tot = rec.ingredients.reduce((a, b) => a + (b.grams || 0), 0);
-        if (tot > 10000) {
-          openMessageModal({ title: "Recipe", message: "Maximum total weight of a recipe is 10000 g." });
-          return;
-        }
-        await invoke("save_recipe_cmd", {
-          recipe: rec,
-          yieldRatio: Math.max(0.01, yieldPct / 100),
-          retentionFactors,
-        });
-        closeModal();
-        onDbChanged?.();
-      };
+      bd.querySelector("#rz-cancel").onclick = () => confirmSaveIfDirty(() => closeModal());
+      const closeX = bd.querySelector(".modal-close-x");
+      if (closeX) {
+        const cloneX = closeX.cloneNode(true);
+        closeX.replaceWith(cloneX);
+        cloneX.onclick = () => confirmSaveIfDirty(() => closeModal());
+      }
+      bd.querySelector("#rz-save").onclick = () => saveCurrentRecipe(true);
+
       renderSchemes();
       renderRetention();
       render();

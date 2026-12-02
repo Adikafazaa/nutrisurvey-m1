@@ -585,7 +585,13 @@ setHeaderHandlers({
   openIncludeFoods: () => openIncludeFoodsModal(() => loadFolder(state.dataDir)),
   openEditPortions: () => openEditPortionSizesModal(() => loadFolder(state.dataDir)),
   saveRecordAsRecipe: () => saveRecordAsRecipe(() => loadFolder(state.dataDir)),
-  openRecipes: () => openRecipesModal({ onDbChanged: () => loadFolder(state.dataDir) }),
+  openRecipes: () => {
+    if (!state.loaded) return;
+    confirmDiscardOrSaveAs(() => {
+      doNewPlanReset();
+      openRecipesModal({ onDbChanged: () => loadFolder(state.dataDir) });
+    });
+  },
   exportFoodsFile,
   importFoodsFile: () => importFoodsFile(() => loadFolder(state.dataDir)),
   openOptions: () => openOptionsModal(() => syncWorkspace()),

@@ -1295,6 +1295,40 @@ body.cn-dragging, body.cn-dragging * { cursor: grabbing !important; user-select:
   gap: 4px;
 }
 .retention-grid button { padding: 3px 4px; font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rz-ing-tbl, #rz-ret-tbl {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  box-sizing: border-box;
+  width: 100%;
+  font-size: 11.5px;
+}
+#rz-ing-tbl th, #rz-ing-tbl td,
+#rz-ret-tbl th, #rz-ret-tbl td {
+  box-sizing: border-box;
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-color: var(--lf-sticky-bg);
+}
+#rz-ing-tbl th:last-child, #rz-ing-tbl td:last-child,
+#rz-ret-tbl th:last-child, #rz-ret-tbl td:last-child {
+  border-right: none;
+}
+#rz-ing-tbl thead th,
+#rz-ret-tbl thead th {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: var(--lf-sticky-hdr-bg);
+  border-bottom: 1px solid var(--border-strong);
+}
+#rz-ing-tbl tr.selected td { background-color: var(--lf-sticky-sel-bg); }
+#rz-ing-tbl tr:hover td { background-color: var(--lf-sticky-hover-bg); cursor: pointer; }
+#rz-ing-tbl tr.selected:hover td { background-color: var(--lf-sticky-sel-hover-bg); }
 .anthro-track {
   position: relative;
   width: 100%;
