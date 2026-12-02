@@ -559,7 +559,7 @@ export async function openGeneratedTsvPublic(tsvContent, customPath = "excel.txt
 }
 
 // 0. Native System Sub-Modals (InputBox 276x131 & TMessageForm 321x194)
-export function openInputBoxModal({ title, prompt, value = "", type = "text", onOk }) {
+export function openInputBoxModal({ title, prompt, value = "", type = "text", maxLength, onOk }) {
   showModal({
     title,
     width: "310px",
@@ -567,7 +567,7 @@ export function openInputBoxModal({ title, prompt, value = "", type = "text", on
     bodyHtml: `
       <div class="field">
         <label>${esc(prompt)}</label>
-        <input id="ib-val" type="${type}" value="${esc(value)}" />
+        <input id="ib-val" type="${type}" value="${esc(value)}"${maxLength ? ` maxlength="${Number(maxLength)}"` : ""} />
       </div>`,
     buttons: [
       { label: "OK", primary: true, onClick: (bd) => { const v = bd.querySelector("#ib-val").value; closeModal(); onOk?.(v); } },

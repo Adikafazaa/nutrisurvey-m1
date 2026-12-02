@@ -16,13 +16,13 @@ use crate::core::{
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, prune_rezepte_against_foods,
     read_lm_info_entry, rows_to_diet_items,
-    save_anthro_children, save_bls, save_rcd, save_rezepte, save_sprache_full,
+    save_anthro_children, save_bls, save_rcd, save_record_as_recipe_to_disk, save_rezepte, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
     GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
-    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry,
+    NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecipeEntry, RecipeIngredient,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
 };
 use std::collections::HashMap;
@@ -1037,6 +1037,24 @@ fn save_recipe_cmd(
 }
 
 #[tauri::command]
+fn save_record_as_recipe_cmd(
+    name: String,
+    ingredients: Vec<RecipeIngredient>,
+    state: State<Mutex<AppState>>,
+) -> Result<FoodRecord, String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    let AppState {
+        ref units,
+        ref mut foods,
+        ref mut by_code,
+        ref mut recipes,
+        ..
+    } = *st;
+    save_record_as_recipe_to_disk(&dir, units, foods, by_code, recipes, &name, &ingredients)
+}
+
+#[tauri::command]
 fn save_sprache_cmd(
     meta: Vec<NutrientMeta>,
     headings: Vec<String>,
@@ -1486,6 +1504,7 @@ fn main() {
             import_fta_foods_cmd,
             get_recipes_cmd,
             save_recipe_cmd,
+            save_record_as_recipe_cmd,
             save_sprache_cmd,
             run_multi_analysis_cmd,
             build_shopping_list_cmd,

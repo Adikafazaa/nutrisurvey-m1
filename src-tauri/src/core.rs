@@ -2227,10 +2227,32 @@ fn write_short_str(dst: &mut [u8], max_len: usize, text: &str) {
     dst[1..1 + n].copy_from_slice(&enc[..n]);
 }
 
-pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) -> Result<(), String> {
-    if path.exists() {
-        let _ = fs::copy(path, path.with_extension("bak"));
+fn clear_readonly_attr(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
     }
+}
+
+/// Backs up `path` to `<stem>.bak` (clearing Windows `ReadOnly` like Delphi `FUN_004972e8`)
+/// before writing `bytes` so pre-installed read-only `.dat`/`.bak` files never fail with `os error 5`.
+fn write_dat_with_backup(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    let bak = path.with_extension("bak");
+    if path.exists() {
+        if bak.exists() {
+            clear_readonly_attr(&bak);
+        }
+        fs::copy(path, &bak).map_err(|e| format!("Failed backing up {label}: {e}"))?;
+        clear_readonly_attr(&bak);
+        clear_readonly_attr(path);
+    }
+    fs::write(path, bytes).map_err(|e| format!("Failed saving {label}: {e}"))
+}
+
+pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) -> Result<(), String> {
     let rev_units: HashMap<String, u8> = units.iter().map(|(&k, v)| (v.trim().to_lowercase(), k)).collect();
     let mut buf = Vec::with_capacity(foods.len() * BLS_RECORD_SIZE);
     for f in foods {
@@ -2270,7 +2292,7 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
         rec[0x483] = u8::from(f.has_picture);
         buf.extend_from_slice(&rec);
     }
-    fs::write(path, buf).map_err(|e| format!("Failed saving bls.dat: {e}"))
+    write_dat_with_backup(path, &buf, "bls.dat")
 }
 
 fn lm_info_header_code(line: &str) -> Option<&str> {
@@ -2839,6 +2861,206 @@ pub fn save_rezepte(path: &Path, recipes: &[RecipeEntry]) -> Result<(), String> 
         out.push_str("///\r\n");
     }
     fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving rezepte.dat: {e}"))
+}
+
+/// Native `FUN_0048e7fc`: generates `_NNMM00`..`_NNMM99` from the first two CP-1252 bytes (`b - 0x40`),
+/// avoiding collisions against `existing_codes`.
+pub fn generate_native_recipe_code(
+    name: &str,
+    existing_codes: &std::collections::HashSet<&str>,
+) -> Result<String, String> {
+    let bytes = encode_cp1252(name);
+    let b0 = bytes.first().copied().unwrap_or(b'A');
+    let b1 = bytes.get(1).copied().unwrap_or(b0);
+    let idx = |b: u8| -> i32 { (b as i32 - 0x40).clamp(0, 99) };
+    let prefix = format!("_{:02}{:02}", idx(b0), idx(b1));
+    for suffix in 0..=99_u32 {
+        let candidate = format!("{prefix}{suffix:02}");
+        if !existing_codes.contains(candidate.as_str()) {
+            return Ok(candidate);
+        }
+    }
+    Err("Please make sure that the first two letters of a recipe are not always the same!".to_string())
+}
+
+/// Native `TMain__Rezepthinzufgen1Click` (`0x562106..0x562218`): weighted average per 100 g across all 224
+/// nutrients including `Water` (`k=1`) without cooking retention/evaporation, preserving `-1.16955e-7` sentinel.
+pub fn compute_direct_recipe_nutrients(
+    ingredients: &[RecipeIngredient],
+    by_code: &HashMap<String, usize>,
+    foods: &[FoodRecord],
+    total_grams: f32,
+) -> Vec<f32> {
+    if !total_grams.is_finite() || total_grams <= 0.0 {
+        return vec![-1.16955e-7; NUM_NUTRIENTS];
+    }
+    let mut acc = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut seen = vec![false; NUM_NUTRIENTS];
+    for ing in ingredients {
+        let g = ing.grams;
+        if !g.is_finite() || g <= 0.0 {
+            continue;
+        }
+        if let Some(&fidx) = by_code.get(&ing.code) {
+            for (k, &v) in foods[fidx].nutrients.iter().enumerate() {
+                if v >= 0.0 && v.is_finite() {
+                    acc[k] = ((v as f64 / 100.0) * (g as f64) + (acc[k] as f64)) as f32;
+                    seen[k] = true;
+                }
+            }
+        }
+    }
+    let mut out = vec![-1.16955e-7_f32; NUM_NUTRIENTS];
+    for k in 0..NUM_NUTRIENTS {
+        if seen[k] {
+            out[k] = ((acc[k] as f64 * 100.0) / (total_grams as f64)) as f32;
+        }
+    }
+    out
+}
+
+/// Native `TMain__Rezepthinzufgen1Click` (`0x5619e0`): saves current food record directly to `rezepte.dat`
+/// (`+ rezepte.bak`) and sorted `bls.dat` (`+ bls.bak`) with `default_portion_g = 0.0`.
+pub fn save_record_as_recipe_to_disk(
+    data_dir: &Path,
+    units: &HashMap<u8, String>,
+    foods: &mut Vec<FoodRecord>,
+    by_code: &mut HashMap<String, usize>,
+    recipes: &mut HashMap<String, RecipeEntry>,
+    name: &str,
+    ingredients: &[RecipeIngredient],
+) -> Result<FoodRecord, String> {
+    const MAX_BLS_FOODS: usize = 29_998;
+    const SP_101: &str = "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.";
+    const SP_498: &str = "Recipe is already in with the same name in the dabase! Please change the name.";
+
+    let active: Vec<RecipeIngredient> = ingredients
+        .iter()
+        .filter(|i| i.grams.is_finite() && i.grams > 0.0 && !i.code.trim().is_empty())
+        .cloned()
+        .collect();
+    if active.is_empty() {
+        return Err("The current food record contains no foods.".to_string());
+    }
+    if active
+        .iter()
+        .any(|i| i.code.starts_with('_') || i.code.starts_with('X') || i.code.starts_with('Y'))
+    {
+        return Err(SP_101.to_string());
+    }
+    let total_grams: f32 = active.iter().map(|i| i.grams as f64).sum::<f64>() as f32;
+    if !total_grams.is_finite() || total_grams <= 0.0 {
+        return Err("The current food record contains no foods.".to_string());
+    }
+    if total_grams > 99999.0 {
+        return Err(SP_101.to_string());
+    }
+
+    let sanitized_name = name.replace(['\r', '\n', '\t'], " ");
+    let truncated: String = sanitized_name.trim().chars().take(60).collect();
+    if truncated.is_empty() {
+        return Err("Recipe name is empty.".to_string());
+    }
+    if foods
+        .iter()
+        .any(|f| f.code.starts_with('_') && f.name.trim_end() == truncated)
+    {
+        return Err(SP_498.to_string());
+    }
+    if foods.len() >= MAX_BLS_FOODS {
+        return Err("Food database limit reached (29998 records).".to_string());
+    }
+
+    let mut clean_ingredients = Vec::with_capacity(active.len());
+    for ing in &active {
+        let Some(&fidx) = by_code.get(&ing.code) else { continue; };
+        let clean_name = foods[fidx].name.replace(['\r', '\n', '\t'], " ");
+        let clean_notes = ing.notes.replace(['\r', '\n', '\t'], " ").trim().to_string();
+        clean_ingredients.push(RecipeIngredient {
+            grams: ing.grams,
+            code: ing.code.clone(),
+            name: clean_name,
+            notes: clean_notes,
+        });
+    }
+    if clean_ingredients.is_empty() {
+        return Err("The current food record contains no valid database foods.".to_string());
+    }
+
+    let existing_codes: std::collections::HashSet<&str> = foods
+        .iter()
+        .map(|f| f.code.as_str())
+        .chain(recipes.keys().map(|k| k.as_str()))
+        .collect();
+    let code = generate_native_recipe_code(&truncated, &existing_codes)?;
+    let nutrients = compute_direct_recipe_nutrients(&clean_ingredients, by_code, foods, total_grams);
+
+    let rez_path = data_dir.join("rezepte.dat");
+    let orig_rez_bytes = if rez_path.exists() {
+        Some(fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?)
+    } else {
+        None
+    };
+    let mut rez_out = orig_rez_bytes.as_deref().map(decode_cp1252).unwrap_or_default();
+    if !rez_out.is_empty() {
+        let trimmed = rez_out.trim_end_matches(&['\r', '\n'][..]);
+        rez_out = format!("{trimmed}\r\n\r\n\r\n");
+    }
+    rez_out.push_str(&format!("{total_grams:.2}\t{code}\t{truncated}\r\nZusammensetzung:\r\n"));
+    for ing in &clean_ingredients {
+        if ing.notes.is_empty() {
+            rez_out.push_str(&format!("{}\t{}\t{}\t\r\n", ing.grams, ing.code, ing.name));
+        } else {
+            rez_out.push_str(&format!("{}\t{}\t{}\t{}\r\n", ing.grams, ing.code, ing.name, ing.notes));
+        }
+    }
+    rez_out.push_str("\r\n");
+    write_dat_with_backup(&rez_path, &encode_cp1252(&rez_out), "rezepte.dat")?;
+
+    let rec_food = FoodRecord {
+        code: code.clone(),
+        name: truncated.clone(),
+        synonyms: String::new(),
+        nutrients,
+        default_portion_g: 0.0,
+        portions: Vec::new(),
+        kitchen_waste: 0.0,
+        has_picture: false,
+    };
+
+    let mut next_foods = foods.clone();
+    next_foods.push(rec_food.clone());
+    next_foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
+    if let Err(err) = save_bls(&data_dir.join("bls.dat"), units, &next_foods) {
+        match orig_rez_bytes {
+            Some(prev) => {
+                clear_readonly_attr(&rez_path);
+                let _ = fs::write(&rez_path, prev);
+            }
+            None => {
+                let _ = fs::remove_file(&rez_path);
+            }
+        }
+        return Err(err);
+    }
+
+    *foods = next_foods;
+    by_code.clear();
+    for (i, f) in foods.iter().enumerate() {
+        by_code.insert(f.code.clone(), i);
+    }
+    recipes.insert(
+        code.clone(),
+        RecipeEntry {
+            code,
+            name: truncated,
+            yield_grams: total_grams,
+            ingredients: clean_ingredients,
+            notes: String::new(),
+        },
+    );
+
+    Ok(rec_food)
 }
 
 pub fn export_foods_txt(path: &Path, foods: &[FoodRecord], meta: &[NutrientMeta]) -> Result<(), String> {
@@ -4723,5 +4945,173 @@ mod tests {
         assert!((reloaded[0].portions[0].grams - 100.0).abs() < 1e-4);
         assert!((reloaded[0].portions[7].grams - 107.0).abs() < 1e-4);
         assert!((reloaded[0].default_portion_g - 45.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn save_record_as_recipe_generates_native_code_weighted_water_and_sorts_bls() {
+        let mut existing = std::collections::HashSet::new();
+        assert_eq!(generate_native_recipe_code("Apple Sauce", &existing).unwrap(), "_014800");
+        existing.insert("_014800");
+        assert_eq!(generate_native_recipe_code("Apple Pie", &existing).unwrap(), "_014801");
+        existing.insert("_000000");
+        assert_eq!(generate_native_recipe_code("12", &existing).unwrap(), "_000001");
+        let mut full = std::collections::HashSet::new();
+        let all_99: Vec<String> = (0..=99).map(|i| format!("_2037{i:02}")).collect();
+        for c in &all_99 {
+            full.insert(c.as_str());
+        }
+        assert!(generate_native_recipe_code("Tea", &full).unwrap_err().contains("first two letters"));
+
+        let dir = std::env::temp_dir().join(format!("nutrisurvey_rec_145_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut units = HashMap::new();
+        units.insert(41_u8, "Glass".to_string());
+
+        let mut nut_a = vec![-1.16955e-7_f32; NUM_NUTRIENTS];
+        nut_a[0] = 200.0;
+        nut_a[1] = 80.0; // Water
+        nut_a[2] = 10.0; // Protein
+        let mut nut_b = vec![-1.16955e-7_f32; NUM_NUTRIENTS];
+        nut_b[0] = 400.0;
+        nut_b[1] = 20.0; // Water
+        // nut_b[2] remains sentinel -1.16955e-7, nut_b[10] & nut_a[10] both sentinel
+
+        let mut foods = vec![
+            FoodRecord {
+                code: "B100000".into(),
+                name: "Item B".into(),
+                synonyms: String::new(),
+                nutrients: nut_b,
+                default_portion_g: 50.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+                has_picture: false,
+            },
+            FoodRecord {
+                code: "A100000".into(),
+                name: "Item A".into(),
+                synonyms: String::new(),
+                nutrients: nut_a,
+                default_portion_g: 100.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+                has_picture: false,
+            },
+            FoodRecord {
+                code: "Z900000".into(),
+                name: "Item Z".into(),
+                synonyms: String::new(),
+                nutrients: vec![0.0; NUM_NUTRIENTS],
+                default_portion_g: 10.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+                has_picture: false,
+            },
+            FoodRecord {
+                code: "_014800".into(),
+                name: "Existing Recipe".into(),
+                synonyms: String::new(),
+                nutrients: vec![0.0; NUM_NUTRIENTS],
+                default_portion_g: 0.0,
+                portions: Vec::new(),
+                kitchen_waste: 0.0,
+                has_picture: false,
+            },
+        ];
+        save_bls(&dir.join("bls.dat"), &units, &foods).unwrap();
+        fs::write(
+            dir.join("rezepte.dat"),
+            b"100\t_014800\tExisting Recipe\r\nZusammensetzung:\r\n100\tA100000\tItem A\r\n\r\n",
+        )
+        .unwrap();
+
+        let mut by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+        let mut recipes = parse_rezepte(&dir.join("rezepte.dat")).unwrap();
+
+        let ings = vec![
+            RecipeIngredient { grams: 100.0, code: "A100000".into(), name: "Item A".into(), notes: "1 Glass".into() },
+            RecipeIngredient { grams: 200.0, code: "B100000".into(), name: "Item B".into(), notes: String::new() },
+        ];
+        let created = save_record_as_recipe_to_disk(
+            &dir,
+            &units,
+            &mut foods,
+            &mut by_code,
+            &mut recipes,
+            "Apple Sauce",
+            &ings,
+        )
+        .unwrap();
+
+        assert_eq!(created.code, "_014801");
+        assert!((created.default_portion_g - 0.0).abs() < 1e-6);
+        assert!((created.nutrients[0] - 333.33334).abs() < 1e-3); // (200 + 800) / 3
+        assert!((created.nutrients[1] - 40.0).abs() < 1e-4); // Water = (80 + 40) / 3 directly, no evaporation math
+        assert!((created.nutrients[2] - 3.3333333).abs() < 1e-4); // (10 + 0) / 3
+        assert!((created.nutrients[10] - (-1.16955e-7)).abs() < 1e-10); // Sentinel preserved
+
+        // Duplicate name rejected (sp[498]) and nested _/X/Y or >99999 rejected (sp[101])
+        assert!(save_record_as_recipe_to_disk(&dir, &units, &mut foods, &mut by_code, &mut recipes, "Apple Sauce", &ings)
+            .unwrap_err()
+            .contains("dabase"));
+        let err_nested = save_record_as_recipe_to_disk(
+            &dir,
+            &units,
+            &mut foods,
+            &mut by_code,
+            &mut recipes,
+            "Nested",
+            &[RecipeIngredient { grams: 10.0, code: "X123456".into(), name: "R".into(), notes: String::new() }],
+        )
+        .unwrap_err();
+        assert!(err_nested.contains("10000 g"));
+        let err_huge = save_record_as_recipe_to_disk(
+            &dir,
+            &units,
+            &mut foods,
+            &mut by_code,
+            &mut recipes,
+            "Huge",
+            &[RecipeIngredient { grams: 99999.5, code: "A100000".into(), name: "A".into(), notes: String::new() }],
+        )
+        .unwrap_err();
+        assert!(err_huge.contains("10000 g"));
+
+        // Verify bls.dat sorted ascending by Code and rezepte.dat preserved old + appended new
+        let reloaded_bls = parse_bls(&dir.join("bls.dat"), &units).unwrap();
+        let codes: Vec<&str> = reloaded_bls.iter().map(|f| f.code.as_str()).collect();
+        assert_eq!(codes, vec!["A100000", "B100000", "Z900000", "_014800", "_014801"]);
+        let reloaded_rez = parse_rezepte(&dir.join("rezepte.dat")).unwrap();
+        assert_eq!(reloaded_rez["_014800"].name, "Existing Recipe");
+        assert_eq!(reloaded_rez["_014801"].name, "Apple Sauce");
+        assert_eq!(reloaded_rez["_014801"].ingredients[0].notes, "1 Glass");
+        assert!(dir.join("rezepte.bak").exists());
+        assert!(dir.join("bls.bak").exists());
+
+        // Regression test: pre-installed ReadOnly attributes on bls.dat/.bak and rezepte.dat/.bak must not fail with Access Denied
+        for fname in ["bls.dat", "bls.bak", "rezepte.dat", "rezepte.bak"] {
+            let p = dir.join(fname);
+            let mut perms = fs::metadata(&p).unwrap().permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(&p, perms).unwrap();
+        }
+        let created_ro = save_record_as_recipe_to_disk(
+            &dir,
+            &units,
+            &mut foods,
+            &mut by_code,
+            &mut recipes,
+            "Apple ReadOnly",
+            &ings,
+        )
+        .unwrap();
+        assert_eq!(created_ro.code, "_014802");
+
+        // Cleanup ReadOnly flags before removing temp dir on Windows
+        for fname in ["bls.dat", "bls.bak", "rezepte.dat", "rezepte.bak"] {
+            clear_readonly_attr(&dir.join(fname));
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

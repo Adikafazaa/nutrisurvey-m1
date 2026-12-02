@@ -1,4 +1,4 @@
-import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, formatNative, parseNativeFloat } from "./state.js";
+import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, formatNative, parseNativeFloat, deleteEmptyLines } from "./state.js";
 import {
   showModal,
   closeModal,
@@ -3044,36 +3044,82 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
   });
 }
 
-export function saveRecordAsRecipe(onDbChanged) {
+export async function saveRecordAsRecipe(onDbChanged) {
+  if (!state.loaded) return;
+  deleteEmptyLines();
   const ings = state.rows
-    .filter((r) => r.kind === "food" && r.grams > 0)
-    .map((r) => ({ grams: r.grams, code: r.code, name: r.name }));
-  if (!ings.length) {
-    openMessageModal({ title: "Save food record as recipe", message: "The current food record contains no foods." });
-    return;
-  }
-  if (ings.some((i) => i.code.startsWith("_"))) {
-    openMessageModal({ title: "Save food record as recipe", message: "A recipe cannot contain another recipe." });
-    return;
-  }
+    .filter((r) => r && r.kind === "food" && Number(r.grams) > 0)
+    .map((r) => ({
+      grams: Number(r.grams),
+      code: String(r.code || ""),
+      name: String(r.name || ""),
+      notes: String(r.portion || ""),
+    }));
+  if (!ings.length) return;
+
   const tot = ings.reduce((a, b) => a + b.grams, 0);
-  if (tot > 10000) {
-    openMessageModal({ title: "Save food record as recipe", message: "Total weight exceeds maximum 10000 g." });
+  const hasNestedRecipe = ings.some(
+    (i) => i.code.startsWith("_") || i.code.startsWith("X") || i.code.startsWith("Y")
+  );
+  if (hasNestedRecipe || tot > 99999.0) {
+    openMessageModal({
+      title: "Information",
+      message:
+        "It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.",
+    });
     return;
   }
-  openInputBoxModal({
-    title: "Save food record as recipe",
-    prompt: "Please enter a name for the recipe:",
-    value: "My Recipe",
-    onOk: (nm) => {
-      if (!nm.trim()) return;
-      const code = `_${nm.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6).padEnd(6, "0")}`;
-      openRecipesModal({
-        prefillRecipe: { code, name: nm.trim(), yieldGrams: tot, ingredients: ings, notes: "" },
-        onDbChanged,
-      });
-    },
-  });
+
+  let existingRecipeNames;
+  try {
+    const allFoods = await invoke("get_all_foods_cmd");
+    existingRecipeNames = new Set(
+      allFoods
+        .filter((f) => f.code?.startsWith("_"))
+        .map((f) => String(f.name || "").trimEnd())
+    );
+  } catch (err) {
+    openMessageModal({ title: "Error", message: String(err) });
+    return;
+  }
+
+  const promptName = (initialVal = "") => {
+    openInputBoxModal({
+      title: "Adding a recipe",
+      prompt: "Please enter the name of the recipe: ",
+      value: initialVal,
+      maxLength: 60,
+      onOk: async (raw) => {
+        const nm = String(raw ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 60);
+        if (!nm) return;
+        if (existingRecipeNames.has(nm)) {
+          openMessageModal({
+            title: "Information",
+            message: "Recipe is already in with the same name in the dabase! Please change the name.",
+            onClose: () => promptName(nm),
+          });
+          return;
+        }
+        try {
+          await invoke("save_record_as_recipe_cmd", { name: nm, ingredients: ings });
+          await onDbChanged?.();
+        } catch (err) {
+          const msg = String(err);
+          if (msg.includes("same name in the dabase")) {
+            existingRecipeNames.add(nm);
+            openMessageModal({
+              title: "Information",
+              message: msg,
+              onClose: () => promptName(nm),
+            });
+          } else {
+            openMessageModal({ title: "Error", message: msg });
+          }
+        }
+      },
+    });
+  };
+  promptName("");
 }
 
 // Food > Save foods in a file / Import foods from file
