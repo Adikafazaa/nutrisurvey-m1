@@ -2238,29 +2238,72 @@ async function openTransferFtaModal(fileName, onDbChanged) {
   });
 }
 
-// B17. TPortionsgroessen — Change portion sizes
+// B17. TPortionsgroessen — Change portion sizes (1:1 Native Aman: 1A, 2A, 3A)
 export async function openEditPortionSizesModal(onDbChanged) {
-  const foods = await invoke("get_all_foods_cmd");
-  let selIdx = 0;
-  if (state.rows[state.activeCell.row]?.code) {
-    const idx = foods.findIndex((f) => f.code === state.rows[state.activeCell.row].code);
-    if (idx >= 0) selIdx = idx;
+  if (!state.loaded) return;
+  let foods = [];
+  try {
+    foods = await invoke("get_all_foods_cmd");
+  } catch (err) {
+    openMessageModal({ title: "Portion sizes", message: String(err) });
+    return;
   }
-  const units = state.portionUnits?.length ? state.portionUnits : ["1 tbsp", "1 tsp", "1 cup", "1 slice", "1 piece"];
+  const units = Array.isArray(state.portionUnits) ? state.portionUnits : [];
+  const MAX_PORTIONS = 8;
+
+  const flatRows = [];
+  for (let fi = 0; fi < foods.length; fi++) {
+    const f = foods[fi];
+    const stdG = Math.round(Number(f.default_portion_g) || 0);
+    flatRows.push({
+      kind: "std",
+      fi,
+      foodCol: `${f.code || ""} ${f.name || ""}`.trim(),
+      unitCol: "Standard portion:",
+      amtStr: String(stdG >= 0 ? stdG : 0),
+    });
+    for (const p of (f.portions || [])) {
+      const g = Math.round(Number(p.grams) || 0);
+      const lbl = (p.label || "").trim();
+      if (g > 0 && lbl) {
+        flatRows.push({
+          kind: "port",
+          fi,
+          foodCol: "",
+          unitCol: lbl,
+          amtStr: String(g),
+        });
+      }
+    }
+  }
+
+  const W_FOOD = 260;
+  const W_UNIT = 175;
+  const W_AMT = 68;
+  const TOTAL_W = W_FOOD + W_UNIT + W_AMT;
+  const HDR_H = 26;
+  const ROW_H = 25;
+
+  let selRow = 0;
+  let dirty = false;
+  let editingAmount = false;
+  let editInitialAmt = "";
+  let dirtyBeforeEdit = false;
+  let suppressBlur = false;
+  let lastQuery = "";
+  let lastSpanKey = "";
+  let selUnitIdx = 0;
 
   showModal({
     title: "Portion sizes",
-    width: "600px",
+    width: "650px",
     bodyHtml: `
       <div class="dlg-split" style="align-items:flex-start">
-        <div class="dlg-col" style="flex:1">
-          <div class="modal-scroll" style="max-height:330px"><table class="modal-table">
-            <thead><tr><th>Food</th><th>Portion sizes</th><th class="num">Amount</th></tr></thead>
-            <tbody id="pg-tb"></tbody>
-          </table></div>
-          <div id="pg-units" class="cn-list hidden" style="min-height:110px;max-height:140px;margin-top:6px"></div>
+        <div id="pg-stage" style="flex:1;min-width:0">
+          <div class="modal-scroll" id="pg-wrap" style="height:380px;max-height:62vh;position:relative" tabindex="0"></div>
+          <div id="pg-units" class="cn-list pg-units-overlay hidden" tabindex="0"></div>
         </div>
-        <div class="dlg-vbtns" style="width:96px">
+        <div class="dlg-vbtns" style="width:92px">
           <button type="button" id="pg-ok" class="btn-primary">OK</button>
           <button type="button" id="pg-cancel">Cancel</button>
           <button type="button" id="pg-help">Help</button>
@@ -2270,80 +2313,468 @@ export async function openEditPortionSizesModal(onDbChanged) {
         </div>
       </div>`,
     onMount: (bd) => {
-      const tb = bd.querySelector("#pg-tb");
+      const wrap = bd.querySelector("#pg-wrap");
       const unitsBox = bd.querySelector("#pg-units");
-      let selPortionIdx = -1;
 
-      const render = () => {
-        const f = foods[selIdx];
-        tb.innerHTML = "";
-        if (!f) return;
-        const rows = [{ label: "Standard portion:", grams: f.default_portion_g, std: true }, ...(f.portions || [])];
-        rows.forEach((p, idx) => {
-          const tr = document.createElement("tr");
-          if (idx - 1 === selPortionIdx) tr.classList.add("selected");
-          tr.innerHTML = `<td style="max-width:190px;overflow:hidden;text-overflow:ellipsis" title="${idx === 0 ? esc(f.name) : ""}">${idx === 0 ? esc(f.name) : ""}</td>
-            <td>${p.std ? "Standard portion:" : `<input type="text" value="${esc(p.label)}" style="width:125px"/>`}</td>
-            <td class="num"><input type="number" step="1" value="${Math.round(p.grams || 0)}" style="width:64px;text-align:right"/></td>`;
-          tr.onclick = () => {
-            selPortionIdx = idx - 1;
-            Array.from(tb.children).forEach((rowEl, ri) => rowEl.classList.toggle("selected", ri === idx));
-          };
-          const inps = tr.querySelectorAll("input");
-          if (p.std) {
-            inps[0].onchange = () => { f.default_portion_g = parseFloat(inps[0].value) || 0; };
-          } else {
-            inps[0].onchange = () => { f.portions[idx - 1].label = inps[0].value; };
-            inps[1].onchange = () => { f.portions[idx - 1].grams = parseFloat(inps[1].value) || 0; };
-          }
-          tb.appendChild(tr);
-        });
+      const colGroupHtml = `<colgroup><col style="width:${W_FOOD}px"/><col style="width:${W_UNIT}px"/><col style="width:${W_AMT}px"/></colgroup>`;
+
+      const ensureRowVisible = (ri) => {
+        const top = ri * ROW_H;
+        const viewH = Math.max(ROW_H, (wrap.clientHeight || 380) - HDR_H);
+        if (top < wrap.scrollTop) {
+          wrap.scrollTop = top;
+        } else if (top + ROW_H > wrap.scrollTop + viewH) {
+          wrap.scrollTop = top + ROW_H - viewH;
+        }
       };
 
-      unitsBox.innerHTML = units.map((u) => `<div class="cn-item"><span>${esc(u)}</span></div>`).join("");
-      unitsBox.querySelectorAll(".cn-item").forEach((el) => {
-        el.ondblclick = () => {
-          foods[selIdx].portions.push({ label: el.textContent, grams: 100 });
-          unitsBox.classList.add("hidden");
-          render();
-        };
+      const renderRowHtml = (ri) => {
+        const r = flatRows[ri];
+        const cls = [
+          ri === selRow ? "selected" : "",
+          r.kind === "std" ? "pg-std" : "",
+        ].filter(Boolean).join(" ");
+        const isEdit = editingAmount && ri === selRow;
+        const c2 = isEdit
+          ? `<td class="num pg-editing" data-r="${ri}" data-c="2"><input id="pg-amt-inp" type="text" inputmode="numeric" maxlength="6" value="${esc(r.amtStr)}" /></td>`
+          : `<td class="num" data-r="${ri}" data-c="2">${esc(r.amtStr)}</td>`;
+        return `<tr data-r="${ri}"${cls ? ` class="${cls}"` : ""}>` +
+          `<td data-r="${ri}" data-c="0"${r.foodCol ? ` title="${esc(r.foodCol)}"` : ""}>${esc(r.foodCol)}</td>` +
+          `<td data-r="${ri}" data-c="1" title="${esc(r.unitCol)}">${esc(r.unitCol)}</td>` +
+          `${c2}</tr>`;
+      };
+
+      const renderGrid = (force = false, caretAtEnd = false) => {
+        const prevScrollTop = wrap.scrollTop;
+        const prevScrollLeft = wrap.scrollLeft;
+        const total = flatRows.length;
+        if (total === 0) selRow = 0;
+        else selRow = Math.max(0, Math.min(total - 1, selRow));
+
+        const viewH = wrap.clientHeight || 380;
+        const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
+        const visCount = Math.ceil(viewH / ROW_H) + 10;
+        const end = Math.min(total, start + visCount);
+
+        let tbl = wrap.querySelector("#pg-htbl");
+        const spanKey = `${start}:${end}:${selRow}:${editingAmount ? 1 : 0}:${total}`;
+        if (!force && spanKey === lastSpanKey && tbl) return;
+        lastSpanKey = spanKey;
+
+        if (!tbl) {
+          wrap.innerHTML = `<table id="pg-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>` +
+            `<th>Food</th><th>Portion sizes</th><th class="num">Amount</th>` +
+            `</tr></thead><tbody id="pg-tb"></tbody></table>`;
+          tbl = wrap.querySelector("#pg-htbl");
+        }
+
+        const tb = tbl.querySelector("#pg-tb");
+        const topH = start * ROW_H;
+        const botH = Math.max(0, (total - end) * ROW_H);
+        const parts = [];
+        if (topH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${topH}px"></td></tr>`);
+        for (let i = start; i < end; i++) parts.push(renderRowHtml(i));
+        if (botH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${botH}px"></td></tr>`);
+        tb.innerHTML = parts.join("");
+
+        if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
+        if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+
+        const inp = tb.querySelector("#pg-amt-inp");
+        if (inp && flatRows[selRow]) {
+          const activeRow = flatRows[selRow];
+          inp.focus({ preventScroll: true });
+          if (caretAtEnd) {
+            const len = inp.value.length;
+            inp.setSelectionRange(len, len);
+          } else {
+            inp.select();
+          }
+          inp.oninput = () => {
+            const digits = inp.value.replace(/[^0-9]/g, "");
+            if (inp.value !== digits) inp.value = digits;
+            if (activeRow.amtStr !== digits) {
+              activeRow.amtStr = digits;
+              dirty = true;
+            }
+          };
+          inp.onblur = () => {
+            if (suppressBlur || !editingAmount) return;
+            editingAmount = false;
+            renderGrid(true);
+          };
+          inp.onkeydown = (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              suppressBlur = true;
+              editingAmount = false;
+              selRow = Math.min(flatRows.length - 1, selRow + 1);
+              ensureRowVisible(selRow);
+              renderGrid(true);
+              wrap.focus({ preventScroll: true });
+              suppressBlur = false;
+            } else if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              activeRow.amtStr = editInitialAmt;
+              dirty = dirtyBeforeEdit;
+              suppressBlur = true;
+              editingAmount = false;
+              renderGrid(true);
+              wrap.focus({ preventScroll: true });
+              suppressBlur = false;
+            } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              suppressBlur = true;
+              editingAmount = false;
+              selRow = ev.key === "ArrowUp"
+                ? Math.max(0, selRow - 1)
+                : Math.min(flatRows.length - 1, selRow + 1);
+              ensureRowVisible(selRow);
+              renderGrid(true);
+              wrap.focus({ preventScroll: true });
+              suppressBlur = false;
+            }
+          };
+        }
+      };
+
+      const commitAmountEdit = () => {
+        if (!editingAmount) return;
+        suppressBlur = true;
+        editingAmount = false;
+        renderGrid(true);
+        suppressBlur = false;
+      };
+
+      const startAmountEdit = (ri, initialOverride = null, caretAtEnd = false) => {
+        if (ri < 0 || ri >= flatRows.length) return;
+        selRow = ri;
+        const r = flatRows[selRow];
+        editInitialAmt = r.amtStr;
+        dirtyBeforeEdit = dirty;
+        if (initialOverride !== null) {
+          r.amtStr = initialOverride;
+          dirty = true;
+        }
+        editingAmount = true;
+        ensureRowVisible(selRow);
+        renderGrid(true, caretAtEnd);
+      };
+
+      const countFoodPortions = (fi) => {
+        let cnt = 0;
+        for (const r of flatRows) {
+          if (r.kind === "port" && r.fi === fi) cnt++;
+        }
+        return cnt;
+      };
+
+      const renderUnits = () => {
+        unitsBox.innerHTML = "";
+        units.forEach((u, ui) => {
+          const d = document.createElement("div");
+          d.className = "cn-item" + (ui === selUnitIdx ? " selected" : "");
+          d.innerHTML = `<span>${esc(u)}</span>`;
+          d.onclick = () => { selUnitIdx = ui; renderUnits(); unitsBox.focus(); };
+          d.ondblclick = () => { selUnitIdx = ui; applySelectedUnit(); };
+          unitsBox.appendChild(d);
+        });
+        unitsBox.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+      };
+
+      const closeUnitsBox = () => {
+        unitsBox.classList.add("hidden");
+      };
+
+      const applySelectedUnit = () => {
+        const chosen = units[selUnitIdx];
+        closeUnitsBox();
+        if (!chosen || !flatRows.length) {
+          wrap.focus({ preventScroll: true });
+          return;
+        }
+        const cur = flatRows[selRow];
+        if (!cur) return;
+        if (countFoodPortions(cur.fi) >= MAX_PORTIONS) {
+          openMessageModal({
+            title: "Portion sizes",
+            message: `Maximum ${MAX_PORTIONS} custom portions per food reached.`,
+          });
+          return;
+        }
+        // Anti-misattribution guard (Q2 Opsi A): if cursor is on "Standard portion:", insert directly below it
+        const insertAt = cur.kind === "std" ? selRow + 1 : selRow;
+        flatRows.splice(insertAt, 0, {
+          kind: "port",
+          fi: cur.fi,
+          foodCol: "",
+          unitCol: chosen,
+          amtStr: "",
+        });
+        dirty = true;
+        selRow = insertAt;
+        editInitialAmt = "";
+        dirtyBeforeEdit = true;
+        editingAmount = true;
+        ensureRowVisible(selRow);
+        renderGrid(true, true);
+      };
+
+      unitsBox.addEventListener("keydown", (e) => {
+        if (!units.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          selUnitIdx = Math.min(units.length - 1, selUnitIdx + 1);
+          renderUnits();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          selUnitIdx = Math.max(0, selUnitIdx - 1);
+          renderUnits();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          selUnitIdx = 0;
+          renderUnits();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          selUnitIdx = units.length - 1;
+          renderUnits();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          applySelectedUnit();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeUnitsBox();
+          wrap.focus({ preventScroll: true });
+        }
+      });
+
+      wrap.addEventListener("scroll", () => {
+        if (editingAmount) {
+          const st = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+          const en = st + Math.ceil((wrap.clientHeight || 380) / ROW_H) + 10;
+          if (selRow >= st && selRow < en) return;
+          suppressBlur = true;
+          editingAmount = false;
+        }
+        renderGrid(false);
+        suppressBlur = false;
+      });
+
+      wrap.addEventListener("mousedown", (e) => {
+        if (!unitsBox.classList.contains("hidden")) closeUnitsBox();
+        const td = e.target.closest("tbody td[data-r]");
+        if (!td) return;
+        const ri = Number(td.dataset.r);
+        const ci = Number(td.dataset.c);
+        if (!Number.isFinite(ri) || ri < 0 || ri >= flatRows.length) return;
+        if (ci === 2) {
+          e.preventDefault();
+          if (editingAmount && ri === selRow) return;
+          commitAmountEdit();
+          startAmountEdit(ri, null, false);
+          return;
+        }
+        if (editingAmount) {
+          commitAmountEdit();
+        }
+        selRow = ri;
+        wrap.querySelector("#pg-tb tr.selected")?.classList.remove("selected");
+        td.parentElement?.classList.add("selected");
+        lastSpanKey = lastSpanKey.replace(/^([^:]+:[^:]+:)[^:]+(:.*)$/, `$1${selRow}$2`);
+      });
+
+      wrap.addEventListener("dblclick", (e) => {
+        const td = e.target.closest("tbody td[data-r]");
+        if (!td) return;
+        const ri = Number(td.dataset.r);
+        if (Number.isFinite(ri) && ri >= 0 && ri < flatRows.length) {
+          startAmountEdit(ri, null, false);
+        }
+      });
+
+      wrap.addEventListener("keydown", (e) => {
+        if (!flatRows.length) return;
+        if (editingAmount || e.target?.id === "pg-amt-inp") return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          selRow = Math.min(flatRows.length - 1, selRow + 1);
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          selRow = Math.max(0, selRow - 1);
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "PageDown") {
+          e.preventDefault();
+          const step = Math.max(1, Math.floor(((wrap.clientHeight || 380) - HDR_H) / ROW_H) - 1);
+          selRow = Math.min(flatRows.length - 1, selRow + step);
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "PageUp") {
+          e.preventDefault();
+          const step = Math.max(1, Math.floor(((wrap.clientHeight || 380) - HDR_H) / ROW_H) - 1);
+          selRow = Math.max(0, selRow - step);
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          selRow = 0;
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          selRow = flatRows.length - 1;
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          selRow = Math.min(flatRows.length - 1, selRow + 1);
+          ensureRowVisible(selRow);
+          renderGrid(true);
+        } else if (e.key === "Backspace") {
+          e.preventDefault();
+          const curVal = flatRows[selRow].amtStr || "";
+          startAmountEdit(selRow, curVal.slice(0, -1), true);
+        } else if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          const curVal = flatRows[selRow].amtStr || "";
+          startAmountEdit(selRow, (curVal + e.key).slice(0, 6), true);
+        }
       });
 
       bd.querySelector("#pg-srch").onclick = () => {
+        commitAmountEdit();
+        closeUnitsBox();
         openInputBoxModal({
           title: "Searching",
-          prompt: "Food name:",
+          prompt: "Please enter the food for searching",
+          value: lastQuery,
           onOk: (q) => {
-            const idx = foods.findIndex((f) => f.name.toLowerCase().includes(q.toLowerCase()));
-            if (idx >= 0) { selIdx = idx; selPortionIdx = -1; render(); }
+            lastQuery = q;
+            const ql = String(q ?? "").toLowerCase();
+            let found = -1;
+            if (ql) {
+              for (let i = selRow + 1; i < flatRows.length; i++) {
+                const r = flatRows[i];
+                if (r.kind === "std" && r.foodCol.toLowerCase().includes(ql)) {
+                  found = i;
+                  break;
+                }
+              }
+            }
+            if (found >= 0) {
+              selRow = found;
+              ensureRowVisible(selRow);
+              renderGrid(true);
+              wrap.focus({ preventScroll: true });
+            } else {
+              openMessageModal({
+                title: "Information",
+                message: "No food found! Please try less letters, no capitals or different writing.",
+                onClose: () => {
+                  selRow = 0;
+                  wrap.scrollTop = 0;
+                  renderGrid(true);
+                  wrap.focus({ preventScroll: true });
+                },
+              });
+            }
           },
         });
       };
-      bd.querySelector("#pg-ins").onclick = () => unitsBox.classList.toggle("hidden");
-      bd.querySelector("#pg-del").onclick = () => {
-        if (selPortionIdx >= 0 && foods[selIdx]?.portions[selPortionIdx]) {
-          foods[selIdx].portions.splice(selPortionIdx, 1);
-          selPortionIdx = -1;
-          render();
+
+      bd.querySelector("#pg-ins").onclick = () => {
+        commitAmountEdit();
+        if (!flatRows.length || !units.length) return;
+        const cur = flatRows[selRow];
+        if (cur && countFoodPortions(cur.fi) >= MAX_PORTIONS) {
+          openMessageModal({
+            title: "Portion sizes",
+            message: `Maximum ${MAX_PORTIONS} custom portions per food reached.`,
+          });
+          return;
         }
+        selUnitIdx = 0;
+        renderUnits();
+        unitsBox.classList.remove("hidden");
+        unitsBox.focus();
       };
+
+      bd.querySelector("#pg-del").onclick = () => {
+        commitAmountEdit();
+        closeUnitsBox();
+        const r = flatRows[selRow];
+        // Native BitBtn3Click: only sub-rows (empty Col 0 / kind==="port") can be deleted
+        if (!r || r.kind !== "port") {
+          wrap.focus({ preventScroll: true });
+          return;
+        }
+        flatRows.splice(selRow, 1);
+        selRow = Math.min(selRow, Math.max(0, flatRows.length - 1));
+        dirty = true;
+        ensureRowVisible(selRow);
+        renderGrid(true);
+        wrap.focus({ preventScroll: true });
+      };
+
       bd.querySelector("#pg-help").onclick = () => openHelpModal("contents", 17);
       bd.querySelector("#pg-cancel").onclick = closeModal;
+
       bd.querySelector("#pg-ok").onclick = () => {
+        if (!unitsBox.classList.contains("hidden")) {
+          applySelectedUnit();
+          return;
+        }
+        commitAmountEdit();
+        if (!dirty) {
+          closeModal();
+          return;
+        }
         openMessageModal({
-          title: "Confirm",
+          title: "Portion sizes",
           message: "Do you want to save modifications?",
           buttons: [
-            { label: "No" },
-            { label: "Yes", primary: true, onClick: async () => {
-              await invoke("save_bls_foods_cmd", { foods });
-              closeModal();
-              onDbChanged?.();
-            }},
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                for (const f of foods) {
+                  f.default_portion_g = 0;
+                  f.portions = [];
+                }
+                for (const r of flatRows) {
+                  const f = foods[r.fi];
+                  if (!f) continue;
+                  const n = parseInt(r.amtStr, 10);
+                  const grams = Number.isFinite(n) && n > 0 ? n : 0;
+                  if (r.kind === "std") {
+                    f.default_portion_g = grams;
+                  } else if (grams > 0 && r.unitCol.trim() && f.portions.length < MAX_PORTIONS) {
+                    f.portions.push({ label: r.unitCol, grams });
+                  }
+                }
+                try {
+                  await invoke("save_bls_foods_cmd", { foods });
+                  closeModal();
+                  await onDbChanged?.();
+                } catch (err) {
+                  openMessageModal({ title: "Portion sizes", message: String(err) });
+                }
+              },
+            },
+            { label: "No", onClick: closeModal },
           ],
         });
       };
-      render();
+
+      renderGrid(true);
+      wrap.focus({ preventScroll: true });
     },
   });
 }

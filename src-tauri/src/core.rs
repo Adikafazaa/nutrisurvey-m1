@@ -2243,9 +2243,26 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
             rec[0x0D2 + k * 4..0x0D6 + k * 4].copy_from_slice(&v.to_le_bytes());
         }
         rec[0x452..0x456].copy_from_slice(&f.default_portion_g.to_le_bytes());
-        for (p, opt) in f.portions.iter().take(8).enumerate() {
-            rec[0x456 + p * 4..0x45A + p * 4].copy_from_slice(&opt.grams.to_le_bytes());
-            let ucode = rev_units.get(&opt.label.trim().to_lowercase()).copied().unwrap_or(102);
+        for (p, (grams, ucode)) in f
+            .portions
+            .iter()
+            .filter_map(|opt| {
+                if !opt.grams.is_finite() || opt.grams <= 0.0 {
+                    return None;
+                }
+                let trimmed = opt.label.trim();
+                let uc = rev_units.get(&trimmed.to_lowercase()).copied().or_else(|| {
+                    trimmed
+                        .strip_prefix("Portion ")
+                        .and_then(|n| n.trim().parse::<u8>().ok())
+                        .filter(|&c| c > 0)
+                })?;
+                Some((opt.grams, uc))
+            })
+            .take(8)
+            .enumerate()
+        {
+            rec[0x456 + p * 4..0x45A + p * 4].copy_from_slice(&grams.to_le_bytes());
             rec[0x476 + p] = ucode;
         }
         rec[0x47E..0x482].copy_from_slice(&f.kitchen_waste.to_le_bytes());
@@ -4665,5 +4682,46 @@ mod tests {
         assert!(dir.join("rezepte.bak").exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_bls_skips_invalid_or_empty_portions_without_unit102_corruption() {
+        let tmp = std::env::temp_dir().join(format!("nutrisurvey_portions_144_{}.dat", std::process::id()));
+        let mut units = HashMap::new();
+        units.insert(1_u8, "Little wine glass".to_string());
+        units.insert(41_u8, "Glass".to_string());
+        units.insert(102_u8, "Piece little".to_string());
+
+        let mut portions = vec![
+            PortionOption { label: "Bogus free text".into(), grams: 50.0 },
+            PortionOption { label: "Glass".into(), grams: 0.0 },
+        ];
+        for i in 0..9 {
+            portions.push(PortionOption {
+                label: if i % 2 == 0 { "Glass".into() } else { "Little wine glass".into() },
+                grams: (100 + i) as f32,
+            });
+        }
+        let food = FoodRecord {
+            code: "B101000".into(),
+            name: "Bread".into(),
+            synonyms: String::new(),
+            nutrients: vec![0.0; NUM_NUTRIENTS],
+            default_portion_g: 45.0,
+            portions,
+            kitchen_waste: 0.0,
+            has_picture: false,
+        };
+        save_bls(&tmp, &units, &[food]).unwrap();
+        let reloaded = parse_bls(&tmp, &units).unwrap();
+        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(tmp.with_extension("bak"));
+
+        assert_eq!(reloaded[0].portions.len(), 8);
+        assert!(reloaded[0].portions.iter().all(|p| p.label != "Piece little" && p.label != "Bogus free text"));
+        assert_eq!(reloaded[0].portions[0].label, "Glass");
+        assert!((reloaded[0].portions[0].grams - 100.0).abs() < 1e-4);
+        assert!((reloaded[0].portions[7].grams - 107.0).abs() < 1e-4);
+        assert!((reloaded[0].default_portion_g - 45.0).abs() < 1e-4);
     }
 }

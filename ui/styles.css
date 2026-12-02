@@ -900,6 +900,98 @@ select {
   cursor: default;
 }
 
+/* 1.4.4 Change Portion Sizes (#pg-htbl & #pg-units) — 100% solid HEX sticky thead + floating overlay above thead */
+#pg-stage {
+  position: relative;
+  min-width: 0;
+}
+#pg-wrap { outline: none; }
+#pg-htbl {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11.5px;
+}
+#pg-htbl th, #pg-htbl td {
+  box-sizing: border-box;
+  padding: 0 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+#pg-htbl th.num, #pg-htbl td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#pg-htbl thead tr:nth-child(1) th {
+  position: sticky;
+  top: 0px;
+  height: 26px;
+  max-height: 26px;
+  line-height: 25px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+}
+#pg-htbl tbody tr:not(.pg-spacer) td {
+  position: relative;
+  z-index: 1;
+  height: 25px;
+  max-height: 25px;
+  line-height: 24px;
+  background-color: var(--lf-sticky-bg);
+}
+#pg-htbl tbody tr.pg-std td:nth-child(1) {
+  font-weight: 500;
+}
+#pg-htbl tbody tr:not(.pg-spacer):hover td {
+  background-color: var(--lf-sticky-hover-bg);
+  cursor: pointer;
+}
+#pg-htbl tbody tr.selected td {
+  background-color: var(--lf-sticky-sel-bg);
+}
+#pg-htbl tbody tr.selected:hover td {
+  background-color: var(--lf-sticky-sel-hover-bg);
+}
+#pg-htbl tbody tr.pg-spacer td {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  cursor: default;
+}
+#pg-htbl tbody td.pg-editing {
+  padding: 1px 2px;
+}
+#pg-amt-inp {
+  width: 100%;
+  height: 21px;
+  padding: 1px 4px;
+  box-sizing: border-box;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--lf-sticky-bg);
+  outline: none;
+}
+.pg-units-overlay {
+  position: absolute;
+  left: 50%;
+  top: 28px;
+  transform: translateX(-50%);
+  width: 230px;
+  min-height: 120px;
+  height: 285px;
+  max-height: calc(100% - 36px);
+  z-index: 60;
+  background-color: var(--lf-sticky-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  outline: none;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
