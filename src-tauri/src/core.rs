@@ -2521,7 +2521,7 @@ pub fn load_fta_items_with_flags(
     units: &HashMap<u8, String>,
     bls_foods: &[FoodRecord],
 ) -> Result<Vec<FtaLoadItem>, String> {
-    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path))?;
+    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path, units, None))?;
 
     let mut bls_all: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(bls_foods.len());
     let mut bls_n: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(bls_foods.len());
@@ -2604,7 +2604,7 @@ pub fn import_fta_records(
     marked_indices: &[usize],
 ) -> Result<(usize, bool), String> {
     const MAX_BLS_FOODS: usize = 29_998;
-    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path))?;
+    let fta_foods = parse_bls(fta_path, units).or_else(|_| import_foods_txt(fta_path, units, None))?;
 
     let mut fta_by_code: HashMap<String, usize> = HashMap::with_capacity(fta_foods.len());
     for (idx, f) in fta_foods.iter().enumerate() {
@@ -3783,39 +3783,168 @@ pub fn export_foods_txt(
     fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed exporting lebensmittel.txt: {e}"))
 }
 
-pub fn import_foods_txt(path: &Path) -> Result<Vec<FoodRecord>, String> {
-    let raw = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-    let text = decode_cp1252(&raw);
-    let mut imported = Vec::new();
-    for line in text.lines() {
-        let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() < 4 || cols[0].trim().is_empty() || cols[0].trim().eq_ignore_ascii_case("Code") {
-            continue;
+const SP_275_IMPORT_STRUCT: &str =
+    "File lebensmittel.txt can not be imported. Probably the structure of the file (variable names,..) has been changed.";
+
+fn unquote_excel_cell(s: &str) -> String {
+    let t = s.trim_end_matches('\r');
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].replace("\"\"", "\"")
+    } else {
+        t.to_string()
+    }
+}
+
+fn parse_txt_f32(raw: Option<&&str>) -> Option<f32> {
+    let cell = unquote_excel_cell(raw.copied().unwrap_or(""));
+    let cleaned = cell.trim().replace(',', ".");
+    if cleaned.is_empty() {
+        return None;
+    }
+    cleaned.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+fn build_expected_export_header(meta: &[NutrientMeta]) -> String {
+    let mut exp = String::from("Code\tFoods\tSynonyms\t");
+    for k in 0..NUM_NUTRIENTS {
+        if let Some(m) = meta.get(k) {
+            exp.push_str(&sanitize_tsv_cell(&m.short_name));
         }
-        let code = cols[0].trim().to_string();
-        let name = cols[1].trim().to_string();
-        let def_g = cols[2].trim().replace(',', ".").parse::<f32>().unwrap_or(100.0);
-        let mut nutrients = vec![-1.16955e-7; NUM_NUTRIENTS];
-        for (k, val) in cols.iter().skip(3).take(NUM_NUTRIENTS).enumerate() {
-            if let Ok(v) = val.trim().replace(',', ".").parse::<f32>() {
-                nutrients[k] = v;
+        exp.push('\t');
+    }
+    exp.push_str("Kitchen waste\tStandard portion:");
+    let mut out = exp.trim_end_matches('\t').to_string();
+    out.push('\t');
+    out
+}
+
+fn normalize_import_header_line(raw: &str) -> String {
+    let mut s = raw.trim_end_matches('\r').trim_end_matches('\t').replace('"', "");
+    s.push('\t');
+    s
+}
+
+fn parse_foods_txt_row(line: &str, units: &HashMap<u8, String>) -> Option<FoodRecord> {
+    if line.trim().is_empty() {
+        return None;
+    }
+    let cols: Vec<&str> = line.split('\t').collect();
+    let code = unquote_excel_cell(cols.first().copied().unwrap_or("")).trim().to_string();
+    if code.is_empty() {
+        return None;
+    }
+    let name = unquote_excel_cell(cols.get(1).copied().unwrap_or(""))
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    let synonyms = unquote_excel_cell(cols.get(2).copied().unwrap_or(""))
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+
+    let mut nutrients = vec![-1.16955e-7; NUM_NUTRIENTS];
+    for k in 0..NUM_NUTRIENTS {
+        if let Some(v) = parse_txt_f32(cols.get(3 + k)) {
+            if v >= 0.0 {
+                nutrients[k] = if v == 0.0 { 0.0 } else { v };
             }
         }
-        let kitchen_waste = cols
-            .get(3 + NUM_NUTRIENTS)
-            .and_then(|s| s.trim().replace(',', ".").parse::<f32>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(0.0);
-        imported.push(FoodRecord {
-            code,
-            name,
-            synonyms: String::new(),
-            nutrients,
-            default_portion_g: def_g,
-            portions: Vec::new(),
-            kitchen_waste,
-            has_picture: false,
-        });
+    }
+
+    let kitchen_waste = parse_txt_f32(cols.get(3 + NUM_NUTRIENTS))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(0.0);
+    let default_portion_g = parse_txt_f32(cols.get(3 + NUM_NUTRIENTS + 1))
+        .filter(|&v| v >= 0.0)
+        .map(|v| if v == 0.0 { 0.0 } else { v })
+        .unwrap_or(0.0);
+
+    let mut portions = Vec::new();
+    for p in 0..8 {
+        let base = 3 + NUM_NUTRIENTS + 2 + p * 2;
+        let pg = parse_txt_f32(cols.get(base)).filter(|&v| v > 0.0).unwrap_or(0.0);
+        let uc_cell = unquote_excel_cell(cols.get(base + 1).copied().unwrap_or(""));
+        let ucode = uc_cell.trim().parse::<u8>().ok().unwrap_or(0);
+        if pg > 0.0 && ucode > 0 {
+            let label = units
+                .get(&ucode)
+                .cloned()
+                .unwrap_or_else(|| format!("Portion {ucode}"));
+            portions.push(PortionOption { label, grams: pg });
+        }
+    }
+
+    Some(FoodRecord {
+        code,
+        name,
+        synonyms,
+        nutrients,
+        default_portion_g,
+        portions,
+        kitchen_waste,
+        has_picture: false,
+    })
+}
+
+/// Native `TMain__LebensmittelausDateilesen1Click` (`0x5628ac`): validates `"File not found"` &
+/// Line 2 structure (`sp[275]`), skips Line 1 & Line 3, guards empty result, preserves English commas in
+/// `Food`/`Synonyms` while accepting `,`/`.` decimals in numeric columns, and restores 8 `(grams, ucode)` slots.
+pub fn import_foods_txt(
+    path: &Path,
+    units: &HashMap<u8, String>,
+    expected_meta: Option<&[NutrientMeta]>,
+) -> Result<Vec<FoodRecord>, String> {
+    if !path.exists() {
+        return Err("File not found".to_string());
+    }
+    let raw = fs::read(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "File not found".to_string()
+        } else {
+            format!("Failed reading {}: {e}", path.display())
+        }
+    })?;
+    let text = decode_cp1252(&raw);
+    let mut lines = text.lines();
+
+    if let Some(meta) = expected_meta {
+        let _title = lines.next().ok_or_else(|| SP_275_IMPORT_STRUCT.to_string())?;
+        let hdr2_raw = lines.next().ok_or_else(|| SP_275_IMPORT_STRUCT.to_string())?;
+        if normalize_import_header_line(hdr2_raw) != build_expected_export_header(meta) {
+            return Err(SP_275_IMPORT_STRUCT.to_string());
+        }
+        let _units_row = lines.next().ok_or_else(|| SP_275_IMPORT_STRUCT.to_string())?;
+    }
+
+    const MAX_BLS_FOODS: usize = 30_000;
+    let mut imported = Vec::new();
+    let mut seen_code_header = expected_meta.is_some();
+    for line in lines {
+        if expected_meta.is_none() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let first = unquote_excel_cell(line.split('\t').next().unwrap_or("")).trim().to_string();
+            if !seen_code_header && !line.contains('\t') {
+                continue; // Title line in relaxed .fta text fallback
+            }
+            if first.eq_ignore_ascii_case("Code") {
+                seen_code_header = true;
+                continue;
+            }
+            if seen_code_header && first.is_empty() {
+                continue; // Units row in relaxed .fta text fallback
+            }
+        }
+        if let Some(rec) = parse_foods_txt_row(line, units) {
+            imported.push(rec);
+            if imported.len() >= MAX_BLS_FOODS {
+                break;
+            }
+        }
+    }
+
+    if expected_meta.is_some() && imported.is_empty() {
+        return Err(SP_275_IMPORT_STRUCT.to_string());
     }
     Ok(imported)
 }
@@ -6018,6 +6147,110 @@ mod tests {
         assert_eq!(row[3 + NUM_NUTRIENTS + 6], "        0.000");
         assert_eq!(row[3 + NUM_NUTRIENTS + 7], "0");
         assert_eq!(row.len(), 3 + NUM_NUTRIENTS + 2 + 16 + 1); // trailing \t
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_foods_txt_roundtrips_native_validates_sp275_and_preserves_commas() {
+        let dir = std::env::temp_dir().join("ns_m1_import_foods_txt_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut spr = String::new();
+        for k in 0..NUM_NUTRIENTS {
+            let (nm, sh, un) = match k {
+                0 => ("energy", "energy", "kJ"),
+                1 => ("water", "water", " g"),
+                2 => ("protein", "protein", " g"),
+                _ => ("", "", ""),
+            };
+            spr.push_str(&format!("{nm}\r\n{sh}\r\n{un}\r\n\r\n0\r\n"));
+        }
+        spr.push_str("¥\r\nPiece\r\nCup\r\n¥\r\n");
+        let spr_path = dir.join("sprache.dat");
+        fs::write(&spr_path, encode_cp1252(&spr)).unwrap();
+        let (meta, units) = parse_sprache(&spr_path).unwrap();
+
+        let txt_path = dir.join("lebensmittel.txt");
+        // 1. Missing file -> exact Native "File not found"
+        assert_eq!(
+            import_foods_txt(&txt_path, &units, Some(&meta)).unwrap_err(),
+            "File not found"
+        );
+
+        // 2. Round-trip export -> import (including comma in English name, Excel comma decimal & quotes, sentinel, portions)
+        let mut nuts = vec![-1.16955e-7; NUM_NUTRIENTS];
+        nuts[0] = 498.5;
+        nuts[1] = 84.25;
+        nuts[2] = 0.0;
+        let orig = FoodRecord {
+            code: "M111311".into(),
+            name: "Cow's milk liquid milk, min. 45% fat (dry matter)".into(),
+            synonyms: "Whole milk, fresh".into(),
+            nutrients: nuts,
+            default_portion_g: 200.0,
+            portions: vec![
+                PortionOption { label: "Cup".into(), grams: 240.0 },
+                PortionOption { label: "Portion 9".into(), grams: 50.0 },
+            ],
+            kitchen_waste: 5.5,
+            has_picture: false,
+        };
+        export_foods_txt(&txt_path, &[orig.clone()], &meta, &units, Some(&spr_path)).unwrap();
+
+        // Simulate Excel editing: wrap header/cells in quotes, comma decimal "498,500", negative nutrient "-3.0" -> sentinel, trailing blank lines
+        let exported = decode_cp1252(&fs::read(&txt_path).unwrap());
+        let mut lines: Vec<String> = exported.lines().map(ToString::to_string).collect();
+        lines[1] = lines[1].replacen("Code\tFoods\t", "\"Code\"\t\"Foods\"\t", 1);
+        let mut cols: Vec<String> = lines[3].split('\t').map(ToString::to_string).collect();
+        cols[1] = format!("\"{}\"", cols[1]);
+        cols[3] = "\"498,500\"".into();
+        cols[6] = "-3.5".into(); // Negative nutrient becomes sentinel -1.16955e-7
+        lines[3] = cols.join("\t");
+        lines.push(String::new());
+        lines.push("   \t\t".into());
+        fs::write(&txt_path, encode_cp1252(&format!("{}\r\n", lines.join("\r\n")))).unwrap();
+
+        let parsed = import_foods_txt(&txt_path, &units, Some(&meta)).unwrap();
+        assert_eq!(parsed.len(), 1);
+        let imp = &parsed[0];
+        assert_eq!(imp.code, "M111311");
+        assert_eq!(imp.name, "Cow's milk liquid milk, min. 45% fat (dry matter)");
+        assert_eq!(imp.synonyms, "Whole milk, fresh");
+        assert!((imp.nutrients[0] - 498.5).abs() < 1e-4);
+        assert!((imp.nutrients[1] - 84.25).abs() < 1e-4);
+        assert!((imp.nutrients[2] - 0.0).abs() < 1e-6);
+        assert!((imp.nutrients[3] - (-1.16955e-7)).abs() < 1e-10);
+        assert!((imp.nutrients[4] - (-1.16955e-7)).abs() < 1e-10);
+        assert!((imp.kitchen_waste - 5.5).abs() < 1e-4);
+        assert!((imp.default_portion_g - 200.0).abs() < 1e-4);
+        assert_eq!(imp.portions.len(), 2);
+        assert_eq!(imp.portions[0].label, "Cup");
+        assert!((imp.portions[0].grams - 240.0).abs() < 1e-4);
+        assert_eq!(imp.portions[1].label, "Portion 9");
+        assert!((imp.portions[1].grams - 50.0).abs() < 1e-4);
+
+        // 3. Header-only (0 valid foods) rejected with sp[275]
+        let hdr_only = format!("{}\r\n{}\r\n{}\r\n", lines[0], lines[1], lines[2]);
+        fs::write(&txt_path, encode_cp1252(&hdr_only)).unwrap();
+        assert!(import_foods_txt(&txt_path, &units, Some(&meta)).unwrap_err().contains("variable names"));
+
+        // 4. Mutated header column rejected with sp[275]
+        let bad_hdr = format!("{}\r\n{}\r\n{}\r\n{}\r\n", lines[0], lines[1].replace("Synonyms", "Alt"), lines[2], lines[3]);
+        fs::write(&txt_path, encode_cp1252(&bad_hdr)).unwrap();
+        assert!(import_foods_txt(&txt_path, &units, Some(&meta)).unwrap_err().contains("variable names"));
+
+        // 5. BLS REPLACE ALL save + reload keeps portions & doesn't touch rezepte.dat
+        let bls_path = dir.join("bls.dat");
+        save_bls(&bls_path, &units, &[orig.clone()]).unwrap();
+        save_bls(&bls_path, &units, &parsed).unwrap();
+        assert!(dir.join("bls.bak").exists());
+        let reloaded = parse_bls(&bls_path, &units).unwrap();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].name, orig.name);
+        assert_eq!(reloaded[0].synonyms, orig.synonyms);
+        assert_eq!(reloaded[0].portions.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

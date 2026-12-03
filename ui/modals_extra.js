@@ -3400,12 +3400,38 @@ export async function exportFoodsFile() {
   }
 }
 
-export async function importFoodsFile(onDbChanged) {
-  const p = await open({ filters: [{ name: "Text File", extensions: ["txt"] }] });
-  if (!p) return;
-  const n = await invoke("import_foods_txt_cmd", { path: p });
-  openMessageModal({ title: "Import foods from file", message: `Imported ${n} food records into active database.` });
-  onDbChanged?.();
+export function importFoodsFile(onDbChanged) {
+  openMessageModal({
+    title: "Confirm",
+    message: "Do you want to replace the current database with the foods from the file lebensmittel.txt?",
+    buttons: [
+      {
+        label: "Yes",
+        primary: true,
+        onClick: async () => {
+          document.body.style.cursor = "wait";
+          try {
+            await invoke("import_foods_txt_cmd");
+            await onDbChanged?.();
+            openMessageModal({
+              title: "Information",
+              message: "Foods have been imported from file lebensmittel.txt",
+            });
+          } catch (err) {
+            const msg = String(err ?? "");
+            const isInfo = msg === "File not found" || msg.includes("can not be imported");
+            openMessageModal({
+              title: isInfo ? "Information" : "Error",
+              message: msg,
+            });
+          } finally {
+            document.body.style.cursor = "";
+          }
+        },
+      },
+      { label: "No" },
+    ],
+  });
 }
 
 // B22. TBeschreibungen — Modification of nutrient description, headings and groups for energy values

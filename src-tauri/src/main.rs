@@ -926,18 +926,11 @@ fn import_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> 
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let src = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dir.join("lebensmittel.txt"));
-    let imported = import_foods_txt(&src)?;
+    let imported = import_foods_txt(&src, &st.units, Some(&st.meta))?;
     let count = imported.len();
-    for f in imported {
-        if let Some(&idx) = st.by_code.get(&f.code) {
-            st.foods[idx] = f;
-        } else {
-            let new_idx = st.foods.len();
-            st.by_code.insert(f.code.clone(), new_idx);
-            st.foods.push(f);
-        }
-    }
-    save_bls(&dir.join("bls.dat"), &st.units, &st.foods)?;
+    save_bls(&dir.join("bls.dat"), &st.units, &imported)?;
+    st.by_code = imported.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+    st.foods = imported;
     Ok(count)
 }
 
@@ -965,7 +958,7 @@ fn load_fta_foods_cmd(file_name: String, state: State<Mutex<AppState>>) -> Resul
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let path = dir.join(&file_name);
-    parse_bls(&path, &st.units).or_else(|_| import_foods_txt(&path))
+    parse_bls(&path, &st.units).or_else(|_| import_foods_txt(&path, &st.units, None))
 }
 
 #[tauri::command]
