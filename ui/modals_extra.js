@@ -3389,10 +3389,15 @@ export async function saveRecordAsRecipe(onDbChanged) {
 
 // Food > Save foods in a file / Import foods from file
 export async function exportFoodsFile() {
-  const p = await save({ filters: [{ name: "Text File", extensions: ["txt"] }], defaultPath: "lebensmittel.txt" });
-  if (!p) return;
-  const saved = await invoke("export_foods_txt_cmd", { path: p });
-  openMessageModal({ title: "Save foods in a file", message: `Exported food database to ${saved}` });
+  try {
+    await invoke("export_foods_txt_cmd");
+    openMessageModal({
+      title: "Information",
+      message: "Foods have been saved in the file lebensmittel.txt!",
+    });
+  } catch (err) {
+    openMessageModal({ title: "Error", message: String(err) });
+  }
 }
 
 export async function importFoodsFile(onDbChanged) {

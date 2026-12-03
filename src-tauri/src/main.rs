@@ -917,7 +917,7 @@ fn export_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> 
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     let target = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dir.join("lebensmittel.txt"));
-    export_foods_txt(&target, &st.foods, &st.meta)?;
+    export_foods_txt(&target, &st.foods, &st.meta, &st.units, Some(&dir.join("sprache.dat")))?;
     Ok(target.to_string_lossy().to_string())
 }
 

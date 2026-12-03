@@ -2252,8 +2252,22 @@ fn write_dat_with_backup(path: &Path, bytes: &[u8], label: &str) -> Result<(), S
     fs::write(path, bytes).map_err(|e| format!("Failed saving {label}: {e}"))
 }
 
+fn build_reverse_unit_map(units: &HashMap<u8, String>) -> HashMap<String, u8> {
+    units.iter().map(|(&k, v)| (v.trim().to_lowercase(), k)).collect()
+}
+
+fn resolve_portion_unit_code(rev_units: &HashMap<String, u8>, label: &str) -> Option<u8> {
+    let trimmed = label.trim();
+    rev_units.get(&trimmed.to_lowercase()).copied().or_else(|| {
+        trimmed
+            .strip_prefix("Portion ")
+            .and_then(|n| n.trim().parse::<u8>().ok())
+            .filter(|&c| c > 0)
+    })
+}
+
 pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) -> Result<(), String> {
-    let rev_units: HashMap<String, u8> = units.iter().map(|(&k, v)| (v.trim().to_lowercase(), k)).collect();
+    let rev_units = build_reverse_unit_map(units);
     let mut buf = Vec::with_capacity(foods.len() * BLS_RECORD_SIZE);
     for f in foods {
         let mut rec = [0_u8; BLS_RECORD_SIZE];
@@ -2272,13 +2286,7 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
                 if !opt.grams.is_finite() || opt.grams <= 0.0 {
                     return None;
                 }
-                let trimmed = opt.label.trim();
-                let uc = rev_units.get(&trimmed.to_lowercase()).copied().or_else(|| {
-                    trimmed
-                        .strip_prefix("Portion ")
-                        .and_then(|n| n.trim().parse::<u8>().ok())
-                        .filter(|&c| c > 0)
-                })?;
+                let uc = resolve_portion_unit_code(&rev_units, &opt.label)?;
                 Some((opt.grams, uc))
             })
             .take(8)
@@ -3656,35 +3664,122 @@ pub fn save_record_as_recipe_to_disk(
     Ok(rec_food)
 }
 
-pub fn export_foods_txt(path: &Path, foods: &[FoodRecord], meta: &[NutrientMeta]) -> Result<(), String> {
-    let mut out = String::from("Tabulated listing of all foods\r\n\r\n");
-    let nut_headers: Vec<String> = (0..NUM_NUTRIENTS)
-        .map(|k| {
-            if k == 0 {
-                "kJ".to_string()
-            } else {
-                meta.get(k).map(|m| m.short_name.clone()).unwrap_or_else(|| format!("N{k}"))
-            }
-        })
-        .collect();
-    out.push_str(&format!(
-        "Code\tFood\tStandard portion:\t{}\tKitchen waste\tSynonyms\r\n",
-        nut_headers.join("\t")
-    ));
-    for f in foods {
-        let n_str: Vec<String> = f.nutrients.iter().map(|v| if *v < 0.0 { String::new() } else { format!("{v}") }).collect();
-        let p_str: Vec<String> = f.portions.iter().map(|p| format!("{}\t{}", p.label, p.grams)).collect();
-        let p_suffix = if p_str.is_empty() { String::new() } else { format!("\t{}", p_str.join("\t")) };
-        out.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}{}\r\n",
-            f.code,
-            f.name,
-            f.default_portion_g,
-            n_str.join("\t"),
-            f.kitchen_waste,
-            p_suffix
-        ));
+fn parse_sprache_raw_units(sprache_path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read(sprache_path) else {
+        return Vec::new();
+    };
+    let text = decode_cp1252(&raw);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < NUM_NUTRIENTS * 5 {
+        return Vec::new();
     }
+    (0..NUM_NUTRIENTS).map(|k| lines[k * 5 + 2].to_string()).collect()
+}
+
+/// Native `FUN_004891a4(12, 3, val)`: fixed 3-decimal banker's rounding padded left with spaces to min width 13.
+fn format_native_12_3(val: f32) -> String {
+    let clean = if val.is_finite() && val != 0.0 { val } else { 0.0 };
+    let mut s = format!("{clean:.3}");
+    if s == "-0.000" {
+        s = "0.000".to_string();
+    }
+    if s.len() <= 12 {
+        format!("{s:>13}")
+    } else {
+        s
+    }
+}
+
+fn sanitize_tsv_cell(s: &str) -> String {
+    s.replace(['\t', '\r', '\n'], " ")
+}
+
+/// Native `TMain__Lebensmittelausgeben1Click` (`0x562320`): exports CP-1252 CRLF `lebensmittel.txt`
+/// with 3 header lines (title, column names with `Synonyms` & `Kitchen waste`/`Standard portion:`,
+/// raw `sprache.dat` units row starting with `kJ`) and fixed 245-column rows (including 8 `(grams, ucode)` slots).
+pub fn export_foods_txt(
+    path: &Path,
+    foods: &[FoodRecord],
+    meta: &[NutrientMeta],
+    units: &HashMap<u8, String>,
+    sprache_path: Option<&Path>,
+) -> Result<(), String> {
+    let raw_units = sprache_path.map(parse_sprache_raw_units).unwrap_or_default();
+    let rev_units = build_reverse_unit_map(units);
+    let mut out = String::with_capacity(foods.len() * 1024 + 4096);
+
+    // Line 1: sp[105]
+    out.push_str("Tabulated listing of all foods\r\n");
+
+    // Line 2: Code, Foods (sp[106]), Synonyms (sp[499]), 224 short_name, Kitchen waste (sp[158]), Standard portion: (sp[157])
+    out.push_str("Code\tFoods\tSynonyms\t");
+    for k in 0..NUM_NUTRIENTS {
+        if let Some(m) = meta.get(k) {
+            out.push_str(&sanitize_tsv_cell(&m.short_name));
+        }
+        out.push('\t');
+    }
+    out.push_str("Kitchen waste\tStandard portion:\r\n");
+
+    // Line 3: 3 blank cols + hardcoded 'kJ' + raw sprache.dat units[1..223]
+    out.push_str("\t\t\tkJ\t");
+    for k in 1..NUM_NUTRIENTS {
+        let u = raw_units
+            .get(k)
+            .map(String::as_str)
+            .unwrap_or_else(|| meta.get(k).map(|m| m.unit.as_str()).unwrap_or(""));
+        out.push_str(&sanitize_tsv_cell(u));
+        out.push('\t');
+    }
+    out.push_str("\r\n");
+
+    for f in foods {
+        out.push_str(&sanitize_tsv_cell(&f.code));
+        out.push('\t');
+        out.push_str(&sanitize_tsv_cell(&f.name));
+        out.push('\t');
+        out.push_str(&sanitize_tsv_cell(&f.synonyms));
+        out.push('\t');
+
+        for k in 0..NUM_NUTRIENTS {
+            let v = f.nutrients.get(k).copied().unwrap_or(-1.16955e-7);
+            if v.is_finite() && v >= 0.0 {
+                out.push_str(&format_native_12_3(v));
+            }
+            out.push('\t');
+        }
+
+        out.push_str(&format_native_12_3(if f.kitchen_waste.is_finite() { f.kitchen_waste } else { 0.0 }));
+        out.push('\t');
+        out.push_str(&format_native_12_3(if f.default_portion_g.is_finite() { f.default_portion_g } else { 0.0 }));
+        out.push('\t');
+
+        let mut slot_pairs = [(0.0_f32, 0_u8); 8];
+        for (idx, (grams, uc)) in f
+            .portions
+            .iter()
+            .filter_map(|opt| {
+                if !opt.grams.is_finite() || opt.grams <= 0.0 {
+                    return None;
+                }
+                let uc = resolve_portion_unit_code(&rev_units, &opt.label)?;
+                Some((opt.grams, uc))
+            })
+            .take(8)
+            .enumerate()
+        {
+            slot_pairs[idx] = (grams, uc);
+        }
+        for (pg, uc) in slot_pairs {
+            out.push_str(&format_native_12_3(pg));
+            out.push('\t');
+            out.push_str(&uc.to_string());
+            out.push('\t');
+        }
+        out.push_str("\r\n");
+    }
+
+    clear_readonly_attr(path);
     fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed exporting lebensmittel.txt: {e}"))
 }
 
@@ -5832,6 +5927,97 @@ mod tests {
         let single_gap = "100.00\t_014800\tExisting Recipe\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n\r\n100.00\t_023700\tOther\r\nZusammensetzung:\r\n100\tA100000\tItem A\t\r\n";
         let updated = update_rezepte_block_text(single_gap, "_014800", None);
         assert!(!updated.contains("_014800") && updated.contains("_023700"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_foods_txt_matches_native_layout_precision_and_raw_units() {
+        let dir = std::env::temp_dir().join("ns_m1_export_foods_txt_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut spr = String::new();
+        for k in 0..NUM_NUTRIENTS {
+            let (nm, sh, un) = match k {
+                0 => ("energy", "energy", "kJ"),
+                1 => ("water", "water", " g"),
+                9 => ("Vit. A", "Vit. A", "µg"),
+                _ => ("", "", ""),
+            };
+            spr.push_str(&format!("{nm}\r\n{sh}\r\n{un}\r\n\r\n0\r\n"));
+        }
+        spr.push_str("¥\r\nPiece\r\nCup\r\n¥\r\n");
+        let spr_path = dir.join("sprache.dat");
+        fs::write(&spr_path, encode_cp1252(&spr)).unwrap();
+        let (mut meta, units) = parse_sprache(&spr_path).unwrap();
+        meta[0].unit = "kcal".to_string(); // Verify Line 3 still writes raw "kJ" & raw " g" despite AppState kcal/trimmed meta.
+
+        let mut nuts = vec![-1.16955e-7; NUM_NUTRIENTS];
+        nuts[0] = 498.5;
+        nuts[1] = 0.0625; // IEEE binary exact 1/16 -> banker's rounding => 0.062
+        nuts[2] = 0.1875; // IEEE binary exact 3/16 -> banker's rounding => 0.188
+        nuts[3] = 0.0;
+        let foods = vec![FoodRecord {
+            code: "F100000".into(),
+            name: "Apple fresh".into(),
+            synonyms: "Malus".into(),
+            nutrients: nuts,
+            default_portion_g: 150.0,
+            portions: vec![
+                PortionOption { label: "Cup".into(), grams: 240.0 },
+                PortionOption { label: "Portion 1".into(), grams: 125.0 },
+            ],
+            kitchen_waste: 12.5,
+            has_picture: false,
+        }];
+
+        let out_path = dir.join("lebensmittel.txt");
+        fs::write(&out_path, b"old content").unwrap();
+        let mut perms = fs::metadata(&out_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&out_path, perms).unwrap();
+
+        export_foods_txt(&out_path, &foods, &meta, &units, Some(&spr_path)).unwrap();
+
+        let raw_bytes = fs::read(&out_path).unwrap();
+        let decoded = decode_cp1252(&raw_bytes);
+        assert!(decoded.contains("\r\n"));
+        let lines: Vec<&str> = decoded.split("\r\n").collect();
+        assert_eq!(lines[0], "Tabulated listing of all foods");
+
+        let hdr2: Vec<&str> = lines[1].split('\t').collect();
+        assert_eq!(hdr2[0], "Code");
+        assert_eq!(hdr2[1], "Foods");
+        assert_eq!(hdr2[2], "Synonyms");
+        assert_eq!(hdr2[3], "energy");
+        assert_eq!(hdr2[4], "water");
+        assert_eq!(hdr2[3 + NUM_NUTRIENTS], "Kitchen waste");
+        assert_eq!(hdr2[3 + NUM_NUTRIENTS + 1], "Standard portion:");
+
+        let hdr3: Vec<&str> = lines[2].split('\t').collect();
+        assert_eq!(&hdr3[0..5], &["", "", "", "kJ", " g"]);
+        assert_eq!(hdr3[3 + 9], "µg");
+
+        let row: Vec<&str> = lines[3].split('\t').collect();
+        assert_eq!(row[0], "F100000");
+        assert_eq!(row[1], "Apple fresh");
+        assert_eq!(row[2], "Malus");
+        assert_eq!(row[3], "      498.500");
+        assert_eq!(row[4], "        0.062");
+        assert_eq!(row[5], "        0.188");
+        assert_eq!(row[6], "        0.000");
+        assert_eq!(row[7], ""); // -1.16955e-7 sentinel omitted
+        assert_eq!(row[3 + NUM_NUTRIENTS], "       12.500");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 1], "      150.000");
+        // Portion slot 0 & 1 populated, slots 2..7 padded with 0.000 \t 0
+        assert_eq!(row[3 + NUM_NUTRIENTS + 2], "      240.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 3], "2");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 4], "      125.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 5], "1");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 6], "        0.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 7], "0");
+        assert_eq!(row.len(), 3 + NUM_NUTRIENTS + 2 + 16 + 1); // trailing \t
 
         let _ = fs::remove_dir_all(&dir);
     }
