@@ -1,4 +1,5 @@
 import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange, sanitizeDisplayIndices } from "./state.js";
+import { HELP_TOPICS } from "./help_topics.js";
 
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
@@ -17,11 +18,13 @@ export function closeModal() {
   if (!isModalOpen()) document.getElementById("grid-scroll")?.focus();
 }
 
-export function showModal({ title, width = "640px", footerAlign = "end", hideCloseX = false, bodyHtml, buttons = [], onMount, onClose }) {
+export function showModal({ title, width = "640px", footerAlign = "end", hideCloseX = false, bodyHtml, buttons = [], onMount, onClose, helpTopic = null, helpModal = false }) {
   const root = document.getElementById("modal-root");
   const bd = document.createElement("div");
   bd.className = "modal-backdrop";
   if (hideCloseX) bd.dataset.hideCloseX = "1";
+  if (helpTopic != null) bd.dataset.helpTopic = String(helpTopic);
+  if (helpModal) bd.dataset.helpModal = "1";
   bd.style.zIndex = String(300 + root.childElementCount * 10);
   const fCls = footerAlign === "center" ? " modal-footer-center" : footerAlign === "between" ? " modal-footer-between" : "";
   bd.innerHTML = `
@@ -1144,6 +1147,7 @@ export function openFoodSearchModal() {
   showModal({
     title: "Food search",
     width: "670px",
+    helpTopic: 14,
     footerAlign: "between",
     bodyHtml: `
       <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px">
@@ -1458,6 +1462,7 @@ export function openSortModal() {
   showModal({
     title: "Chart",
     width: "760px",
+    helpTopic: 9,
     bodyHtml: `
       <div class="modal-scroll chart-scroll-box" style="max-height:310px;min-height:220px;padding:8px" id="gn-plot"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
@@ -1721,6 +1726,7 @@ export async function openOptionsModal(onApply) {
   showModal({
     title: "Options",
     width: "540px",
+    helpTopic: 20,
     footerAlign: "between",
     bodyHtml: `
       <fieldset class="dlg-groupbox">
@@ -1859,6 +1865,7 @@ export function openChooseNutrientsModal(onApply) {
   showModal({
     title: "Nutrient selection",
     width: "580px",
+    helpTopic: 21,
     onClose: () => cleanupDrag(),
     bodyHtml: `
       <div style="font-size:12px">Please change with drag and drop the number and order of nutrients</div>
@@ -2320,6 +2327,7 @@ function openWeightDiagramModal(baseProfile, isGain) {
   showModal({
     title: "Chart",
     width: "700px",
+    helpTopic: 3,
     bodyHtml: `
       <div id="gg-svg-wrap"></div>
       <div class="dlg-split no-print" style="align-items:flex-start">
@@ -2541,6 +2549,7 @@ export function openEnergyModal(onApplyTarget) {
   showModal({
     title: "Energy requirement:",
     width: "800px",
+    helpTopic: 3,
     footerAlign: "between",
     onClose: () => onApplyTarget?.(),
     bodyHtml: `
@@ -3235,6 +3244,7 @@ export async function openRecommendationsModal(onSave) {
   showModal({
     title: "Reading and changing of recommendations",
     width: "960px",
+    helpTopic: 22,
     bodyHtml: `
       <div class="empf-toolbar">
         <div class="empf-left">
@@ -3718,34 +3728,13 @@ export async function openAdjustEnergyModal() {
   });
 }
 
-const HELP_TOPICS = [
-  { group: "General Help", title: "Entering food records and display functions", body: "Select a food row and press Enter in the Food column to open Food selection (matching substring, line number, or food code prefix). Enter weight in grams in the Amount column; press 'p' or double-click Amount for Selection of portions. Toggle TA / A% / FA / MA / NC on the right Display options box." },
-  { group: "General Help", title: "Description of the food database", body: "NutriSurvey uses BLS / local .fta food databases stored in the data directory. Recipes are prefixed with '_', deficit foods with 'D', and personal items with 'X' or 'Y'." },
-  { group: "General Help", title: "Interpretation of the results", body: "Total analysis sums nutrient intakes divided by Days and compares them to the active recommendation group (.rcd). Values without recommendations show '-' in A% mode." },
-  { group: "Help for the program functions", title: "Calculation of energy requirement", body: "Enter personal data and choose Kind of work (PAL) or enter 24h Optional data activities (Sitting auto-fills to 1440 min). Results show BMR, Activity expenditure, Total energy requirement, BMI, and Weight reduction / gain diagrams." },
-  { group: "Help for the program functions", title: "Printout of the current food record", body: "Ctrl+P opens the RTF Report Viewer containing the food record table and nutrient evaluation." },
-  { group: "Help for the program functions", title: "Analysis of several food records", body: "Compare or average multiple .epl files side-by-side or export as tab/RTF report." },
-  { group: "Help for the program functions", title: "Diagram", body: "Ctrl+G shows a bar chart of active nutrients as % of recommendation with a dashed 100% line." },
-  { group: "Help for the program functions", title: "Foods for deficit supply", body: "Ctrl+D lists recommended foods rich in nutrients currently below 100%." },
-  { group: "Help for the program functions", title: "Food group distribution", body: "Calculates percentage contribution across the 24 main food groups." },
-  { group: "Help for the program functions", title: "Sorting the food record for nutrient content", body: "Ranks foods within the current record (or against an external record) per selected nutrient." },
-  { group: "Help for the program functions", title: "Adjusting the energy of the current food record", body: "Scales all food amounts proportionally (rounded to integer grams) to match target energy." },
-  { group: "Help for the program functions", title: "Shopping list", body: "Generates a consolidated list of ingredients across one or more food records." },
-  { group: "Help for the program functions", title: "Diet history", body: "Hierarchical diet history interview loaded from interview.txt." },
-  { group: "Help for the program functions", title: "Food Frequency", body: "Edit FFQ structure (foodfreq.dat), print questionnaire RTF, or enter frequency codes directly in FFQ mode." },
-  { group: "Help for the program functions", title: "Search foods for nutrients", body: "Ctrl+F filters the food database by food group prefixes and up to 5 nutrient criteria (<, >, =, Density)." },
-  { group: "Help for the program functions", title: "Modify food database", body: "Inspect, edit, add, copy/paste, or delete records in the active standard database (bls)." },
-  { group: "Help for the program functions", title: "Include more foods from other databases", body: "Open additional .fta databases, mark foods, and transfer them into the standard database." },
-  { group: "Help for the program functions", title: "Change portion sizes", body: "Edit custom household measures and insert standard portion unit templates." },
-  { group: "Help for the program functions", title: "Add and change a recipe", body: "Create or edit recipes with cooking yield (%) and NE01..NE15 nutrient retention schemes." },
-  { group: "Help for the program functions", title: "Save foods in a file", body: "Export or import food items via tab-delimited text files." },
-  { group: "Help for the program functions", title: "Options", body: "Configure Word template, printout columns, energy units (kcal/kJ), and 12/30/58 macronutrient rules." },
-  { group: "Help for the program functions", title: "Choose nutrients", body: "F3 configures active nutrient columns and presets via drag-and-drop (Energy stays locked at index 1)." },
-  { group: "Help for the program functions", title: "Read and change recommendations", body: "Edit nutrient target tables across .rcd files or reset them from .org defaults." },
-  { group: "Help for the program functions", title: "Modification of nutrient description, headings and groups for energy values", body: "Edit sprache.dat labels across Nutrients, Headings, Activities, and Foods for deficit supply." },
-  { group: "Help for the program functions", title: "Import of data from a previous version of NutriSurvey", body: "Import foods/recipes, recommendation files, deficit lists, and FFQ templates from an older installation folder." },
-  { group: "Help for the program functions", title: "Individual anthropometric assessment", body: "Track child measurements and compute NCHS 1977 WAZ, HAZ, WHZ, BMI, % of median, percentiles, and growth curves." },
-];
+function normalizeExternalUrl(raw) {
+  const t = String(raw ?? "").trim();
+  if (!t) return "";
+  if (/^https?:\/\//i.test(t) || /^mailto:/i.test(t)) return t;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return `mailto:${t}`;
+  return `https://${t.replace(/^\/+/, "")}`;
+}
 
 export function openHelpModal(mode = "contents", initialTopic = 0) {
   if (mode === "info") {
@@ -3755,21 +3744,38 @@ export function openHelpModal(mode = "contents", initialTopic = 0) {
       hideCloseX: true,
       bodyHtml: `
         <div class="tintro-center">
-          <div style="font-size:18px;font-weight:700">NutriSurvey for Windows</div>
+          <div style="font-size:18px;font-weight:700">Nutrisurvey for Nutritionist</div>
           <div style="font-size:12px">Copyright (c) 2007 Dr. Juergen Erhardt</div>
-          <div style="font-size:12px;color:var(--muted)">SEAMEO-TROPMED RCCN-University of Indonesia</div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.4">SEAMEO-TROPMED RCCN-University of Indonesia,<br/>National Institute of Technology, Ibn Khaldun University Bogor</div>
           <div class="flex-row" style="justify-content:center;gap:28px;margin-top:6px;font-size:12px">
-            <span><b>E-Mail:</b> <a href="mailto:mail@nutrisurvey.de">mail@nutrisurvey.de</a></span>
-            <span><b>Internet:</b> <a href="http://www.nutrisurvey.de" target="_blank" rel="noreferrer">www.nutrisurvey.de</a></span>
+            <span><b>E-Mail:</b> <a href="mailto:mail@nutrisurvey.de" class="tintro-link" data-ext="mail@nutrisurvey.de">mail@nutrisurvey.de</a></span>
+            <span><b>Internet:</b> <a href="https://www.nutrisurvey.de" class="tintro-link" data-ext="www.nutrisurvey.de">www.nutrisurvey.de</a></span>
+          </div>
+          <div class="flex-row" style="justify-content:center;flex-wrap:wrap;gap:16px;margin-top:2px;font-size:12px">
+            <span><b>E-Mail:</b> <a href="mailto:adikafaza21@gmail.com" class="tintro-link" data-ext="adikafaza21@gmail.com">adikafaza21@gmail.com</a></span>
+            <span><b>Internet:</b> <a href="https://github.com/Adikafazaa" class="tintro-link" data-ext="https://github.com/Adikafazaa">https://github.com/Adikafazaa</a></span>
           </div>
           <div class="tintro-bevel"></div>
-          <div style="font-size:12px;font-weight:600">Only for non commercial use</div>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Best viewed with 800*600 and small fonts!</div>
-          <div style="font-size:11.5px;color:var(--muted)">Please visit the webpage for the newest version</div>
+          <div style="font-size:12px;font-weight:600">Non-Commercial Rust Rebuild</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Reverse-engineered &amp; rebuilt using Rust</div>
+          <div style="font-size:11.5px;color:var(--muted)">With full respect for the original NutriSurvey author</div>
           <button type="button" id="ti-ok" class="btn-primary" style="width:92px;margin:10px auto 0">OK</button>
         </div>`,
       onMount: (bd) => {
         bd.querySelector("#ti-ok").onclick = closeModal;
+        bd.querySelector(".tintro-center")?.addEventListener("click", async (e) => {
+          const link = e.target.closest?.("a[data-ext]");
+          if (!link) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const url = normalizeExternalUrl(link.dataset.ext || link.getAttribute("href"));
+          if (!url) return;
+          try {
+            await invoke("open_external_url_cmd", { url });
+          } catch (err) {
+            openMessageModal({ title: "Information", message: String(err) });
+          }
+        });
       },
     });
     return;
@@ -3778,42 +3784,104 @@ export function openHelpModal(mode = "contents", initialTopic = 0) {
   let cur = Math.max(0, Math.min(HELP_TOPICS.length - 1, initialTopic));
   showModal({
     title: "NutriSurvey Help",
-    width: "700px",
+    width: "760px",
+    helpModal: true,
     bodyHtml: `
-      <div class="dlg-split" style="align-items:stretch">
-        <div class="modal-scroll" id="hlp-toc" style="width:260px;flex-shrink:0;max-height:360px"></div>
-        <div style="flex:1;min-width:0;padding:10px 14px;border:1px solid var(--border);border-radius:6px;background:var(--card)">
-          <div id="hlp-grp" style="font-size:11px;color:var(--muted);margin-bottom:4px"></div>
-          <div id="hlp-title" style="font-size:14px;font-weight:700;margin-bottom:8px"></div>
-          <div id="hlp-body" style="font-size:12.5px;line-height:1.55"></div>
+      <div class="hlp-split">
+        <div class="hlp-left">
+          <input type="search" id="hlp-search" class="hlp-search" placeholder="Search help topics..." autocomplete="off" />
+          <div class="modal-scroll hlp-toc" id="hlp-toc"></div>
+        </div>
+        <div class="hlp-pane">
+          <div class="hlp-head">
+            <div id="hlp-grp" style="font-size:11px;color:var(--muted);margin-bottom:2px"></div>
+            <div id="hlp-title" style="font-size:14px;font-weight:700"></div>
+            <div id="hlp-doc-sub" class="hlp-doc-sub" style="display:none"></div>
+          </div>
+          <div id="hlp-body" class="modal-scroll hlp-body"></div>
         </div>
       </div>`,
     buttons: [{ label: "Close", primary: true, onClick: closeModal }],
     onMount: (bd) => {
       const tocEl = bd.querySelector("#hlp-toc");
-      const renderTopic = () => {
+      const searchEl = bd.querySelector("#hlp-search");
+      const grpEl = bd.querySelector("#hlp-grp");
+      const titleEl = bd.querySelector("#hlp-title");
+      const subEl = bd.querySelector("#hlp-doc-sub");
+      const bodyEl = bd.querySelector("#hlp-body");
+
+      const renderBody = (resetScroll) => {
+        const t = HELP_TOPICS[cur];
+        grpEl.textContent = t.group;
+        titleEl.textContent = t.title;
+        if (t.docHeading && t.docHeading !== t.title) {
+          subEl.textContent = t.docHeading;
+          subEl.style.display = "block";
+        } else {
+          subEl.textContent = "";
+          subEl.style.display = "none";
+        }
+        bodyEl.innerHTML = t.bodyHtml;
+        if (resetScroll) bodyEl.scrollTop = 0;
+      };
+
+      const renderToc = (scrollToSel) => {
+        const q = searchEl.value.trim().toLowerCase();
         tocEl.innerHTML = "";
         let lastGrp = "";
+        let matchCount = 0;
         HELP_TOPICS.forEach((t, idx) => {
+          if (q && !t.searchText.includes(q)) return;
+          matchCount++;
           if (t.group !== lastGrp) {
             lastGrp = t.group;
             const gh = document.createElement("div");
-            gh.style.cssText = "padding:5px 8px;font-size:11px;font-weight:700;color:var(--muted);background:var(--surface-header);border-bottom:1px solid var(--border)";
+            gh.className = "hlp-toc-grp";
             gh.textContent = lastGrp;
             tocEl.appendChild(gh);
           }
           const item = document.createElement("div");
           item.className = "cn-item" + (idx === cur ? " selected" : "");
+          item.dataset.idx = String(idx);
           item.innerHTML = `<span title="${esc(t.title)}">${esc(t.title)}</span>`;
-          item.onclick = () => { cur = idx; renderTopic(); };
+          item.onclick = () => {
+            const changed = cur !== idx;
+            cur = idx;
+            tocEl.querySelectorAll(".cn-item.selected").forEach((el) => el.classList.remove("selected"));
+            item.classList.add("selected");
+            renderBody(changed);
+          };
           tocEl.appendChild(item);
         });
-        const t = HELP_TOPICS[cur];
-        bd.querySelector("#hlp-grp").textContent = t.group;
-        bd.querySelector("#hlp-title").textContent = t.title;
-        bd.querySelector("#hlp-body").textContent = t.body;
+        if (!matchCount) {
+          const empty = document.createElement("div");
+          empty.className = "hlp-toc-empty";
+          empty.textContent = "No matching help topics.";
+          tocEl.appendChild(empty);
+        }
+        if (scrollToSel) {
+          requestAnimationFrame(() => tocEl.querySelector(".cn-item.selected")?.scrollIntoView({ block: "nearest" }));
+        }
       };
-      renderTopic();
+
+      searchEl.addEventListener("input", () => renderToc(true));
+      bodyEl.addEventListener("click", (ev) => {
+        const a = ev.target.closest?.("a");
+        if (!a) return;
+        ev.preventDefault();
+        const topicAttr = a.dataset?.topic;
+        if (topicAttr != null) {
+          const nextIdx = Number(topicAttr);
+          if (Number.isInteger(nextIdx) && nextIdx >= 0 && nextIdx < HELP_TOPICS.length) {
+            cur = nextIdx;
+            renderToc(true);
+            renderBody(true);
+          }
+        }
+      });
+
+      renderBody(true);
+      renderToc(true);
     },
   });
 }

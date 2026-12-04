@@ -651,6 +651,15 @@ window.addEventListener("keydown", (e) => {
     exitApp();
     return;
   }
+  if (e.key === "F1" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+    e.preventDefault();
+    const top = document.getElementById("modal-root")?.lastElementChild;
+    if (top?.dataset?.helpModal === "1") return;
+    const rawIdx = top?.dataset?.helpTopic;
+    const topicIdx = rawIdx != null && Number.isFinite(Number(rawIdx)) ? Number(rawIdx) : 0;
+    openHelpModal("contents", topicIdx);
+    return;
+  }
   if (e.key === "Escape") {
     closeMenus();
     if (isModalOpen()) {
@@ -713,7 +722,6 @@ window.addEventListener("keydown", (e) => {
   }
   if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
   if (e.key === "F3" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
-  if (e.key === "F1") { e.preventDefault(); openHelpModal("contents"); return; }
 
   handleGridKeydown(e);
 });

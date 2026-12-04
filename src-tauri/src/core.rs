@@ -5470,6 +5470,34 @@ pub fn parse_winebis_defaults(wb: &[u8]) -> WinebisDefaults {
     }
 }
 
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Invalid external URL length".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("External URL contains invalid whitespace or control characters".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("http://").or_else(|| lower.strip_prefix("https://")) {
+        if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') {
+            return Err("External URL must include a valid host".into());
+        }
+        return Ok(trimmed.to_string());
+    }
+    if let Some(addr) = lower.strip_prefix("mailto:") {
+        let Some((local, domain_part)) = addr.split_once('@') else {
+            return Err("Mailto URL must include an email address".into());
+        };
+        let domain = domain_part.split('?').next().unwrap_or(domain_part);
+        if local.is_empty() || domain.is_empty() || !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
+            return Err("Invalid email address in mailto URL".into());
+        }
+        return Ok(trimmed.to_string());
+    }
+    Err("Unsupported URL scheme; only http://, https://, and mailto: are allowed".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7490,5 +7518,18 @@ mod tests {
         assert!(c_wh.first().unwrap().x == 49.0 && c_wh.last().unwrap().x == 137.0);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validate_external_url_enforces_scheme_whitelist_and_safety() {
+        assert_eq!(validate_external_url("https://www.nutrisurvey.de").unwrap(), "https://www.nutrisurvey.de");
+        assert_eq!(validate_external_url("https://github.com/Adikafazaa").unwrap(), "https://github.com/Adikafazaa");
+        assert_eq!(validate_external_url("mailto:mail@nutrisurvey.de").unwrap(), "mailto:mail@nutrisurvey.de");
+        assert_eq!(validate_external_url("mailto:adikafaza21@gmail.com").unwrap(), "mailto:adikafaza21@gmail.com");
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_external_url("www.nutrisurvey.de").is_err());
+        assert!(validate_external_url("https://example.com & calc").is_err());
+        assert!(validate_external_url("mailto:invalid").is_err());
     }
 }

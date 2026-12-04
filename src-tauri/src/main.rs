@@ -21,7 +21,7 @@ use crate::core::{
     sanitize_display_indices, save_anthro_children, save_bls, save_changed_recipe_to_disk,
     save_deckung, save_rcd_file, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
-    write_lm_info_entry, AnthroChild,
+    validate_external_url, write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
     GridRow, GridRowKind, ImportPrevOpts, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
@@ -1535,6 +1535,57 @@ fn get_anthro_curves_cmd(
     Ok(compute_anthro_curve_series(&st.lms, who, &sex, &metric, use_nchs.unwrap_or(true)))
 }
 
+#[tauri::command]
+fn open_external_url_cmd(url: String) -> Result<(), String> {
+    let validated = validate_external_url(&url)?;
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let file: Vec<u16> = validated.encode_utf16().chain(std::iter::once(0)).collect();
+        let ret = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                5, // SW_SHOW
+            )
+        };
+        if ret <= 32 {
+            return Err(format!("Failed to open external URL (ShellExecuteW code {ret})"));
+        }
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&validated)
+            .spawn()
+            .map_err(|e| format!("Failed to open external URL: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&validated)
+            .spawn()
+            .map_err(|e| format!("Failed to open external URL: {e}"))?;
+        Ok(())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1608,7 +1659,8 @@ fn main() {
             load_anthro_children_cmd,
             save_anthro_children_cmd,
             compute_anthro_cmd,
-            get_anthro_curves_cmd
+            get_anthro_curves_cmd,
+            open_external_url_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

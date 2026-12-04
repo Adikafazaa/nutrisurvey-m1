@@ -73,6 +73,7 @@ export function openMultiAnalysisModal() {
   showModal({
     title: "Analysis of several food records",
     width: "693px",
+    helpTopic: 5,
     bodyHtml: `
       <div style="font-size:12px;margin-bottom:6px">Please choose files for analysis of several food records</div>
       <div class="dlg-split" style="align-items:flex-start">
@@ -421,6 +422,7 @@ function openMultiDiagramModal(res, avgRows, avgMacro) {
   showModal({
     title: "Chart",
     width: "660px",
+    helpTopic: 5,
     bodyHtml: chartHtml,
     buttons: [
       { label: "Clipboard", onClick: async (bd) => {
@@ -488,6 +490,7 @@ export function openShoppingListModal() {
   showModal({
     title: "Shopping list",
     width: "460px",
+    helpTopic: 11,
     bodyHtml: `
       <div style="font-size:12px;margin-bottom:6px">Please select the files for a shopping list</div>
       <div class="cn-list" id="sh-files" style="min-height:170px;max-height:200px"></div>
@@ -748,6 +751,7 @@ export async function openDietHistoryModal(onTransferPlan) {
   showModal({
     title: "Diet History",
     width: "800px",
+    helpTopic: 12,
     bodyHtml: `
       <div class="dlg-split" style="align-items:stretch">
         <div class="dlg-col" style="flex:1">
@@ -1261,6 +1265,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
   showModal({
     title: "Food",
     width: "960px",
+    helpTopic: 15,
     bodyHtml: `
       <div class="empf-toolbar" style="align-items:flex-start;gap:10px">
         <div class="field" style="flex:1;min-width:220px">
@@ -1797,6 +1802,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
             showModal({
               title: `LM_bild — ${f.code}`,
               width: "610px",
+              helpTopic: 15,
               bodyHtml: `<div style="text-align:center"><img src="${dataUrl}" alt="${esc(fname)}" style="max-width:100%;max-height:420px;border-radius:4px" /></div>`,
               buttons: [{ label: "OK", primary: true, onClick: closeModal }],
             });
@@ -1863,6 +1869,7 @@ export async function openIncludeFoodsModal(onDbChanged) {
   showModal({
     title: "Food database selection",
     width: "373px",
+    helpTopic: 16,
     footerAlign: "center",
     bodyHtml: `
       <div style="text-align:center;font-size:12px;line-height:1.45;margin-bottom:8px">
@@ -1986,6 +1993,7 @@ async function openTransferFtaModal(fileName, onDbChanged) {
   showModal({
     title: "Include more foods",
     width: "min(94vw, 980px)",
+    helpTopic: 16,
     bodyHtml: `
       <div class="empf-toolbar" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span style="font-size:12px">Please mark the foods for the transfer into the standard database</span>
@@ -2298,6 +2306,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
   showModal({
     title: "Portion sizes",
     width: "650px",
+    helpTopic: 17,
     bodyHtml: `
       <div class="dlg-split" style="align-items:flex-start">
         <div id="pg-stage" style="flex:1;min-width:0">
@@ -2853,6 +2862,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
   showModal({
     title: "Reading and changing of recipes",
     width: "890px",
+    helpTopic: 18,
     bodyHtml: `
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Please select a recipe and change it in the right spreadsheets</div>
       <div class="dlg-split" style="align-items:flex-start">
@@ -3495,6 +3505,7 @@ export function openDescriptionsModal(onDbChanged) {
   showModal({
     title: "Modification of nutrient description, headings and groups for energy values",
     width: "740px",
+    helpTopic: 23,
     footerAlign: "between",
     bodyHtml: `
       <div class="tab-bar" id="be-tabs">
@@ -3808,6 +3819,7 @@ export function openImportPreviousModal(onDbChanged) {
   showModal({
     title: "FKonvert",
     width: "551px",
+    helpTopic: 24,
     bodyHtml: `
       <div style="text-align:center;font-weight:600;font-size:12px;line-height:1.45;margin-bottom:10px">
         Please select the directory of the old NutriSurvey version<br/>
@@ -3957,6 +3969,7 @@ export async function openAnthroModal() {
   showModal({
     title: "Individual anthropometric assessment",
     width: "1040px",
+    helpTopic: 25,
     bodyHtml: `
       <div class="flex-row" style="justify-content:space-between;margin-bottom:6px">
         <div class="flex-row" style="gap:4px">
@@ -4507,6 +4520,7 @@ export async function openAnthroModal() {
         showModal({
           title: "Chart",
           width: "685px",
+          helpTopic: 25,
           bodyHtml: `
             <div id="ga-svg" class="chart-scroll-box" style="background:#ffffff"></div>
             <div class="flex-row no-print" style="justify-content:space-between;margin-top:8px">

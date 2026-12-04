@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `42` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `1.4.2_modify_food_database.md`, `1.4.3_include_more_foods_from_other_databases.md`, `1.4.4_change_portion_sizes.md`, `1.4.5_save_food_record_as_recipe.md`, `1.4.6_change_a_recipe.md`, `1.4.7_save_foods_in_a_file.md`, `1.4.8_import_foods_from_file.md`, `1.5.1_options.md`, `1.5.2_choose_nutrients_f3.md`, `1.5.3_read_and_change_recommendations.md`, `1.5.4_modification_of_nutrient_description_headings_groups.md`, `1.5.5_import_data_from_previous_version.md`, `1.5.6_individual_anthropometric_assessment.md`, `1.5.7_hidden_items_extras.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `44` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `1.4.2_modify_food_database.md`, `1.4.3_include_more_foods_from_other_databases.md`, `1.4.4_change_portion_sizes.md`, `1.4.5_save_food_record_as_recipe.md`, `1.4.6_change_a_recipe.md`, `1.4.7_save_foods_in_a_file.md`, `1.4.8_import_foods_from_file.md`, `1.5.1_options.md`, `1.5.2_choose_nutrients_f3.md`, `1.5.3_read_and_change_recommendations.md`, `1.5.4_modification_of_nutrient_description_headings_groups.md`, `1.5.5_import_data_from_previous_version.md`, `1.5.6_individual_anthropometric_assessment.md`, `1.5.7_hidden_items_extras.md`, `1.6.1_contents_f1.md`, `1.6.2_info.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0` (—)
-  - **`[PENDING]`:** `60` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `58` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -116,8 +116,8 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 ### 06. Menu Help (`06-menu-help/`) [3 Aktif]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `1.6.1` | Contents... (`F1`) | `06-menu-help/1.6.1_contents_f1.md` | `[PENDING]` | — |
-| `1.6.2` | Info | `06-menu-help/1.6.2_info.md` | `[PENDING]` | — |
+| `1.6.1` | Contents... (`F1`) | [1.6.1_contents_f1.md](06-menu-help/1.6.1_contents_f1.md) | `[DONE]` | Manual QA PASS (`1A, 2A, 3A`: In-App Viewer verbatim 26 `.htm` `help.chm`, Search, scroll `#hlp-body` & `scrollIntoView`, `F1` kontekstual global, rujuk silang `2.16`/`5.3.4`); 0 Zona Terlarang |
+| `1.6.2` | Info | [1.6.2_info.md](06-menu-help/1.6.2_info.md) | `[DONE]` | Manual QA PASS (`Intentional User Override`: teks kustom `Nutrisurvey for Nutritionist` / `Non-Commercial Rust Rebuild` + kredit Dr. Juergen Erhardt & afiliasi + 4 hyperlink eksternal `open_external_url_cmd` lintas-platform `ShellExecuteW`/`open`/`xdg-open` & rujuk silang `5.1.3`); 0 Zona Terlarang |
 | `1.6.3` | Hidden Items — Menu Help | `06-menu-help/1.6.3_hidden_items_help.md` | `[PENDING]` | Nutrition info, Drug interactions |
 
 ### 07. Icon Toolbar (`07-icon-toolbar/`) [15 Aktif + 2 FROZEN]
@@ -138,7 +138,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `2.13` | Food Search | `07-icon-toolbar/2.13_food_search.md` | `[PENDING]` | — |
 | `2.14` | Nutrient selection | `07-icon-toolbar/2.14_nutrient_selection.md` | `[PENDING]` | — |
 | `2.15` | Anthropometry child | `07-icon-toolbar/2.15_anthropometry_child.md` | `[PENDING]` | Rujuk silang: memanggil modal `1.5.6` (`[DONE]`); audit khusus entry point/ikon toolbar tetap menyusul |
-| `2.16` | Help | `07-icon-toolbar/2.16_help.md` | `[PENDING]` | — |
+| `2.16` | Help | `07-icon-toolbar/2.16_help.md` | `[PENDING]` | Rujuk silang: memanggil `openHelp("contents")` yang sudah `[DONE]` via `1.6.1`; audit khusus entry point/ikon toolbar menyusul |
 | `2.17` | Hidden Toolbar Icons | `07-icon-toolbar/2.17_hidden_toolbar_icons.md` | `[PENDING]` | Client DB (`SpeedButton2`), Anthro Survey (`SpeedButton4` teroklusi), Baseline Survey (`SpeedButton7`) — tetap diaudit terpisah dari `1.5.7` |
 
 ### 08. Sub-Header & Display Options (`08-subheader-display-options/`) [7 Aktif + 2 FROZEN]
@@ -169,7 +169,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | :--- | :--- | :--- | :--- | :--- |
 | `5.1.1` | NutriSurvey for Windows (`TMain`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.1_nutrisurvey_for_windows_tmain.md` | `[PENDING]` | **Worksheet Main (`Row/Column/Cells`) di dalam `5.1.1` = `[FROZEN — DO NOT TOUCH]`** |
 | `5.1.2` | `<nama file / Untitled> - Editor` (`TMainForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Membawahi `openRtfPreviewModal` & `Copy Text` fitur paten |
-| `5.1.3` | About (`TIntro`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.3_about_tintro.md` | `[PENDING]` | — |
+| `5.1.3` | About (`TIntro`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.3_about_tintro.md` | `[PENDING]` | Rujuk silang: konten kustom *Intentional User Override* & 4 hyperlink eksternal modal `Help > Info` sudah `[DONE]` via `1.6.2`; audit terpisah menyusul |
 | `5.1.4` | Inline Overlay: Recipe composition (`TMain.ListBox2`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.4_inline_overlay_recipe_composition_listbox2.md` | `[PENDING]` | — |
 
 #### 10.2 25 Modal Aktif (`5.2-modal-aktif/`) [24 Aktif + 1 FROZEN]
@@ -207,7 +207,7 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 | `5.3.1` | `TOpenDialog` / `TSaveDialog` (`*.epl`) | `.../5.3-dialog-sistem-dan-help/5.3.1_topendialog_tsavedialog_epl.md` | `[PENDING]` | — |
 | `5.3.2` | `InputBox` Dialogs | `.../5.3-dialog-sistem-dan-help/5.3.2_inputbox_dialogs.md` | `[PENDING]` | — |
 | `5.3.3` | `MessageDlg` | `.../5.3-dialog-sistem-dan-help/5.3.3_messagedlg.md` | `[PENDING]` | — |
-| `5.3.4` | HTML Help Viewer (`help.chm`) | `.../5.3-dialog-sistem-dan-help/5.3.4_html_help_viewer_chm.md` | `[PENDING]` | — |
+| `5.3.4` | HTML Help Viewer (`help.chm`) | `.../5.3-dialog-sistem-dan-help/5.3.4_html_help_viewer_chm.md` | `[PENDING]` | Rujuk silang: cakupan inti viewer 26 topik verbatim `help.chm` sudah `[DONE]` via `1.6.1`; verifikasi audit terpisah tetap menyusul |
 
 #### 10.4 16 Form Hidden / Legacy (`5.4-hidden-dan-legacy/`) [1 Aktif]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
