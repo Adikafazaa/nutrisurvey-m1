@@ -3193,22 +3193,53 @@ export async function openPrintoutModal(boxOnly = false) {
   await openRawRtf(rtf.join(""));
 }
 
-// 11. TEmpfehlungen (807x488 native top strip: FileListBox + Line(Cut/Copy/Paste) + 2x3 buttons), Deficit RTF, Food Groups RTF, Adjust Energy, TIntro/Help
+// 11. TEmpfehlungen (807x488 native top strip: FileListBox + Label1(clAqua) + Line(Cut/Copy/Paste) + 2x3 buttons + 2D sticky grid), Deficit RTF, Food Groups RTF, Adjust Energy, TIntro/Help
 let recRowClip = null;
 export async function openRecommendationsModal(onSave) {
   let editRecFile = state.recFile;
-  let groups = await invoke("get_recommendations_table", { recFile: editRecFile });
-  let selGroupIdx = Math.min(state.recGroupIndex, Math.max(0, groups.length - 1));
+  const loadedInit = await invoke("get_recommendations_table", { recFile: editRecFile });
+  const makeSlots = (list) => {
+    const count = Math.max(30, list.length);
+    return Array.from({ length: count }, (_, i) => {
+      const g = list[i];
+      const nutrients = Array.from({ length: 224 }, (__, ni) => {
+        const v = g?.nutrients?.[ni];
+        return Number.isFinite(v) && v >= 0 ? v : -1;
+      });
+      return { label: String(g?.label || ""), nutrients };
+    });
+  };
+  let slots = makeSlots(loadedInit);
+  let selGroupIdx = Math.min(state.recGroupIndex, Math.max(0, loadedInit.length - 1));
   let fixedGroupCol = false;
-  const colsIdx = state.displayIndices.filter((ni) => state.meta[ni]?.name?.trim());
+  let dirty = false;
+  const colsIdx = state.meta.filter((m) => m?.name?.trim()).map((m) => m.index);
   const rcdFiles = Object.keys(state.recFiles).sort();
+
+  const fmtRecVal = (raw, ni) => {
+    if (raw == null || !Number.isFinite(raw) || raw < 0) return "-";
+    const dec = ni === 0 ? 1 : (state.meta[ni]?.decimals ?? 1);
+    return f32RoundHalfEven(raw, dec);
+  };
+  const parseRecCell = (txt) => {
+    const s = String(txt ?? "").trim();
+    if (!s || s === "-") return -1;
+    const v = parseNativeFloat(s);
+    return Number.isFinite(v) && v >= 0 ? Math.fround(v) : -1;
+  };
+  const collectValidGroups = () => slots
+    .filter((s) => s.label.trim().length > 0)
+    .map((s) => ({ label: s.label.trim().slice(0, 60), nutrients: [...s.nutrients] }));
 
   showModal({
     title: "Reading and changing of recommendations",
-    width: "900px",
+    width: "960px",
     bodyHtml: `
       <div class="empf-toolbar">
-        <div class="empf-rcd-list" id="re-rcd-list"></div>
+        <div class="empf-left">
+          <div class="empf-rcd-list" id="re-rcd-list"></div>
+          <span class="empf-active-badge" id="re-active-label"> ${esc(editRecFile)} </span>
+        </div>
         <fieldset class="dlg-groupbox" style="flex-direction:row;align-items:center;padding:4px 8px">
           <legend>Line</legend>
           <button type="button" id="re-cut">Cut</button>
@@ -3223,15 +3254,64 @@ export async function openRecommendationsModal(onSave) {
           <button type="button" id="re-reset">Reset</button>
         </div>
       </div>
-      <div class="modal-scroll" style="max-height:58vh"><table class="modal-table"><thead><tr>
-        <th id="re-grp-th">Group (energy always in kJ)</th>
-        ${colsIdx.map((ni) => `<th class="num">${esc(state.meta[ni]?.short_name || "")} (${ni === 0 ? "kJ" : esc(state.meta[ni]?.unit || "")})</th>`).join("")}
-      </tr></thead><tbody id="rec-tb"></tbody></table></div>`,
+      <div class="re-scroll" id="re-scroll">
+        <table id="re-tbl">
+          <colgroup><col style="width:200px" />${colsIdx.map(() => `<col style="width:76px" />`).join("")}</colgroup>
+          <thead>
+            <tr>
+              <th title="group">group</th>
+              ${colsIdx.map((ni) => `<th class="num" title="${esc(state.meta[ni]?.name || "")}">${esc(state.meta[ni]?.short_name || state.meta[ni]?.name || "")}</th>`).join("")}
+            </tr>
+            <tr>
+              <th></th>
+              ${colsIdx.map((ni) => `<th class="num">${ni === 0 ? "kJ" : esc(state.meta[ni]?.unit || "")}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody id="rec-tb"></tbody>
+        </table>
+      </div>`,
     onMount: (bd) => {
       const tb = bd.querySelector("#rec-tb");
+      const tbl = bd.querySelector("#re-tbl");
+      const scrollEl = bd.querySelector("#re-scroll");
       const fixBtn = bd.querySelector("#re-fix");
-      const grpTh = bd.querySelector("#re-grp-th");
       const rcdList = bd.querySelector("#re-rcd-list");
+      const activeLbl = bd.querySelector("#re-active-label");
+
+      const setSelRow = (gi) => {
+        if (selGroupIdx === gi) return;
+        tb.children[selGroupIdx]?.classList.remove("selected");
+        selGroupIdx = gi;
+        tb.children[selGroupIdx]?.classList.add("selected");
+      };
+
+      const saveCurrentRecFile = async () => {
+        const nextGroups = collectValidGroups();
+        if (!nextGroups.length) {
+          openMessageModal({ title: "Save Error", message: "Cannot save an empty recommendation table." });
+          return null;
+        }
+        await invoke("save_recommendations_table", { recFile: editRecFile, groups: nextGroups });
+        state.recFiles[editRecFile] = nextGroups.map((g) => g.label);
+        dirty = false;
+        return nextGroups;
+      };
+
+      const applySwitchToFile = async (f) => {
+        editRecFile = f;
+        const loaded = await invoke("get_recommendations_table", { recFile: editRecFile });
+        slots = makeSlots(loaded);
+        selGroupIdx = 0;
+        dirty = false;
+        state.recFile = editRecFile;
+        state.recGroupIndex = 0;
+        state.userTouchedPrefs = true;
+        savePrefs();
+        activeLbl.textContent = ` ${editRecFile} `;
+        renderRcds();
+        renderRows();
+        onSave?.();
+      };
 
       const renderRcds = () => {
         rcdList.innerHTML = "";
@@ -3239,42 +3319,125 @@ export async function openRecommendationsModal(onSave) {
           const d = document.createElement("div");
           if (f === editRecFile) d.className = "selected";
           d.textContent = f;
-          d.onclick = async () => {
-            editRecFile = f;
-            groups = await invoke("get_recommendations_table", { recFile: editRecFile });
-            selGroupIdx = 0;
-            renderRcds();
-            render();
+          d.onclick = () => {
+            if (f === editRecFile) return;
+            openMessageModal({
+              title: "Confirm",
+              message: `Should the following file taken as recommendation? ${f}`,
+              buttons: [
+                {
+                  label: "Yes",
+                  primary: true,
+                  onClick: async () => {
+                    if (!dirty) {
+                      await applySwitchToFile(f);
+                      return;
+                    }
+                    openMessageModal({
+                      title: "Confirm",
+                      message: "Should changes be saved?",
+                      buttons: [
+                        {
+                          label: "Yes",
+                          primary: true,
+                          onClick: async () => {
+                            try {
+                              if (await saveCurrentRecFile()) await applySwitchToFile(f);
+                            } catch (err) {
+                              openMessageModal({ title: "Save Error", message: String(err) });
+                            }
+                          },
+                        },
+                        {
+                          label: "No",
+                          onClick: async () => { await applySwitchToFile(f); },
+                        },
+                      ],
+                    });
+                  },
+                },
+                { label: "No" },
+              ],
+            });
           };
           rcdList.appendChild(d);
         });
       };
 
-      const render = () => {
-        grpTh.classList.toggle("sticky-col", fixedGroupCol);
+      const focusCell = (r, c) => {
+        const nextInp = tb.children[r]?.children[c]?.querySelector("input");
+        if (!nextInp) return;
+        setSelRow(r);
+        nextInp.focus();
+        nextInp.select();
+        const td = nextInp.parentElement;
+        if (fixedGroupCol && c > 0 && td) {
+          const stickyLeftEdge = scrollEl.scrollLeft + 200;
+          if (td.offsetLeft < stickyLeftEdge) {
+            scrollEl.scrollLeft = Math.max(0, td.offsetLeft - 200);
+          }
+        }
+        td?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      };
+
+      const renderRows = () => {
         tb.innerHTML = "";
-        groups.forEach((g, gi) => {
+        slots.forEach((g, gi) => {
           const tr = document.createElement("tr");
           if (gi === selGroupIdx) tr.classList.add("selected");
+          tr.onclick = () => setSelRow(gi);
+
           const tdLabel = document.createElement("td");
-          tdLabel.textContent = g.label;
-          if (fixedGroupCol) tdLabel.className = "sticky-col";
-          tr.onclick = () => { selGroupIdx = gi; render(); };
+          const inpLbl = document.createElement("input");
+          inpLbl.type = "text";
+          inpLbl.maxLength = 60;
+          inpLbl.value = g.label;
+          inpLbl.onfocus = () => setSelRow(gi);
+          inpLbl.oninput = () => {
+            slots[gi].label = inpLbl.value;
+            dirty = true;
+          };
+          inpLbl.onkeydown = (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              slots[gi].label = inpLbl.value;
+              focusCell(gi, colsIdx.length > 0 ? 1 : 0);
+            }
+          };
+          tdLabel.appendChild(inpLbl);
           tr.appendChild(tdLabel);
-          colsIdx.forEach((ni) => {
+
+          colsIdx.forEach((ni, ci) => {
             const td = document.createElement("td");
             td.className = "num";
-            const raw = g.nutrients[ni];
             const inp = document.createElement("input");
-            inp.type = "number";
-            inp.step = "0.1";
-            inp.style.width = "68px";
-            inp.style.textAlign = "right";
-            inp.value = raw >= 0 ? raw.toFixed(1) : "";
-            inp.onfocus = () => { selGroupIdx = gi; };
-            inp.onchange = () => {
-              const v = parseNativeFloat(inp.value);
-              g.nutrients[ni] = Number.isNaN(v) ? -1 : v;
+            inp.type = "text";
+            inp.inputMode = "decimal";
+            inp.value = fmtRecVal(g.nutrients[ni], ni);
+            const commitNum = () => {
+              const parsed = parseRecCell(inp.value);
+              if (parsed !== slots[gi].nutrients[ni]) {
+                slots[gi].nutrients[ni] = parsed;
+                dirty = true;
+              }
+              inp.value = fmtRecVal(parsed, ni);
+            };
+            inp.onfocus = () => setSelRow(gi);
+            inp.oninput = () => {
+              slots[gi].nutrients[ni] = parseRecCell(inp.value);
+              dirty = true;
+            };
+            inp.onchange = commitNum;
+            inp.onkeydown = (e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                commitNum();
+                if (ci + 1 < colsIdx.length) focusCell(gi, ci + 2);
+                else if (gi + 1 < slots.length) focusCell(gi + 1, colsIdx.length > 0 ? 1 : 0);
+                else focusCell(0, colsIdx.length > 0 ? 1 : 0);
+              }
             };
             td.appendChild(inp);
             tr.appendChild(td);
@@ -3284,48 +3447,102 @@ export async function openRecommendationsModal(onSave) {
       };
 
       bd.querySelector("#re-cut").onclick = () => {
-        if (!groups[selGroupIdx]) return;
-        recRowClip = [...groups[selGroupIdx].nutrients];
-        groups[selGroupIdx].nutrients = groups[selGroupIdx].nutrients.map(() => -1);
-        render();
+        if (!slots[selGroupIdx]) return;
+        recRowClip = { label: slots[selGroupIdx].label, nutrients: [...slots[selGroupIdx].nutrients] };
+        slots.splice(selGroupIdx, 1);
+        slots.push({ label: "", nutrients: Array(224).fill(-1) });
+        dirty = true;
+        renderRows();
       };
       bd.querySelector("#re-copy").onclick = () => {
-        if (groups[selGroupIdx]) recRowClip = [...groups[selGroupIdx].nutrients];
+        if (slots[selGroupIdx]) {
+          recRowClip = { label: slots[selGroupIdx].label, nutrients: [...slots[selGroupIdx].nutrients] };
+        }
       };
       bd.querySelector("#re-paste").onclick = () => {
-        if (recRowClip && groups[selGroupIdx]) { groups[selGroupIdx].nutrients = [...recRowClip]; render(); }
+        if (!recRowClip || !slots[selGroupIdx]) return;
+        const limit = slots.length;
+        slots.splice(selGroupIdx, 0, { label: recRowClip.label, nutrients: [...recRowClip.nutrients] });
+        slots.length = limit;
+        dirty = true;
+        renderRows();
       };
-      fixBtn.onclick = () => { fixedGroupCol = !fixedGroupCol; fixBtn.textContent = fixedGroupCol ? "Unfix" : "Fix"; render(); };
+      fixBtn.onclick = () => {
+        fixedGroupCol = !fixedGroupCol;
+        fixBtn.textContent = fixedGroupCol ? "Unfix" : "Fix";
+        tbl.classList.toggle("re-fixed", fixedGroupCol);
+      };
       bd.querySelector("#re-reset").onclick = () => {
         openMessageModal({
           title: "Confirm",
-          message: "All changes since installation will be lost!",
+          message: "Do you want to get back the original settings?",
           buttons: [
-            { label: "Cancel" },
-            { label: "OK", primary: true, onClick: async () => {
-              groups = await invoke("reset_recommendations_table", { recFile: editRecFile });
-              render();
-            }},
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                try {
+                  const restored = await invoke("reset_recommendations_table", { recFile: editRecFile });
+                  slots = makeSlots(restored);
+                  state.recFiles[editRecFile] = restored.map((g) => g.label);
+                  selGroupIdx = Math.min(selGroupIdx, Math.max(0, restored.length - 1));
+                  dirty = false;
+                  renderRows();
+                  if (editRecFile === state.recFile) onSave?.();
+                } catch (err) {
+                  openMessageModal({ title: "Reset", message: String(err) });
+                }
+              },
+            },
+            { label: "No" },
           ],
         });
       };
       bd.querySelector("#re-help").onclick = () => openHelpModal("contents", 22);
       bd.querySelector("#re-cancel").onclick = closeModal;
-      bd.querySelector("#re-ok").onclick = async () => {
-        try {
-          await invoke("save_recommendations_table", { recFile: editRecFile, groups });
-          state.recFile = editRecFile;
-          state.recGroupIndex = Math.min(selGroupIdx, Math.max(0, groups.length - 1));
-          state.userTouchedPrefs = true;
-          savePrefs();
+      bd.querySelector("#re-ok").onclick = () => {
+        if (!dirty) {
+          const validCount = collectValidGroups().length;
+          if (validCount > 0) {
+            state.recGroupIndex = Math.min(selGroupIdx, validCount - 1);
+            state.userTouchedPrefs = true;
+            savePrefs();
+          }
           closeModal();
           onSave?.();
-        } catch (err) {
-          openMessageModal({ title: "Save Error", message: String(err) });
+          return;
         }
+        openMessageModal({
+          title: "Confirm",
+          message: "Should changes be saved?",
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                try {
+                  const saved = await saveCurrentRecFile();
+                  if (!saved) return;
+                  state.recFile = editRecFile;
+                  state.recGroupIndex = Math.min(selGroupIdx, Math.max(0, saved.length - 1));
+                  state.userTouchedPrefs = true;
+                  savePrefs();
+                  closeModal();
+                  onSave?.();
+                } catch (err) {
+                  openMessageModal({ title: "Save Error", message: String(err) });
+                }
+              },
+            },
+            {
+              label: "No",
+              onClick: () => closeModal(),
+            },
+          ],
+        });
       };
       renderRcds();
-      render();
+      renderRows();
     },
   });
 }

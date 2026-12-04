@@ -2223,6 +2223,18 @@ pub fn compute_nutrient_sorting(
     entries.into_iter().map(|(bar, _)| bar).collect()
 }
 
+fn validate_rcd_filename(rec_file: &str) -> Result<(), String> {
+    let p = Path::new(rec_file);
+    let ok = !rec_file.is_empty()
+        && p.file_name().and_then(|s| s.to_str()) == Some(rec_file)
+        && p.components().count() == 1
+        && rec_file.to_ascii_lowercase().ends_with(".rcd");
+    if !ok {
+        return Err(format!("Invalid recommendation filename: {rec_file}"));
+    }
+    Ok(())
+}
+
 pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
     let mut buf = Vec::with_capacity(groups.len() * RCD_RECORD_SIZE);
     for g in groups {
@@ -2232,12 +2244,41 @@ pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
         rec[0] = n as u8;
         rec[1..1 + n].copy_from_slice(&encoded[..n]);
         for k in 0..NUM_NUTRIENTS {
-            let v = *g.nutrients.get(k).unwrap_or(&-1.0);
+            let raw = *g.nutrients.get(k).unwrap_or(&-1.0);
+            let v = if raw.is_finite() && raw >= 0.0 { raw } else { -1.0 };
             rec[0x03D + k * 4..0x041 + k * 4].copy_from_slice(&v.to_le_bytes());
         }
         buf.extend_from_slice(&rec);
     }
+    clear_readonly_attr(path);
     fs::write(path, buf).map_err(|e| format!("Failed saving {}: {e}", path.display()))
+}
+
+pub fn save_rcd_file(dir: &Path, rec_file: &str, groups: &[RecGroup]) -> Result<(), String> {
+    validate_rcd_filename(rec_file)?;
+    save_rcd(&dir.join(rec_file), groups)
+}
+
+/// Restores `rec_file` from `<stem>.org` (Native `Button2Click`) or compat `{rec_file}.org`.
+pub fn reset_rcd_from_org(dir: &Path, rec_file: &str) -> Result<Vec<RecGroup>, String> {
+    validate_rcd_filename(rec_file)?;
+    let dst = dir.join(rec_file);
+    let primary_org = dst.with_extension("org");
+    let compat_org = dir.join(format!("{rec_file}.org"));
+    let src = if primary_org.exists() {
+        primary_org
+    } else if compat_org.exists() {
+        compat_org
+    } else {
+        let expected = primary_org
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("original.org");
+        return Err(format!("Original file {expected} could not be found!"));
+    };
+    let groups = parse_rcd(&src)?;
+    save_rcd(&dst, &groups)?;
+    Ok(groups)
 }
 
 fn write_short_str(dst: &mut [u8], max_len: usize, text: &str) {
@@ -6499,5 +6540,60 @@ mod tests {
         );
         let row_indices: Vec<usize> = plan.rows.iter().map(|r| r.index).collect();
         assert_eq!(row_indices, vec![0, 2]);
+    }
+
+    #[test]
+    fn rcd_save_clears_readonly_and_reset_reads_stem_org_or_errors() {
+        let dir = std::env::temp_dir().join("nutrisurvey_rcd_153_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut orig_vals = vec![-1.0_f32; NUM_NUTRIENTS];
+        orig_vals[0] = 7950.0;
+        orig_vals[37] = 1.25;
+        let orig = vec![RecGroup {
+            label: "Women 19-24 years".into(),
+            nutrients: orig_vals,
+        }];
+        let mut mod_vals = vec![f32::NAN; NUM_NUTRIENTS];
+        mod_vals[0] = 9000.0;
+        mod_vals[2] = -5.0;
+        let modified = vec![RecGroup {
+            label: "A".repeat(70),
+            nutrients: mod_vals,
+        }];
+
+        let rcd_path = dir.join("dge2000.rcd");
+        save_rcd(&rcd_path, &modified).unwrap();
+        let mut perms = fs::metadata(&rcd_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&rcd_path, perms).unwrap();
+
+        // save_rcd_file clears ReadOnly, truncates label <= 60, normalizes negative/NaN -> -1.0
+        save_rcd_file(&dir, "dge2000.rcd", &modified).unwrap();
+        let reloaded = parse_rcd(&rcd_path).unwrap();
+        assert_eq!(reloaded[0].label.len(), 60);
+        assert_eq!(reloaded[0].nutrients[2], -1.0);
+        assert_eq!(reloaded[0].nutrients[3], -1.0);
+
+        // Missing .org returns explicit error without touching modified file
+        let err = reset_rcd_from_org(&dir, "dge2000.rcd").unwrap_err();
+        assert_eq!(err, "Original file dge2000.org could not be found!");
+
+        // Primary <stem>.org restores & overwrites ReadOnly target
+        save_rcd(&dir.join("dge2000.org"), &orig).unwrap();
+        let mut ro = fs::metadata(&rcd_path).unwrap().permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(&rcd_path, ro).unwrap();
+        let restored = reset_rcd_from_org(&dir, "dge2000.rcd").unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].label, "Women 19-24 years");
+        assert!((restored[0].nutrients[37] - 1.25).abs() < 1e-6);
+        assert_eq!(parse_rcd(&rcd_path).unwrap()[0].label, "Women 19-24 years");
+
+        // Rejects path traversal
+        assert!(reset_rcd_from_org(&dir, "../dge2000.rcd").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

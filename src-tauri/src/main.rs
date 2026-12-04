@@ -16,8 +16,9 @@ use crate::core::{
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, parse_winebis_defaults,
     prune_rezepte_against_foods,
-    read_lm_info_entry, recalculate_all_recipes_to_disk, rows_to_diet_items, sanitize_display_indices,
-    save_anthro_children, save_bls, save_changed_recipe_to_disk, save_rcd, save_record_as_recipe_to_disk, save_sprache_full,
+    read_lm_info_entry, recalculate_all_recipes_to_disk, reset_rcd_from_org, rows_to_diet_items,
+    sanitize_display_indices, save_anthro_children, save_bls, save_changed_recipe_to_disk,
+    save_rcd_file, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
@@ -846,7 +847,7 @@ fn save_recommendations_table(
 ) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    save_rcd(&dir.join(&rec_file), &groups)?;
+    save_rcd_file(&dir, &rec_file, &groups)?;
     st.rec_files.insert(rec_file, groups);
     Ok(())
 }
@@ -858,9 +859,7 @@ fn reset_recommendations_table(
 ) -> Result<Vec<RecGroup>, String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let org = dir.join(format!("{rec_file}.org"));
-    let src = if org.exists() { org } else { dir.join(&rec_file) };
-    let groups = parse_rcd(&src)?;
+    let groups = reset_rcd_from_org(&dir, &rec_file)?;
     st.rec_files.insert(rec_file, groups.clone());
     Ok(groups)
 }

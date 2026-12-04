@@ -1206,18 +1206,135 @@ body.cn-dragging, body.cn-dragging * { cursor: grabbing !important; user-select:
 }
 
 .empf-toolbar { display: flex; align-items: flex-start; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+.empf-left { display: flex; align-items: center; gap: 8px; }
+.empf-active-badge {
+  background-color: #00ffff;
+  color: #000000;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .empf-rcd-list {
   width: 118px;
   height: 60px;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 5px;
-  background: var(--card);
+  background-color: var(--lf-sticky-bg);
 }
 .empf-rcd-list div { padding: 2px 6px; font-size: 11.5px; cursor: pointer; }
-.empf-rcd-list div:hover { background: var(--selection-bg); }
-.empf-rcd-list div.selected { background: var(--accent-soft); font-weight: 600; }
+.empf-rcd-list div:hover { background-color: var(--lf-sticky-hover-bg); }
+.empf-rcd-list div.selected { background-color: var(--lf-sticky-sel-bg); font-weight: 600; }
 .empf-btns-grid { display: grid; grid-template-columns: repeat(3, 84px); gap: 5px; }
+/* 1.5.3 Read and change recommendations (#re-tbl) — isolated solid-HEX 2D sticky layers (40 > 30 > 20 > 1) */
+.re-scroll {
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 58vh;
+  background-color: var(--lf-sticky-bg);
+}
+#re-tbl {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  box-sizing: border-box;
+  width: max-content;
+  font-size: 11.5px;
+  background-color: var(--lf-sticky-bg);
+}
+#re-tbl th, #re-tbl td {
+  box-sizing: border-box;
+  padding: 0 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+#re-tbl th.num, #re-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+#re-tbl thead tr:nth-child(1) th {
+  position: sticky;
+  top: 0px;
+  height: 24px;
+  max-height: 24px;
+  line-height: 23px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+  font-weight: 600;
+}
+#re-tbl thead tr:nth-child(2) th {
+  position: sticky;
+  top: 24px;
+  height: 22px;
+  max-height: 22px;
+  line-height: 21px;
+  background-color: var(--lf-sticky-hdr-bg);
+  z-index: 30;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border-strong);
+}
+#re-tbl.re-fixed thead tr:nth-child(1) th:first-child,
+#re-tbl.re-fixed thead tr:nth-child(2) th:first-child {
+  position: sticky;
+  left: 0px;
+  z-index: 40;
+  background-color: var(--lf-sticky-hdr-bg);
+  border-right: 2px solid var(--border-strong);
+}
+#re-tbl tbody td {
+  position: relative;
+  z-index: 1;
+  height: 25px;
+  max-height: 25px;
+  padding: 1px 2px;
+  background-color: var(--lf-sticky-bg);
+}
+#re-tbl.re-fixed tbody td:first-child {
+  position: sticky;
+  left: 0px;
+  z-index: 20;
+  background-color: var(--lf-sticky-bg);
+  border-right: 2px solid var(--border-strong);
+}
+#re-tbl tbody tr:hover td,
+#re-tbl tbody tr:hover td input,
+#re-tbl.re-fixed tbody tr:hover td:first-child,
+#re-tbl.re-fixed tbody tr:hover td:first-child input { background-color: var(--lf-sticky-hover-bg); }
+#re-tbl tbody tr.selected td,
+#re-tbl tbody tr.selected td input,
+#re-tbl.re-fixed tbody tr.selected td:first-child,
+#re-tbl.re-fixed tbody tr.selected td:first-child input { background-color: var(--lf-sticky-sel-bg); }
+#re-tbl tbody tr.selected:hover td,
+#re-tbl tbody tr.selected:hover td input,
+#re-tbl.re-fixed tbody tr.selected:hover td:first-child,
+#re-tbl.re-fixed tbody tr.selected:hover td:first-child input { background-color: var(--lf-sticky-sel-hover-bg); }
+#re-tbl td input {
+  width: 100%;
+  height: 22px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 2px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text);
+  background-color: var(--lf-sticky-bg);
+  outline: none;
+}
+#re-tbl td.num input { text-align: right; font-variant-numeric: tabular-nums; }
+#re-tbl td:first-child input { text-align: left; font-weight: 500; }
+#re-tbl tbody tr td input:focus {
+  background-color: var(--lf-sticky-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .op-dot-list {
   height: 54px;
   overflow: auto;
