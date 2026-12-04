@@ -14,6 +14,7 @@ import {
   insertLineAtActiveRow,
   deleteSelectedContents,
   roundHalfEven,
+  sanitizeDisplayIndices,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
 import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
@@ -67,13 +68,22 @@ async function loadFolder(dir) {
   state.nutrientStats = info.nutrientStats || [];
   state.groups = info.groups;
   state.recFiles = info.recFiles;
-  state.defaultPresets = (info.presets || []).map((p) => ({ name: p.name, indices: [...p.indices] }));
+  state.defaultPresets = (info.presets || []).map((p) => ({ name: p.name, indices: sanitizeDisplayIndices(p.indices) }));
+  const iniPresets = !state.userTouchedPrefs && Array.isArray(info.defaultPresets) && info.defaultPresets.length
+    ? info.defaultPresets
+    : null;
   state.presets = (info.presets || []).map((p, i) => {
+    if (iniPresets?.[i]) {
+      return { name: iniPresets[i].name || p.name, indices: sanitizeDisplayIndices(iniPresets[i].indices) };
+    }
     const saved = state.savedPresets?.[i];
     return saved && Array.isArray(saved.indices) && saved.indices.length
-      ? { name: saved.name || p.name, indices: [...saved.indices] }
-      : { name: p.name, indices: [...p.indices] };
+      ? { name: saved.name || p.name, indices: sanitizeDisplayIndices(saved.indices) }
+      : { name: p.name, indices: sanitizeDisplayIndices(p.indices) };
   });
+  state.displayIndices = !state.userTouchedPrefs && Array.isArray(info.defaultDisplayIndices) && info.defaultDisplayIndices.length
+    ? sanitizeDisplayIndices(info.defaultDisplayIndices)
+    : sanitizeDisplayIndices(state.displayIndices);
   if (info.headings?.length) state.headings = info.headings;
   state.activities = info.activities || [];
   state.portionUnits = info.portionUnits || [];
@@ -700,7 +710,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
-  if (e.key === "F3") { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
+  if (e.key === "F3" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
   if (e.key === "F1") { e.preventDefault(); openHelpModal("contents"); return; }
 
   handleGridKeydown(e);

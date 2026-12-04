@@ -146,13 +146,16 @@ export function loadPrefs() {
     if (typeof p.userTouchedPrefs === "boolean") state.userTouchedPrefs = p.userTouchedPrefs;
     if (typeof p.showPortionCol === "boolean") state.showPortionCol = p.showPortionCol;
     if (Array.isArray(p.displayIndices) && p.displayIndices.length) {
-      const uniq = [];
-      for (const x of p.displayIndices) if (Number.isInteger(x) && !uniq.includes(x)) uniq.push(x);
-      state.displayIndices = uniq.includes(0) ? [0, ...uniq.filter((x) => x !== 0)] : [0, ...uniq];
+      state.displayIndices = sanitizeDisplayIndices(p.displayIndices, []);
     }
     if (Array.isArray(p.presets) && p.presets.length) {
-      state.savedPresets = p.presets;
-      if (!state.presets.length) state.presets = p.presets.map((x) => ({ name: x.name, indices: [...(x.indices || [])] }));
+      state.savedPresets = p.presets.map((x) => ({
+        name: String(x?.name || ""),
+        indices: sanitizeDisplayIndices(x?.indices, []),
+      }));
+      if (!state.presets.length) {
+        state.presets = state.savedPresets.map((x) => ({ name: x.name, indices: [...x.indices] }));
+      }
     }
     if (Array.isArray(p.printNutrientIndices) && p.printNutrientIndices.length === 2) {
       state.printNutrientIndices = p.printNutrientIndices;
@@ -173,6 +176,17 @@ export function loadPrefs() {
       }
     }
   } catch {}
+}
+
+export function sanitizeDisplayIndices(indices, meta = state.meta) {
+  const hasMeta = Array.isArray(meta) && meta.length > 0;
+  const out = [0];
+  for (const x of indices || []) {
+    if (!Number.isInteger(x) || x <= 0 || x >= 224) continue;
+    if (hasMeta && !meta[x]?.name?.trim()) continue;
+    if (!out.includes(x)) out.push(x);
+  }
+  return out;
 }
 
 export function savePrefs() {

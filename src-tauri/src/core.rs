@@ -425,6 +425,23 @@ pub fn nutrient_presets() -> Vec<(&'static str, Vec<usize>)> {
     ]
 }
 
+/// Filters `indices` to non-empty named nutrient slots with `0` (Energy) locked first.
+pub fn sanitize_display_indices(indices: &[usize], meta: &[NutrientMeta]) -> Vec<usize> {
+    let mut out = vec![0];
+    for &idx in indices {
+        if idx != 0
+            && meta
+                .get(idx)
+                .map(|m| !m.name.trim().is_empty())
+                .unwrap_or(false)
+            && !out.contains(&idx)
+        {
+            out.push(idx);
+        }
+    }
+    out
+}
+
 fn build_plan_analysis(
     totals: &[f32],
     meta: &[NutrientMeta],
@@ -454,7 +471,11 @@ fn build_plan_analysis(
 
     let rows = indices
         .iter()
-        .filter_map(|&idx| meta.get(idx).map(|m| (idx, m)))
+        .filter_map(|&idx| {
+            meta.get(idx)
+                .filter(|m| !m.name.trim().is_empty())
+                .map(|m| (idx, m))
+        })
         .map(|(idx, m)| {
             let amount = totals[idx];
             let rec = if rec_vals[idx] >= 0.0 {
@@ -4712,6 +4733,8 @@ pub struct WinebisDefaults {
     pub print_with_diagram: Option<bool>,
     pub printout_template: Option<String>,
     pub print_indices: Option<[i32; 2]>,
+    pub default_display_indices: Option<Vec<usize>>,
+    pub default_presets: Option<Vec<(String, Vec<usize>)>>,
 }
 
 fn read_short_string(buf: &[u8], off: usize, max_len: usize) -> Option<String> {
@@ -4722,6 +4745,23 @@ fn read_short_string(buf: &[u8], off: usize, max_len: usize) -> Option<String> {
     Some(decode_cp1252(&buf[off + 1..off + 1 + ln]).trim().to_string())
 }
 
+fn read_nutrient_list(wb: &[u8], off: usize) -> Option<Vec<usize>> {
+    if wb.len() < off + NUM_NUTRIENTS {
+        return None;
+    }
+    let mut out = Vec::new();
+    for &b in &wb[off..off + NUM_NUTRIENTS] {
+        if b == 0 {
+            break;
+        }
+        let idx = (b as usize) - 1;
+        if idx < NUM_NUTRIENTS && !out.contains(&idx) {
+            out.push(idx);
+        }
+    }
+    Some(out)
+}
+
 /// Parses startup Option defaults from Native `winebis.ini` (`PTR_DAT_0057f3f4`, 4455 B per slot).
 pub fn parse_winebis_defaults(wb: &[u8]) -> WinebisDefaults {
     let kcal = if wb.len() >= 0x55 {
@@ -4730,6 +4770,22 @@ pub fn parse_winebis_defaults(wb: &[u8]) -> WinebisDefaults {
     } else {
         None
     };
+    let default_display_indices = read_nutrient_list(wb, 0x57).filter(|v| !v.is_empty());
+    let default_presets = (wb.len() >= 0x256 + 7 * NUM_NUTRIENTS).then(|| {
+        nutrient_presets()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (def_name, def_indices))| {
+                let name = read_short_string(wb, 0x137 + i * 0x29, 40)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| def_name.to_string());
+                let indices = read_nutrient_list(wb, 0x256 + i * NUM_NUTRIENTS)
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(def_indices);
+                (name, indices)
+            })
+            .collect()
+    });
     let use_12_30_58 = (wb.len() > 0x0C92).then(|| wb[0x0C92] == b'B');
     let rec_file_hint = read_short_string(wb, 0x0D9F, 50).filter(|s| !s.is_empty());
     let printout_template = read_short_string(wb, 0x0DE1, 80);
@@ -4756,6 +4812,8 @@ pub fn parse_winebis_defaults(wb: &[u8]) -> WinebisDefaults {
         print_with_diagram,
         printout_template,
         print_indices,
+        default_display_indices,
+        default_presets,
     }
 }
 
@@ -6354,5 +6412,92 @@ mod tests {
         assert_eq!(parse_winebis_defaults(&[]), WinebisDefaults::default());
         let short = vec![0u8; 100];
         assert_eq!(parse_winebis_defaults(&short).use_12_30_58, None);
+    }
+
+    #[test]
+    fn parse_winebis_view_files_and_sanitize_named_nutrients() {
+        let mut wb = vec![0u8; 0x0876];
+        // Active nutrients at 0x57 (1-based): 1 (energy), 3 (protein), 135 (unnamed slot), 0-terminated
+        wb[0x57] = 1;
+        wb[0x58] = 3;
+        wb[0x59] = 135;
+        wb[0x5A] = 1; // duplicate skipped
+        wb[0x5B] = 0;
+        wb[0x5C] = 9; // ignored after 0 terminator
+        // Custom view name[1] at 0x137 + 0x29 = 0x160
+        wb[0x160] = 6;
+        wb[0x161..0x167].copy_from_slice(b"Custom");
+        // Custom view list[1] at 0x256 + 0xE0 = 0x336
+        wb[0x336] = 1;
+        wb[0x337] = 10;
+
+        let d = parse_winebis_defaults(&wb);
+        assert_eq!(d.default_display_indices.as_deref(), Some(&[0, 2, 134][..]));
+        let presets = d.default_presets.expect("7 presets");
+        assert_eq!(presets.len(), 7);
+        assert_eq!(presets[0].0, "Standard");
+        assert_eq!(presets[1].0, "Custom");
+        assert_eq!(presets[1].1, vec![0, 9]);
+
+        // Truncated 1 byte before end of preset block returns None without panicking
+        assert_eq!(parse_winebis_defaults(&wb[..0x0875]).default_presets, None);
+
+        // sanitize_display_indices and analyze_plan_with_indices strip empty-named slots
+        let mut meta = vec![
+            NutrientMeta {
+                index: 0,
+                name: String::new(),
+                short_name: String::new(),
+                unit: String::new(),
+                code: String::new(),
+                decimals: 1,
+            };
+            NUM_NUTRIENTS
+        ];
+        meta[0].name = "energy".into();
+        meta[0].short_name = "Energy".into();
+        meta[0].unit = "kJ".into();
+        meta[2].name = "protein".into();
+        meta[2].short_name = "Protein".into();
+        meta[2].unit = "g".into();
+
+        let sanitized = sanitize_display_indices(&[2, 134, 999, 0, 2], &meta);
+        assert_eq!(sanitized, vec![0, 2]);
+
+        let mut food_vals = vec![0.0_f32; NUM_NUTRIENTS];
+        food_vals[0] = 100.0;
+        food_vals[2] = 5.0;
+        food_vals[134] = 9.0;
+        let foods = vec![FoodRecord {
+            code: "F1".into(),
+            name: "Test".into(),
+            synonyms: String::new(),
+            nutrients: food_vals,
+            default_portion_g: 100.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture: false,
+        }];
+        let mut by_code = HashMap::new();
+        by_code.insert("F1".into(), 0);
+        let plan = analyze_plan_with_indices(
+            &[DietItem {
+                meal: String::new(),
+                grams: 100.0,
+                code: "F1".into(),
+                name: "Test".into(),
+            }],
+            &by_code,
+            &foods,
+            &meta,
+            None,
+            &[0, 134, 2],
+            false,
+            1,
+            false,
+            None,
+        );
+        let row_indices: Vec<usize> = plan.rows.iter().map(|r| r.index).collect();
+        assert_eq!(row_indices, vec![0, 2]);
     }
 }

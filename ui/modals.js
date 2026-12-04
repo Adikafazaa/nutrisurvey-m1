@@ -1,4 +1,4 @@
-import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange } from "./state.js";
+import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange, sanitizeDisplayIndices } from "./state.js";
 
 const { invoke } = window.__TAURI__.core;
 const { open } = window.__TAURI__.dialog;
@@ -1841,19 +1841,16 @@ export async function openOptionsModal(onApply) {
 
 // 7. TNaehrstoffwahl (Nutrient selection F3 — Pointer-based DnD + dblclick + Energy lock pos 0 + Preset/Sort/Reset + Persistence)
 export function openChooseNutrientsModal(onApply) {
-  let active = state.displayIndices.includes(0)
-    ? [0, ...state.displayIndices.filter((x) => x !== 0)]
-    : [0, ...state.displayIndices];
+  let active = sanitizeDisplayIndices(state.displayIndices);
   let availOrder = state.meta.filter((m) => m.name.trim() && !active.includes(m.index)).map((m) => m.index);
   let availSelected = new Set(availOrder.length ? [availOrder[0]] : []);
   let availAnchorIdx = availOrder.length ? 0 : null;
   let selPos = 0;
   let selSelected = new Set([0]);
   let selAnchorPos = 0;
-  let draftPresets = (state.presets || []).map((p) => ({ name: p.name, indices: [...(p.indices || [])] }));
+  let draftPresets = (state.presets || []).map((p) => ({ name: p.name, indices: sanitizeDisplayIndices(p.indices) }));
   let cleanupDrag = () => {};
 
-  const nutUnit = (m) => (m.index === 0 ? unitEnergyLabel() : m.unit);
   const matchedPreset = () => draftPresets.findIndex(
     (p) => p.indices.length === active.length && p.indices.every((v, k) => v === active[k])
   );
@@ -1908,13 +1905,6 @@ export function openChooseNutrientsModal(onApply) {
         sEl.classList.remove("drag-target");
       };
 
-      const syncPresetRadios = () => {
-        activePresetIdx = matchedPreset();
-        bd.querySelectorAll('input[name="cn-pr"]').forEach((r) => {
-          r.checked = parseInt(r.value, 10) === activePresetIdx;
-        });
-      };
-
       const ensureValidSelection = () => {
         const activeSet = new Set(active);
         availOrder = availOrder.filter((x) => !activeSet.has(x) && state.meta[x]?.name?.trim());
@@ -1936,7 +1926,6 @@ export function openChooseNutrientsModal(onApply) {
         selPos = at;
         selSelected = new Set(moved.map((_, k) => at + k));
         selAnchorPos = at;
-        syncPresetRadios();
         render();
       };
 
@@ -1952,7 +1941,6 @@ export function openChooseNutrientsModal(onApply) {
         selPos = Math.max(0, Math.min(validPos[0] - 1, active.length - 1));
         selSelected = new Set([selPos]);
         selAnchorPos = selPos;
-        syncPresetRadios();
         render();
       };
 
@@ -1970,7 +1958,6 @@ export function openChooseNutrientsModal(onApply) {
         selPos = insertAt;
         selSelected = new Set(moved.map((_, k) => insertAt + k));
         selAnchorPos = insertAt;
-        syncPresetRadios();
         render();
       };
 
@@ -2112,7 +2099,7 @@ export function openChooseNutrientsModal(onApply) {
           div.className = `cn-item cn-draggable${availSelected.has(idx) ? " selected" : ""}`;
           div.dataset.idx = String(idx);
           div.dataset.aidx = String(aIdx);
-          const lbl = `${m.name} (${nutUnit(m)})`;
+          const lbl = m.name;
           div.innerHTML = `<span>${esc(lbl)}</span>`;
           div.onpointerdown = (e) => {
             const movedIndices = availSelected.has(idx)
@@ -2162,7 +2149,7 @@ export function openChooseNutrientsModal(onApply) {
           div.dataset.pos = String(pos);
           div.dataset.idx = String(idx);
           div.title = locked ? "energy is locked at position 1" : "";
-          const lbl = `${m.name} (${nutUnit(m)})`;
+          const lbl = m.name;
           div.innerHTML = `<span>${esc(lbl)}</span>`;
           div.onpointerdown = (e) => {
             if (locked) return;
@@ -2230,16 +2217,21 @@ export function openChooseNutrientsModal(onApply) {
         }
       };
 
+      const applyActivePreset = (nextIndices) => {
+        active = sanitizeDisplayIndices(nextIndices);
+        availOrder = state.meta.filter((m) => m.name.trim() && !active.includes(m.index)).map((m) => m.index);
+        availSelected = new Set(availOrder.length ? [availOrder[0]] : []);
+        availAnchorIdx = availOrder.length ? 0 : null;
+        selPos = 0;
+        selSelected = new Set([0]);
+        selAnchorPos = 0;
+        render();
+      };
+
       bd.querySelectorAll('input[name="cn-pr"]').forEach((r) => {
         r.onchange = () => {
           activePresetIdx = parseInt(r.value, 10);
-          active = [...(draftPresets[activePresetIdx]?.indices || DEFAULT_DISPLAY_INDICES)];
-          if (!active.includes(0)) active.unshift(0);
-          availOrder = state.meta.filter((m) => m.name.trim() && !active.includes(m.index)).map((m) => m.index);
-          availSelected = new Set(availOrder.length ? [availOrder[0]] : []);
-          selPos = 0;
-          selSelected = new Set([0]);
-          render();
+          applyActivePreset(draftPresets[activePresetIdx]?.indices || DEFAULT_DISPLAY_INDICES);
         };
       });
       // Native &Sort sorts BOTH lists according to canonical database index 1..224 (energy locked at pos 0)
@@ -2248,33 +2240,53 @@ export function openChooseNutrientsModal(onApply) {
         availOrder.sort((a, b) => a - b);
         selPos = 0;
         selSelected = new Set([0]);
-        syncPresetRadios();
+        selAnchorPos = 0;
         render();
       };
       bd.querySelector("#cn-reset").onclick = () => {
-        const stdIndices = state.defaultPresets?.[0]?.indices || DEFAULT_DISPLAY_INDICES;
-        active = stdIndices.includes(0) ? [0, ...stdIndices.filter((x) => x !== 0)] : [0, ...stdIndices];
-        if (draftPresets[0]) draftPresets[0].indices = [...active];
-        activePresetIdx = 0;
-        availOrder = state.meta.filter((m) => m.name.trim() && !active.includes(m.index)).map((m) => m.index);
-        availSelected = new Set(availOrder.length ? [availOrder[0]] : []);
-        const r0 = bd.querySelector('input[name="cn-pr"][value="0"]');
-        if (r0) r0.checked = true;
-        selPos = 0;
-        selSelected = new Set([0]);
-        render();
+        openMessageModal({
+          title: "Confirm",
+          message: "Do you want to discard all changes in the view files?",
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: () => {
+                const defs = state.defaultPresets || [];
+                draftPresets = draftPresets.map((p, i) => ({
+                  name: defs[i]?.name || p.name,
+                  indices: sanitizeDisplayIndices(defs[i]?.indices || p.indices),
+                }));
+                bd.querySelectorAll(".cn-view-edit").forEach((inp) => {
+                  const pi = parseInt(inp.dataset.pi, 10);
+                  if (draftPresets[pi]) inp.value = draftPresets[pi].name;
+                });
+                activePresetIdx = 0;
+                bd.querySelectorAll('input[name="cn-pr"]').forEach((r) => {
+                  r.checked = parseInt(r.value, 10) === 0;
+                });
+                applyActivePreset(draftPresets[0]?.indices || DEFAULT_DISPLAY_INDICES);
+              },
+            },
+            { label: "No" },
+          ],
+        });
       };
       bd.querySelector("#cn-ok").onclick = () => {
         abortDrag();
         bd.querySelectorAll(".cn-view-edit").forEach((inp) => {
           const pi = parseInt(inp.dataset.pi, 10);
-          if (draftPresets[pi] && inp.value.trim()) draftPresets[pi].name = inp.value.trim();
+          if (draftPresets[pi]) {
+            draftPresets[pi].name = inp.value.trim() || state.defaultPresets?.[pi]?.name || draftPresets[pi].name;
+          }
         });
         if (activePresetIdx >= 0 && draftPresets[activePresetIdx]) {
           draftPresets[activePresetIdx].indices = [...active];
         }
         state.presets = draftPresets.map((p) => ({ name: p.name, indices: [...p.indices] }));
+        state.savedPresets = state.presets.map((p) => ({ name: p.name, indices: [...p.indices] }));
         state.displayIndices = [...active];
+        state.userTouchedPrefs = true;
         savePrefs();
         closeModal();
         onApply?.();

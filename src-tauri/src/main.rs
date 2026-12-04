@@ -16,7 +16,7 @@ use crate::core::{
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, parse_winebis_defaults,
     prune_rezepte_against_foods,
-    read_lm_info_entry, recalculate_all_recipes_to_disk, rows_to_diet_items,
+    read_lm_info_entry, recalculate_all_recipes_to_disk, rows_to_diet_items, sanitize_display_indices,
     save_anthro_children, save_bls, save_changed_recipe_to_disk, save_rcd, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
@@ -79,6 +79,8 @@ struct LoadedDatasetInfo {
     default_print_with_diagram: Option<bool>,
     default_printout_template: Option<String>,
     default_print_indices: Option<[i32; 2]>,
+    default_display_indices: Option<Vec<usize>>,
+    default_presets: Option<Vec<PresetInfo>>,
 }
 
 #[derive(serde::Serialize)]
@@ -192,11 +194,11 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     }
 
     let food_count = foods.len();
-    let presets = nutrient_presets()
+    let presets: Vec<PresetInfo> = nutrient_presets()
         .into_iter()
         .map(|(name, indices)| PresetInfo {
             name: name.to_string(),
-            indices,
+            indices: sanitize_display_indices(&indices, &meta),
         })
         .collect();
 
@@ -206,6 +208,18 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     let default_rec_file = wb_defaults
         .rec_file_hint
         .and_then(|s| rec_labels.keys().find(|k| k.eq_ignore_ascii_case(&s)).cloned());
+    let default_display_indices = wb_defaults
+        .default_display_indices
+        .map(|v| sanitize_display_indices(&v, &meta))
+        .filter(|v| !v.is_empty());
+    let default_presets = wb_defaults.default_presets.map(|list| {
+        list.into_iter()
+            .map(|(name, indices)| PresetInfo {
+                name,
+                indices: sanitize_display_indices(&indices, &meta),
+            })
+            .collect()
+    });
 
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     st.data_dir = Some(path);
@@ -243,6 +257,8 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         default_print_with_diagram: wb_defaults.print_with_diagram,
         default_printout_template: wb_defaults.printout_template,
         default_print_indices: wb_defaults.print_indices,
+        default_display_indices,
+        default_presets,
     })
 }
 
