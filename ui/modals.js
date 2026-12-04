@@ -2530,8 +2530,9 @@ export function openEnergyModal(onApplyTarget) {
   const actOpts = (slotIdx, selectedIdx) => {
     const [defRate, defLbl] = DEFAULT_OPT_ACTIVITIES[slotIdx];
     const opt = (a, idx) => `<option value="${idx}" ${idx === selectedIdx ? "selected" : ""}>[${a[0]}] ${esc(a[1])}</option>`;
-    const occ = state.activities.slice(0, 31).map((a, idx) => opt(a, idx)).join("");
-    const spr = state.activities.slice(31).map((a, idx) => opt(a, idx + 31)).join("");
+    const occSplit = Number.isInteger(state.occupationCount) ? state.occupationCount : 31;
+    const occ = state.activities.slice(0, occSplit).map((a, idx) => opt(a, idx)).join("");
+    const spr = state.activities.slice(occSplit).map((a, idx) => opt(a, idx + occSplit)).join("");
     return `<option value="-1" ${selectedIdx < 0 ? "selected" : ""}>[${defRate}] ${esc(defLbl)}</option>`
       + (occ ? `<optgroup label="Activities (kJ/(kg*h))">${occ}</optgroup>` : "")
       + (spr ? `<optgroup label="Sport">${spr}</optgroup>` : "");

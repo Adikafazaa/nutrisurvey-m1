@@ -1463,6 +1463,83 @@ body.cn-dragging, body.cn-dragging * { cursor: grabbing !important; user-select:
   background: var(--text);
   transform: translateX(-50%);
 }
+/* 1.5.4 Modification of nutrient description, headings and groups (.be-tbl) — isolated solid-HEX sticky layers */
+.be-scroll {
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 380px;
+  background-color: var(--lf-sticky-bg);
+}
+.be-tbl {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  box-sizing: border-box;
+  font-size: 11.5px;
+  background-color: var(--lf-sticky-bg);
+}
+.be-tbl th, .be-tbl td {
+  box-sizing: border-box;
+  padding: 2px 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  height: 25px;
+}
+.be-tbl th:last-child, .be-tbl td:last-child { border-right: none; }
+.be-tbl th.num, .be-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.be-tbl thead th {
+  position: sticky;
+  top: 0px;
+  height: 25px;
+  line-height: 20px;
+  background-color: var(--lf-sticky-hdr-bg);
+  color: var(--text);
+  font-weight: 600;
+  z-index: 30;
+  border-bottom: 1px solid var(--border-strong);
+}
+.be-tbl tbody td {
+  position: relative;
+  z-index: 1;
+  background-color: var(--lf-sticky-bg);
+}
+.be-tbl tbody td.be-edit-cell { padding: 1px 2px; }
+.be-tbl tbody tr:hover td { background-color: var(--lf-sticky-hover-bg); }
+.be-tbl tbody tr.selected td { background-color: var(--lf-sticky-sel-bg); }
+.be-tbl tbody tr.selected:hover td { background-color: var(--lf-sticky-sel-hover-bg); }
+.be-tbl td input {
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 2px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text);
+  background-color: var(--lf-sticky-bg);
+  outline: none;
+}
+.be-tbl tbody tr:hover td input { background-color: var(--lf-sticky-hover-bg); }
+.be-tbl tbody tr.selected td input { background-color: var(--lf-sticky-sel-bg); }
+.be-tbl tbody tr.selected:hover td input { background-color: var(--lf-sticky-sel-hover-bg); }
+.be-tbl td.num input { text-align: right; font-variant-numeric: tabular-nums; }
+.be-tbl tbody tr td input:focus {
+  background-color: var(--lf-sticky-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.be-tbl-acts th:nth-child(2), .be-tbl-acts td:nth-child(2) {
+  border-right: 2px solid var(--border-strong);
+}
 .tab-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 6px; flex-wrap: wrap; }
 .tab-bar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 

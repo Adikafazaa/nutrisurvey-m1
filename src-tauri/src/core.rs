@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const BLS_RECORD_SIZE: usize = 1156;
 pub const RCD_RECORD_SIZE: usize = 957;
@@ -605,7 +605,15 @@ pub fn rows_to_diet_items(rows: &[GridRow]) -> Vec<DietItem> {
     out
 }
 
-pub fn parse_sprache_extras(path: &Path) -> Result<(Vec<String>, Vec<(u32, String)>), String> {
+fn parse_activity_line(l: &str) -> Option<(u32, String)> {
+    let rest = l.trim().strip_prefix('[')?;
+    let (num_s, label) = rest.split_once(']')?;
+    Some((num_s.trim().parse::<u32>().ok()?, label.trim().to_string()))
+}
+
+pub fn parse_sprache_extras(
+    path: &Path,
+) -> Result<(Vec<String>, Vec<(u32, String)>, Vec<(u32, String)>), String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading sprache.dat: {e}"))?;
     let text = decode_cp1252(&raw);
     let lines: Vec<&str> = text.lines().collect();
@@ -630,20 +638,25 @@ pub fn parse_sprache_extras(path: &Path) -> Result<(Vec<String>, Vec<(u32, Strin
             "IN BETWEEN".into(),
         ]
     };
-    let mut activities = Vec::new();
-    if delims.len() >= 3 {
-        for l in &lines[delims[2] + 1..] {
-            let t = l.trim();
-            if let Some(rest) = t.strip_prefix('[') {
-                if let Some((num_s, label)) = rest.split_once(']') {
-                    if let Ok(rate) = num_s.trim().parse::<u32>() {
-                        activities.push((rate, label.trim().to_string()));
-                    }
-                }
-            }
-        }
-    }
-    Ok((headings, activities))
+    let collect_acts = |slice: &[&str]| -> Vec<(u32, String)> {
+        slice.iter().filter_map(|l| parse_activity_line(l)).collect()
+    };
+    let (occupations, sports) = if delims.len() >= 5 {
+        (
+            collect_acts(&lines[delims[2] + 1..delims[3]]),
+            collect_acts(&lines[delims[3] + 1..delims[4]]),
+        )
+    } else if delims.len() == 4 {
+        (
+            collect_acts(&lines[delims[2] + 1..delims[3]]),
+            collect_acts(&lines[delims[3] + 1..]),
+        )
+    } else if delims.len() == 3 {
+        (collect_acts(&lines[delims[2] + 1..]), Vec::new())
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Ok((headings, occupations, sports))
 }
 
 pub fn parse_diet_epl_grid(
@@ -1722,6 +1735,55 @@ pub fn simulate_weight_curve(inp: &WeightCurveInput) -> WeightCurveOutput {
     }
 }
 
+pub fn resolve_deckung_path(dir: &Path) -> PathBuf {
+    let upper = dir.join("DECKUNG.DAT");
+    if upper.exists() {
+        upper
+    } else {
+        let lower = dir.join("deckung.dat");
+        if lower.exists() { lower } else { upper }
+    }
+}
+
+pub fn save_deckung(path: &Path, sections: &[(String, Vec<String>)]) -> Result<(), String> {
+    let mut out_lines: Vec<String> = Vec::new();
+    for (title, codes) in sections {
+        let clean_title = title.trim().replace(['\r', '\n'], "");
+        let clean_codes: Vec<String> = codes
+            .iter()
+            .map(|c| c.trim().replace(['\r', '\n'], ""))
+            .filter(|c| !c.is_empty())
+            .collect();
+        if clean_title.is_empty() || clean_codes.is_empty() {
+            continue;
+        }
+        if !out_lines.is_empty() {
+            out_lines.push(String::new());
+        }
+        out_lines.push(format!("\u{00FE}{clean_title}"));
+        out_lines.push(String::new());
+        out_lines.extend(clean_codes);
+    }
+    let body = if out_lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\r\n", out_lines.join("\r\n"))
+    };
+    clear_readonly_attr(path);
+    fs::write(path, encode_cp1252(&body)).map_err(|e| format!("Failed saving DECKUNG.DAT: {e}"))
+}
+
+pub fn reset_sprache_from_org(dir: &Path) -> Result<(), String> {
+    let org = dir.join("sprache.org");
+    if !org.exists() {
+        return Err("Original file sprache.org could not be found!".into());
+    }
+    let bytes = fs::read(&org).map_err(|e| format!("Failed reading sprache.org: {e}"))?;
+    let dst = dir.join("sprache.dat");
+    clear_readonly_attr(&dst);
+    fs::write(&dst, &bytes).map_err(|e| format!("Failed restoring sprache.dat: {e}"))
+}
+
 pub fn parse_deckung(path: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading DECKUNG.DAT: {e}"))?;
     let text = decode_cp1252(&raw);
@@ -2595,7 +2657,7 @@ pub fn load_fta_items_with_flags(
         }
     }
 
-    let deckung_codes: std::collections::HashSet<String> = parse_deckung(&data_dir.join("deckung.dat"))
+    let deckung_codes: std::collections::HashSet<String> = parse_deckung(&resolve_deckung_path(data_dir))
         .map(|cats| cats.into_iter().flat_map(|(_, codes)| codes).collect())
         .unwrap_or_default();
     let rezepte_codes = parse_rezepte_col1_codes(&data_dir.join("rezepte.dat"));
@@ -4015,23 +4077,29 @@ pub fn save_sprache_full(
     path: &Path,
     meta: &[NutrientMeta],
     headings: &[String],
-    activities: &[(u32, String)],
+    occupations: &[(u32, String)],
+    sports: &[(u32, String)],
 ) -> Result<(), String> {
     let raw = fs::read(path).map_err(|e| format!("Failed reading sprache.dat: {e}"))?;
-    let _ = fs::copy(path, path.with_extension("bak"));
     let text = decode_cp1252(&raw);
     let lines: Vec<String> = text.lines().map(String::from).collect();
-    let delims: Vec<usize> = lines.iter().enumerate().filter_map(|(i, l)| (l == "¥").then_some(i)).collect();
+    let delims: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| (l == "¥").then_some(i))
+        .collect();
     if delims.len() < 3 || lines.len() < NUM_NUTRIENTS * 5 {
         return Err("Unexpected sprache.dat layout".into());
     }
+    let one_line = |s: &str| s.replace(['\r', '\n'], "");
+    let by_idx: HashMap<usize, &NutrientMeta> = meta.iter().map(|m| (m.index, m)).collect();
     let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
     for i in 0..NUM_NUTRIENTS {
-        if let Some(m) = meta.get(i) {
-            out_lines.push(m.name.clone());
-            out_lines.push(m.short_name.clone());
-            out_lines.push(m.unit.clone());
-            out_lines.push(m.code.clone());
+        if let Some(m) = by_idx.get(&i).copied() {
+            out_lines.push(one_line(&m.name));
+            out_lines.push(one_line(&m.short_name));
+            out_lines.push(one_line(&m.unit));
+            out_lines.push(one_line(&m.code));
             out_lines.push(m.decimals.to_string());
         } else {
             out_lines.extend(lines[i * 5..i * 5 + 5].iter().cloned());
@@ -4039,21 +4107,38 @@ pub fn save_sprache_full(
     }
     // Preserve portion units block between meta and delims[1]
     out_lines.extend(lines[NUM_NUTRIENTS * 5..=delims[1]].iter().cloned());
-    for h in headings {
-        if !h.trim().is_empty() {
-            out_lines.push(h.trim().to_string());
+    for h in headings.iter().map(|s| one_line(s.trim())).filter(|s| !s.is_empty()).take(30) {
+        out_lines.push(h);
+    }
+    out_lines.push("¥".into());
+    for (rate, lbl) in occupations {
+        let t = one_line(lbl.trim());
+        if !t.is_empty() {
+            out_lines.push(format!("[{rate:2}] {t}"));
         }
     }
     out_lines.push("¥".into());
-    // Rewrite activities then copy remaining UI strings
-    for (rate, lbl) in activities {
-        out_lines.push(format!("[{rate:2}] {lbl}"));
+    for (rate, lbl) in sports {
+        let t = one_line(lbl.trim());
+        if !t.is_empty() {
+            out_lines.push(format!("[{rate:2}] {t}"));
+        }
     }
-    if delims.len() >= 4 {
-        out_lines.extend(lines[delims[3]..].iter().cloned());
+    out_lines.push("¥".into());
+    if delims.len() >= 5 {
+        out_lines.extend(lines[delims[4] + 1..].iter().cloned());
+    } else if delims.len() == 4 {
+        out_lines.extend(lines[delims[3] + 1..].iter().cloned());
+    } else {
+        out_lines.extend(
+            lines[delims[2] + 1..]
+                .iter()
+                .filter(|l| parse_activity_line(l).is_none())
+                .cloned(),
+        );
     }
     let joined = format!("{}\r\n", out_lines.join("\r\n"));
-    fs::write(path, encode_cp1252(&joined)).map_err(|e| format!("Failed saving sprache.dat: {e}"))
+    write_dat_with_backup(path, &encode_cp1252(&joined), "sprache.dat")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4970,9 +5055,10 @@ mod tests {
             return;
         }
         let (meta, units) = parse_sprache(&dir.join("sprache.dat")).unwrap();
-        let (headings, activities) = parse_sprache_extras(&dir.join("sprache.dat")).unwrap();
+        let (headings, occupations, sports) = parse_sprache_extras(&dir.join("sprache.dat")).unwrap();
         assert_eq!(headings[0], "BREAKFAST");
-        assert!(!activities.is_empty());
+        assert!(!occupations.is_empty());
+        assert!(!sports.is_empty());
 
         let foods = parse_bls(&dir.join("bls.dat"), &units).unwrap();
         let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
@@ -6593,6 +6679,112 @@ mod tests {
 
         // Rejects path traversal
         assert!(reset_rcd_from_org(&dir, "../dge2000.rcd").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sprache_and_deckung_roundtrip_and_readonly_reset() {
+        let dir = std::env::temp_dir().join("nutrisurvey_sprache_deckung_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut lines: Vec<String> = Vec::new();
+        for i in 0..NUM_NUTRIENTS {
+            if i == 0 {
+                lines.extend(["energy".into(), "energy".into(), "kJ".into(), "EN".into(), "1".into()]);
+            } else if i == 2 {
+                lines.extend(["protein".into(), "protein".into(), "g".into(), "PR".into(), "3".into()]);
+            } else {
+                lines.extend([String::new(), String::new(), String::new(), "X1".into(), "0".into()]);
+            }
+        }
+        lines.extend([
+            "¥".into(),
+            "Little wine glass".into(),
+            "¥".into(),
+            "BREAKFAST".into(),
+            "¥".into(),
+            "[ 4] Writing".into(),
+            "¥".into(),
+            "[10] Billiard".into(),
+            "¥".into(),
+            "0001 Women 19-24 years".into(),
+        ]);
+        let orig_bytes = encode_cp1252(&format!("{}\r\n", lines.join("\r\n")));
+        let spr_path = dir.join("sprache.dat");
+        fs::write(&spr_path, &orig_bytes).unwrap();
+        let mut ro = fs::metadata(&spr_path).unwrap().permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(&spr_path, ro).unwrap();
+
+        // Missing sprache.org returns explicit error
+        assert_eq!(
+            reset_sprache_from_org(&dir).unwrap_err(),
+            "Original file sprache.org could not be found!"
+        );
+        fs::write(dir.join("sprache.org"), &orig_bytes).unwrap();
+
+        // Edit custom nutrient slot 135 (index 134), add heading, occupation, and sport
+        let (mut meta, _) = parse_sprache(&spr_path).unwrap();
+        meta[134].name = "Taurine".into();
+        meta[134].short_name = "Taur".into();
+        meta[134].unit = "mg".into();
+        meta[134].decimals = 2;
+
+        save_sprache_full(
+            &spr_path,
+            &meta,
+            &["BREAKFAST".into(), "SUPPER".into()],
+            &[(4, "Writing".into()), (12, "Walking".into())],
+            &[(10, "Billiard".into()), (40, "Cycling".into())],
+        )
+        .unwrap();
+
+        let saved_text = decode_cp1252(&fs::read(&spr_path).unwrap());
+        let saved_lines: Vec<&str> = saved_text.lines().collect();
+        let delim_count = saved_lines.iter().filter(|l| **l == "¥").count();
+        assert_eq!(delim_count, 5);
+        assert_eq!(saved_lines.iter().filter(|l| l.contains("Billiard")).count(), 1);
+        assert_eq!(saved_lines.last().copied(), Some("0001 Women 19-24 years"));
+
+        let (re_meta, _) = parse_sprache(&spr_path).unwrap();
+        assert_eq!(re_meta[0].code, "EN");
+        assert_eq!(re_meta[134].name, "Taurine");
+        assert_eq!(re_meta[134].code, "X1");
+        let (re_head, re_occ, re_spr) = parse_sprache_extras(&spr_path).unwrap();
+        assert_eq!(re_head, vec!["BREAKFAST", "SUPPER"]);
+        assert_eq!(re_occ, vec![(4, "Writing".into()), (12, "Walking".into())]);
+        assert_eq!(re_spr, vec![(10, "Billiard".into()), (40, "Cycling".into())]);
+
+        // Reset restores ReadOnly sprache.dat back to sprache.org
+        let mut ro2 = fs::metadata(&spr_path).unwrap().permissions();
+        ro2.set_readonly(true);
+        fs::set_permissions(&spr_path, ro2).unwrap();
+        reset_sprache_from_org(&dir).unwrap();
+        assert_eq!(fs::read(&spr_path).unwrap(), orig_bytes);
+
+        // DECKUNG.DAT ReadOnly write + parse roundtrip
+        let dek_path = resolve_deckung_path(&dir);
+        save_deckung(
+            &dek_path,
+            &[
+                ("protein".into(), vec!["J381011".into(), "M713100".into()]),
+                ("empty".into(), vec![]),
+                ("Vit. C (ascorbic acid)".into(), vec!["F301111".into()]),
+            ],
+        )
+        .unwrap();
+        let mut ro_dek = fs::metadata(&dek_path).unwrap().permissions();
+        ro_dek.set_readonly(true);
+        fs::set_permissions(&dek_path, ro_dek).unwrap();
+        save_deckung(
+            &dek_path,
+            &[("protein".into(), vec!["J381011".into()])],
+        )
+        .unwrap();
+        let re_dek = parse_deckung(&dek_path).unwrap();
+        assert_eq!(re_dek, vec![("protein".into(), vec!["J381011".into()])]);
 
         let _ = fs::remove_dir_all(&dir);
     }

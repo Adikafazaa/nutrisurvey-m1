@@ -20,6 +20,7 @@ import {
   openRawRtf,
   openGeneratedTsvPublic,
   f32RoundHalfEven,
+  unitEnergyLabel,
 } from "./modals.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -3436,30 +3437,60 @@ export function importFoodsFile(onDbChanged) {
 
 // B22. TBeschreibungen — Modification of nutrient description, headings and groups for energy values
 export function openDescriptionsModal(onDbChanged) {
-  let meta = JSON.parse(JSON.stringify(state.meta));
-  let headings = [...state.headings];
-  let activities = state.activities.map((a) => [...a]);
+  if (!state.loaded) return;
+  try {
+    localStorage.removeItem("nsm1_comment_rules");
+    localStorage.removeItem("nsm1_deficit_foods");
+  } catch {}
+  const occSplit = Number.isInteger(state.occupationCount) ? state.occupationCount : 31;
+  const meta = Array.from({ length: 224 }, (_, i) => {
+    const cur = state.meta[i];
+    return cur
+      ? { ...cur }
+      : { index: i, name: "", short_name: "", unit: "", code: "", decimals: 0 };
+  });
+  const headings = Array.from({ length: 30 }, (_, i) => state.headings[i] || "");
+  const MAX_ACT_ROWS = 99;
+  const occSrc = state.activities.slice(0, occSplit);
+  const sprSrc = state.activities.slice(occSplit);
+  const occRows = Array.from({ length: MAX_ACT_ROWS }, (_, i) =>
+    occSrc[i] ? { rate: String(occSrc[i][0]), label: occSrc[i][1] } : { rate: "", label: "" }
+  );
+  const sprRows = Array.from({ length: MAX_ACT_ROWS }, (_, i) =>
+    sprSrc[i] ? { rate: String(sprSrc[i][0]), label: sprSrc[i][1] } : { rate: "", label: "" }
+  );
+  const deckungSections = (state.deckung || [])
+    .map(([title, codes]) => ({
+      title: String(title || "").trim(),
+      codes: Array.isArray(codes) ? codes.map((c) => String(c || "").trim()).filter(Boolean).slice(0, 12) : [],
+    }))
+    .filter((s) => s.title);
+
   let tab = 0;
-
-  let commentState = {
-    groupIdx: 0,
-    memo: "",
-    targetIdx: 0,
-    mode: "pct",
-    rows: Array.from({ length: 7 }, (_, i) => ({ op: i === 6 ? ">" : "<", threshold: "", text: "" })),
-  };
-  try {
-    const savedC = JSON.parse(localStorage.getItem("nsm1_comment_rules") || "null");
-    if (savedC?.rows?.length === 7) commentState = savedC;
-  } catch {}
-
-  let deficitMap = {};
-  try {
-    deficitMap = JSON.parse(localStorage.getItem("nsm1_deficit_foods") || "{}");
-  } catch {}
-  const validNutrients = meta.filter((m) => m.name.trim());
-  let deficitNutIdx = validNutrients[0]?.index ?? 0;
+  let deficitNutIdx = meta[2]?.name?.trim()
+    ? 2
+    : (meta.find((m) => m.name.trim())?.index ?? 0);
   let deficitSelRow = 0;
+  let deckFetchGen = 0;
+
+  const findDeckungSection = (ni) => {
+    const candidates = [meta[ni], state.meta[ni]].filter(Boolean);
+    for (const m of candidates) {
+      const nm = (m.name || "").trim().toLowerCase();
+      const sh = (m.short_name || "").trim().toLowerCase();
+      if (!nm && !sh) continue;
+      for (const tier of [0, 1, 2]) {
+        const hit = deckungSections.find((s) => {
+          const t = s.title.toLowerCase();
+          if (tier === 0) return t === nm || (sh && t === sh);
+          if (tier === 1) return nm.startsWith(t);
+          return nm.includes(t) || (sh && sh.includes(t));
+        });
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
 
   showModal({
     title: "Modification of nutrient description, headings and groups for energy values",
@@ -3470,158 +3501,301 @@ export function openDescriptionsModal(onDbChanged) {
         <button type="button" class="active" data-t="0">Nutrients</button>
         <button type="button" data-t="1">Headings</button>
         <button type="button" data-t="2">Activities for energy requirement</button>
-        <button type="button" data-t="3">Text for comments</button>
-        <button type="button" data-t="4">Foods for deficit supply</button>
+        <button type="button" data-t="3">Foods for deficit supply</button>
       </div>
-      <div class="modal-scroll" id="be-body" style="max-height:380px"></div>`,
+      <div class="be-scroll" id="be-body"></div>`,
     buttons: [
-      { label: "Reset", left: true, onClick: (bd) => {
-        meta = JSON.parse(JSON.stringify(state.meta));
-        headings = [...state.headings];
-        activities = state.activities.map((a) => [...a]);
-        bd.dispatchEvent(new CustomEvent("be-render"));
-      }},
+      {
+        id: "be-reset",
+        label: "Reset",
+        left: true,
+        onClick: () => {
+          openMessageModal({
+            title: "Confirmation",
+            message: "Do you want to get back the original settings?",
+            buttons: [
+              {
+                label: "Yes",
+                primary: true,
+                onClick: async () => {
+                  try {
+                    await invoke("reset_sprache_cmd");
+                    openMessageModal({
+                      title: "Information",
+                      message: "Please restart the program to reactivate the old settings!",
+                      onClose: () => {
+                        closeModal();
+                        onDbChanged?.();
+                      },
+                    });
+                  } catch (err) {
+                    openMessageModal({ title: "Reset", message: String(err) });
+                  }
+                },
+              },
+              { label: "No" },
+            ],
+          });
+        },
+      },
       { label: "Help", onClick: () => openHelpModal("contents", 23) },
       { label: "Cancel", onClick: closeModal },
-      { label: "OK", primary: true, onClick: async () => {
-        localStorage.setItem("nsm1_comment_rules", JSON.stringify(commentState));
-        localStorage.setItem("nsm1_deficit_foods", JSON.stringify(deficitMap));
-        await invoke("save_sprache_cmd", { meta, headings, activities });
-        closeModal();
-        onDbChanged?.();
-      }},
+      {
+        label: "OK",
+        primary: true,
+        onClick: () => {
+          openMessageModal({
+            title: "Confirmation",
+            message: "Should changes be saved? To activate the changes please restart the program.",
+            buttons: [
+              {
+                label: "Yes",
+                primary: true,
+                onClick: async () => {
+                  try {
+                    const cleanHeadings = headings.map((h) => h.trim()).filter(Boolean).slice(0, 30);
+                    const cleanOcc = occRows
+                      .filter((r) => r.label.trim())
+                      .map((r) => [Math.max(0, parseInt(r.rate, 10) || 0), r.label.trim()]);
+                    const cleanSpr = sprRows
+                      .filter((r) => r.label.trim())
+                      .map((r) => [Math.max(0, parseInt(r.rate, 10) || 0), r.label.trim()]);
+                    const cleanDeckung = deckungSections
+                      .map((s) => [s.title.trim(), s.codes.filter(Boolean).slice(0, 12)])
+                      .filter(([t, codes]) => t && codes.length > 0);
+                    await invoke("save_descriptions_cmd", {
+                      meta,
+                      headings: cleanHeadings,
+                      occupations: cleanOcc,
+                      sports: cleanSpr,
+                      deckung: cleanDeckung,
+                    });
+                    try {
+                      localStorage.removeItem("nsm1_comment_rules");
+                      localStorage.removeItem("nsm1_deficit_foods");
+                    } catch {}
+                    closeModal();
+                    await onDbChanged?.();
+                  } catch (err) {
+                    openMessageModal({ title: "Save Error", message: String(err) });
+                  }
+                },
+              },
+              {
+                label: "No",
+                onClick: () => closeModal(),
+              },
+            ],
+          });
+        },
+      },
     ],
     onMount: (bd) => {
       const body = bd.querySelector("#be-body");
-      const recGroups = state.recFiles[state.recFile] || ["Standard group"];
-      const render = () => {
-        bd.querySelectorAll("#be-tabs button").forEach((b) => b.classList.toggle("active", parseInt(b.dataset.t, 10) === tab));
+      const resetBtn = bd.querySelector("#be-reset");
+      const render = async () => {
+        bd.querySelectorAll("#be-tabs button").forEach((b) =>
+          b.classList.toggle("active", parseInt(b.dataset.t, 10) === tab)
+        );
+        if (resetBtn) resetBtn.classList.toggle("hidden", tab === 3);
+
         if (tab === 0) {
-          body.innerHTML = `<table class="modal-table"><thead><tr><th class="num">No.</th><th>Name long</th><th>Name short</th><th>Unit</th><th>Abbr.</th><th class="num">Decimals</th></tr></thead><tbody>
-            ${meta.filter((m) => m.name.trim()).map((m) => `<tr>
+          body.className = "be-scroll";
+          body.innerHTML = `<table class="be-tbl">
+            <colgroup><col style="width:58px"/><col style="width:210px"/><col style="width:190px"/><col style="width:68px"/><col style="width:110px"/></colgroup>
+            <thead><tr><th class="num">Number</th><th>Name long</th><th>Name short</th><th>Unit</th><th class="num">Decimal points</th></tr></thead>
+            <tbody>${meta.map((m) => `<tr>
               <td class="num">${m.index + 1}</td>
-              <td><input data-i="${m.index}" data-k="name" value="${esc(m.name)}" style="width:170px"/></td>
-              <td><input data-i="${m.index}" data-k="short_name" value="${esc(m.short_name)}" style="width:96px"/></td>
-              <td><input data-i="${m.index}" data-k="unit" value="${esc(m.unit)}" style="width:58px"/></td>
-              <td><input data-i="${m.index}" data-k="code" value="${esc(m.code || "")}" style="width:68px"/></td>
-              <td class="num"><input data-i="${m.index}" data-k="decimals" type="number" min="0" max="4" value="${m.decimals}" style="width:50px;text-align:right"/></td>
+              <td class="be-edit-cell"><input data-i="${m.index}" data-k="name" value="${esc(m.name)}" /></td>
+              <td class="be-edit-cell"><input data-i="${m.index}" data-k="short_name" value="${esc(m.short_name)}" /></td>
+              <td class="be-edit-cell"><input data-i="${m.index}" data-k="unit" value="${esc(m.unit)}" /></td>
+              <td class="be-edit-cell num"><input data-i="${m.index}" data-k="decimals" type="number" min="0" max="9" value="${m.decimals}" /></td>
             </tr>`).join("")}</tbody></table>`;
           body.querySelectorAll("input").forEach((inp) => {
-            inp.onchange = () => {
+            inp.oninput = () => {
               const m = meta[parseInt(inp.dataset.i, 10)];
               if (!m) return;
-              if (inp.dataset.k === "decimals") m.decimals = parseInt(inp.value, 10) || 0;
-              else m[inp.dataset.k] = inp.value;
+              if (inp.dataset.k === "decimals") {
+                const n = parseInt(inp.value, 10);
+                m.decimals = Number.isFinite(n) ? Math.max(0, Math.min(9, n)) : 0;
+              } else {
+                m[inp.dataset.k] = inp.value;
+              }
             };
           });
         } else if (tab === 1) {
-          body.innerHTML = `<table class="modal-table"><thead><tr><th>#</th><th>Heading label</th></tr></thead><tbody>
-            ${headings.map((h, i) => `<tr><td>${i + 1}</td><td><input data-i="${i}" value="${esc(h)}" style="width:260px"/></td></tr>`).join("")}</tbody></table>`;
-          body.querySelectorAll("input").forEach((inp) => { inp.onchange = () => { headings[parseInt(inp.dataset.i, 10)] = inp.value; }; });
-        } else if (tab === 2) {
-          body.innerHTML = `<table class="modal-table"><thead><tr><th>Type</th><th>Activity / Sport</th><th class="num">kJ/(kg*h)</th></tr></thead><tbody>
-            ${activities.map((a, i) => `<tr><td>${i < 31 ? "Occupation" : "Sport"}</td>
-              <td><input data-i="${i}" data-k="1" value="${esc(a[1])}" style="width:260px"/></td>
-              <td class="num"><input data-i="${i}" data-k="0" type="number" min="0" value="${a[0]}" style="width:74px;text-align:right"/></td></tr>`).join("")}</tbody></table>`;
+          body.className = "be-scroll";
+          body.innerHTML = `<table class="be-tbl" style="width:320px">
+            <colgroup><col style="width:42px"/><col/></colgroup>
+            <tbody>${headings.map((h, i) => `<tr>
+              <td class="num">${i + 1}</td>
+              <td class="be-edit-cell"><input data-i="${i}" value="${esc(h)}" /></td>
+            </tr>`).join("")}</tbody></table>`;
           body.querySelectorAll("input").forEach((inp) => {
-            inp.onchange = () => {
-              const idx = parseInt(inp.dataset.i, 10);
-              activities[idx][parseInt(inp.dataset.k, 10)] = inp.dataset.k === "0" ? (parseInt(inp.value, 10) || 0) : inp.value;
+            inp.oninput = () => { headings[parseInt(inp.dataset.i, 10)] = inp.value; };
+          });
+        } else if (tab === 2) {
+          body.className = "be-scroll";
+          body.innerHTML = `<table class="be-tbl be-tbl-acts">
+            <colgroup><col/><col style="width:76px"/><col/><col style="width:76px"/></colgroup>
+            <thead><tr><th>Activity</th><th class="num">kJ/(kg*h)</th><th>Sport</th><th class="num">kJ/(kg*h)</th></tr></thead>
+            <tbody>${Array.from({ length: MAX_ACT_ROWS }, (_, i) => `<tr>
+              <td class="be-edit-cell"><input data-side="occ" data-i="${i}" data-k="label" value="${esc(occRows[i].label)}" /></td>
+              <td class="be-edit-cell num"><input data-side="occ" data-i="${i}" data-k="rate" type="number" min="0" value="${esc(occRows[i].rate)}" /></td>
+              <td class="be-edit-cell"><input data-side="spr" data-i="${i}" data-k="label" value="${esc(sprRows[i].label)}" /></td>
+              <td class="be-edit-cell num"><input data-side="spr" data-i="${i}" data-k="rate" type="number" min="0" value="${esc(sprRows[i].rate)}" /></td>
+            </tr>`).join("")}</tbody></table>`;
+          body.querySelectorAll("input").forEach((inp) => {
+            inp.oninput = () => {
+              const row = (inp.dataset.side === "occ" ? occRows : sprRows)[parseInt(inp.dataset.i, 10)];
+              if (row) row[inp.dataset.k] = inp.value;
             };
           });
-        } else if (tab === 3) {
-          const targetOpts = `<option value="-1">Body weight</option>${validNutrients.map((m) => `<option value="${m.index}">${esc(m.name)}</option>`).join("")}`;
-          body.innerHTML = `
-            <div style="padding:8px;display:flex;flex-direction:column;gap:8px">
-              <div class="dlg-split" style="align-items:flex-start">
-                <div class="field" style="width:180px;flex-shrink:0">
-                  <label>Nutrient comparison group</label>
-                  <select id="tc-grp">${recGroups.map((g, i) => `<option value="${i}" ${i === commentState.groupIdx ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
-                </div>
-                <textarea id="tc-memo" rows="2" placeholder="Comment summary note..." style="flex:1">${esc(commentState.memo || "")}</textarea>
-              </div>
-              <div class="flex-row" style="gap:16px;align-items:flex-end">
-                <div class="field" style="width:180px">
-                  <label>Weight/Nutrients</label>
-                  <select id="tc-target">${targetOpts}</select>
-                </div>
-                <div class="field">
-                  <label>Comparison with recommendations</label>
-                  <div class="flex-row" style="gap:14px;padding:3px 0">
-                    <label class="dlg-radio"><input type="radio" name="tc-mode" value="pct" ${commentState.mode !== "abs" ? "checked" : ""} /> %</label>
-                    <label class="dlg-radio"><input type="radio" name="tc-mode" value="abs" ${commentState.mode === "abs" ? "checked" : ""} /> absolut</label>
-                  </div>
-                </div>
-              </div>
-              <div class="dlg-col" style="gap:5px">
-                ${commentState.rows.map((r, ri) => `
-                  <div class="flex-row" style="gap:6px;flex-wrap:nowrap;align-items:flex-start">
-                    <select class="tc-op" data-r="${ri}" style="width:44px">
-                      <option value="<" ${r.op === "<" ? "selected" : ""}>&lt;</option>
-                      <option value=">" ${r.op === ">" ? "selected" : ""}>&gt;</option>
-                    </select>
-                    <input class="tc-k" data-r="${ri}" type="text" value="${esc(r.threshold)}" style="width:48px;text-align:right" />
-                    <textarea class="tc-m" data-r="${ri}" rows="1" style="flex:1;min-width:0">${esc(r.text)}</textarea>
-                  </div>`).join("")}
-              </div>
-            </div>`;
-          body.querySelector("#tc-grp").onchange = (e) => { commentState.groupIdx = parseInt(e.target.value, 10) || 0; };
-          body.querySelector("#tc-memo").onchange = (e) => { commentState.memo = e.target.value; };
-          const tgtEl = body.querySelector("#tc-target");
-          tgtEl.value = String(commentState.targetIdx ?? -1);
-          tgtEl.onchange = (e) => { commentState.targetIdx = parseInt(e.target.value, 10); };
-          body.querySelectorAll('input[name="tc-mode"]').forEach((r) => { r.onchange = () => { commentState.mode = r.value; }; });
-          body.querySelectorAll(".tc-op").forEach((s) => { s.onchange = () => { commentState.rows[parseInt(s.dataset.r, 10)].op = s.value; }; });
-          body.querySelectorAll(".tc-k").forEach((inp) => { inp.onchange = () => { commentState.rows[parseInt(inp.dataset.r, 10)].threshold = inp.value; }; });
-          body.querySelectorAll(".tc-m").forEach((ta) => { ta.onchange = () => { commentState.rows[parseInt(ta.dataset.r, 10)].text = ta.value; }; });
         } else {
-          const list = deficitMap[String(deficitNutIdx)] || [];
+          body.className = "";
+          const validNutrients = meta.filter((m) => m.name.trim());
+          if (!validNutrients.some((m) => m.index === deficitNutIdx)) {
+            deficitNutIdx = validNutrients[0]?.index ?? 0;
+          }
+          const curMeta = meta[deficitNutIdx] || { unit: "" };
+          const sec = findDeckungSection(deficitNutIdx);
+          const codes = (sec?.codes || []).slice(0, 12);
+          const gen = ++deckFetchGen;
+          let items = [];
+          if (codes.length) {
+            try {
+              items = await invoke("get_deckung_details_cmd", {
+                codes,
+                nutrientIndex: deficitNutIdx,
+                kcal: Boolean(state.kcal),
+              });
+            } catch {
+              items = [];
+            }
+          }
+          if (gen !== deckFetchGen || tab !== 3) return;
           body.innerHTML = `
             <div style="padding:8px">
               <div style="font-size:12px;font-weight:600;margin-bottom:6px">Foods for compensation of nutrient deficits</div>
-              <div class="dlg-split" style="align-items:flex-start">
-                <div class="field" style="width:160px;flex-shrink:0">
+              <div class="dlg-split" style="align-items:flex-start;gap:10px">
+                <div class="field" style="width:170px;flex-shrink:0">
                   <label>Nutrient</label>
                   <select id="df-nut">${validNutrients.map((m) => `<option value="${m.index}" ${m.index === deficitNutIdx ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
                 </div>
-                <div class="modal-scroll" style="flex:1;height:270px"><table class="modal-table">
-                  <thead><tr><th>Code</th><th>Food</th><th class="num">Per 100g</th></tr></thead>
-                  <tbody id="df-tb">${list.length ? list.map((it, i) => `<tr class="${i === deficitSelRow ? "selected" : ""}" data-i="${i}"><td><code>${esc(it.code)}</code></td><td>${esc(it.name)}</td><td class="num">${esc(it.val ?? "-")}</td></tr>`).join("") : `<tr><td colspan="3" style="text-align:center;color:var(--muted)">No custom foods configured for this nutrient</td></tr>`}</tbody>
-                </table></div>
-                <fieldset class="dlg-groupbox" style="width:100px;flex-shrink:0">
+                <div class="be-scroll" style="flex:1;height:318px">
+                  <table class="be-tbl">
+                    <colgroup><col style="width:30px"/><col/><col style="width:64px"/><col style="width:76px"/></colgroup>
+                    <thead><tr><th class="num"></th><th>Food</th><th class="num">${esc(unitEnergyLabel())}</th><th class="num">${esc(curMeta.unit || "-")}</th></tr></thead>
+                    <tbody id="df-tb">${Array.from({ length: 12 }, (_, r) => {
+                      const it = items[r];
+                      const eTxt = it ? String(f32RoundHalfEven(it.energyPer100g, 0)) : "";
+                      const nTxt = it ? (Number(it.nutrientPer100g) >= 0 ? f32RoundHalfEven(it.nutrientPer100g, 1) : "-") : "";
+                      return `<tr class="${r === deficitSelRow ? "selected" : ""}" data-r="${r}" style="cursor:pointer">
+                        <td class="num">${r + 1}</td>
+                        <td>${it ? esc(it.name) : ""}</td>
+                        <td class="num">${esc(eTxt)}</td>
+                        <td class="num">${esc(nTxt)}</td>
+                      </tr>`;
+                    }).join("")}</tbody>
+                  </table>
+                </div>
+                <fieldset class="dlg-groupbox" style="width:94px;flex-shrink:0">
                   <legend>Food</legend>
                   <button type="button" id="df-add">Add</button>
                   <button type="button" id="df-del">Delete</button>
                 </fieldset>
               </div>
             </div>`;
-          body.querySelector("#df-nut").onchange = (e) => { deficitNutIdx = parseInt(e.target.value, 10) || 0; deficitSelRow = 0; render(); };
-          body.querySelectorAll("#df-tb tr[data-i]").forEach((tr) => {
-            tr.onclick = () => { deficitSelRow = parseInt(tr.dataset.i, 10); render(); };
+          body.querySelector("#df-nut").onchange = (e) => {
+            deficitNutIdx = parseInt(e.target.value, 10) || 0;
+            deficitSelRow = 0;
+            render();
+          };
+          body.querySelectorAll("#df-tb tr[data-r]").forEach((tr) => {
+            tr.onclick = () => {
+              deficitSelRow = parseInt(tr.dataset.r, 10);
+              body.querySelectorAll("#df-tb tr[data-r]").forEach((row) =>
+                row.classList.toggle("selected", parseInt(row.dataset.r, 10) === deficitSelRow)
+              );
+            };
           });
+          const insertFoodCode = (code) => {
+            let targetSec = findDeckungSection(deficitNutIdx);
+            if (!targetSec) {
+              const title = meta[deficitNutIdx]?.name?.trim();
+              if (!title) return;
+              targetSec = { title, codes: [] };
+              deckungSections.push(targetSec);
+            }
+            if (deficitSelRow < targetSec.codes.length) {
+              targetSec.codes.splice(deficitSelRow, 0, code);
+            } else {
+              targetSec.codes.push(code);
+              deficitSelRow = Math.min(11, targetSec.codes.length - 1);
+            }
+            if (targetSec.codes.length > 12) targetSec.codes.length = 12;
+            render();
+          };
           body.querySelector("#df-add").onclick = () => {
-            openFoodSelectModal({
-              onPickFood: (h) => {
-                const k = String(deficitNutIdx);
-                if (!deficitMap[k]) deficitMap[k] = [];
-                deficitMap[k].push({ code: h.code, name: h.name, val: h.energyKcal?.toFixed?.(1) || "-" });
-                deficitSelRow = deficitMap[k].length - 1;
-                render();
+            openInputBoxModal({
+              title: "Adding food",
+              prompt: "Please enter part of the food name",
+              onOk: async (q) => {
+                const query = String(q || "").trim();
+                let hits = [];
+                try {
+                  hits = await invoke("search_foods_advanced_cmd", {
+                    query,
+                    groupPrefixes: [],
+                    criteria: [],
+                    useNormalPortion: false,
+                    kcal: Boolean(state.kcal),
+                    tolerancePct: 10.0,
+                    sortByGroup: false,
+                    displayIndices: [],
+                    sortMode: "none",
+                    limit: 200,
+                  });
+                } catch (err) {
+                  openMessageModal({ title: "Adding food", message: String(err) });
+                  return;
+                }
+                if (!hits.length) {
+                  openMessageModal({
+                    title: "Information",
+                    message: "No food found! Please try less letters, no capitals or different writing.",
+                  });
+                  return;
+                }
+                if (hits.length === 1) {
+                  insertFoodCode(hits[0].code);
+                  return;
+                }
+                openFoodSelectModal({
+                  initialQuery: query,
+                  preloadedHits: hits,
+                  onPickFood: (h) => {
+                    if (h?.code) insertFoodCode(h.code);
+                  },
+                });
               },
             });
           };
           body.querySelector("#df-del").onclick = () => {
-            const k = String(deficitNutIdx);
-            if (deficitMap[k]?.[deficitSelRow]) {
-              deficitMap[k].splice(deficitSelRow, 1);
-              deficitSelRow = Math.max(0, deficitSelRow - 1);
+            const targetSec = findDeckungSection(deficitNutIdx);
+            if (targetSec && deficitSelRow < targetSec.codes.length) {
+              targetSec.codes.splice(deficitSelRow, 1);
               render();
             }
           };
         }
       };
-      bd.addEventListener("be-render", render);
-      bd.querySelectorAll("#be-tabs button").forEach((b) => { b.onclick = () => { tab = parseInt(b.dataset.t, 10); render(); }; });
+      bd.querySelectorAll("#be-tabs button").forEach((b) => {
+        b.onclick = () => {
+          tab = parseInt(b.dataset.t, 10);
+          render();
+        };
+      });
       render();
     },
   });

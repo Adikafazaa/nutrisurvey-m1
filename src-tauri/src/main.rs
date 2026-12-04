@@ -16,9 +16,10 @@ use crate::core::{
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, parse_winebis_defaults,
     prune_rezepte_against_foods,
-    read_lm_info_entry, recalculate_all_recipes_to_disk, reset_rcd_from_org, rows_to_diet_items,
+    read_lm_info_entry, recalculate_all_recipes_to_disk, reset_rcd_from_org, reset_sprache_from_org,
+    resolve_deckung_path, rows_to_diet_items,
     sanitize_display_indices, save_anthro_children, save_bls, save_changed_recipe_to_disk,
-    save_rcd_file, save_record_as_recipe_to_disk, save_sprache_full,
+    save_deckung, save_rcd_file, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
@@ -44,6 +45,7 @@ struct AppState {
     gruppen_tree: Vec<FoodGroupTree>,
     rec_files: HashMap<String, Vec<RecGroup>>,
     headings: Vec<String>,
+    occupation_count: usize,
     activities: Vec<(u32, String)>,
     deckung: Vec<(String, Vec<String>)>,
     recipes: HashMap<String, RecipeEntry>,
@@ -70,7 +72,9 @@ struct LoadedDatasetInfo {
     nutrient_stats: Vec<[f32; 4]>,
     presets: Vec<PresetInfo>,
     headings: Vec<String>,
+    occupation_count: usize,
     activities: Vec<(u32, String)>,
+    deckung: Vec<(String, Vec<String>)>,
     portion_units: Vec<String>,
     retention: Vec<RetentionScheme>,
     default_rec_file: Option<String>,
@@ -151,7 +155,10 @@ struct DeficitReport {
 fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedDatasetInfo, String> {
     let path = PathBuf::from(&dir);
     let (meta, units) = parse_sprache(&path.join("sprache.dat"))?;
-    let (headings, activities) = parse_sprache_extras(&path.join("sprache.dat")).unwrap_or_default();
+    let (headings, occupations, sports) = parse_sprache_extras(&path.join("sprache.dat")).unwrap_or_default();
+    let occupation_count = occupations.len();
+    let mut activities = occupations;
+    activities.extend(sports);
     let foods = parse_bls(&path.join("bls.dat"), &units)?;
     let by_code: HashMap<String, usize> = foods
         .iter()
@@ -165,7 +172,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         parse_gruppen(&path.join("gruppen.dat")).unwrap_or_default()
     };
     let gruppen_tree = parse_gruppen_tree(&path.join("gruppen.dat")).unwrap_or_default();
-    let deckung = parse_deckung(&path.join("DECKUNG.DAT")).unwrap_or_default();
+    let deckung = parse_deckung(&resolve_deckung_path(&path)).unwrap_or_default();
     let recipes = parse_rezepte(&path.join("rezepte.dat")).unwrap_or_default();
     let retention = parse_retention_schemes(&path.join("Naehrstoff_Erhaltung.dat")).unwrap_or_default();
     let lms = parse_ant_new(&path.join("ant_new.dat")).unwrap_or_default();
@@ -232,8 +239,9 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     st.gruppen_tree = gruppen_tree;
     st.rec_files = rec_files;
     st.headings = headings.clone();
+    st.occupation_count = occupation_count;
     st.activities = activities.clone();
-    st.deckung = deckung;
+    st.deckung = deckung.clone();
     st.recipes = recipes;
     st.retention = retention.clone();
     st.lms = lms;
@@ -248,7 +256,9 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         nutrient_stats,
         presets,
         headings,
+        occupation_count,
         activities,
+        deckung,
         portion_units,
         retention,
         default_rec_file,
@@ -1067,19 +1077,91 @@ fn save_record_as_recipe_cmd(
     save_record_as_recipe_to_disk(&dir, units, foods, by_code, recipes, &name, &ingredients)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeckungRowItem {
+    code: String,
+    name: String,
+    energy_per_100g: f32,
+    nutrient_per_100g: f32,
+}
+
 #[tauri::command]
-fn save_sprache_cmd(
+fn get_deckung_details_cmd(
+    codes: Vec<String>,
+    nutrient_index: usize,
+    kcal: bool,
+    state: State<Mutex<AppState>>,
+) -> Result<Vec<DeckungRowItem>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    let factor = if kcal { KCAL_FACTOR } else { 1.0 };
+    Ok(codes
+        .into_iter()
+        .map(|code| {
+            if let Some(&idx) = st.by_code.get(&code) {
+                let f = &st.foods[idx];
+                let raw_e = f.nutrients[0].max(0.0);
+                let nutrient_per_100g = *f.nutrients.get(nutrient_index).unwrap_or(&-1.0);
+                DeckungRowItem {
+                    code,
+                    name: f.name.clone(),
+                    energy_per_100g: raw_e / factor,
+                    nutrient_per_100g,
+                }
+            } else {
+                DeckungRowItem {
+                    name: code.clone(),
+                    code,
+                    energy_per_100g: 0.0,
+                    nutrient_per_100g: -1.0,
+                }
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn save_descriptions_cmd(
     meta: Vec<NutrientMeta>,
     headings: Vec<String>,
-    activities: Vec<(u32, String)>,
+    occupations: Vec<(u32, String)>,
+    sports: Vec<(u32, String)>,
+    deckung: Vec<(String, Vec<String>)>,
     state: State<Mutex<AppState>>,
 ) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    save_sprache_full(&dir.join("sprache.dat"), &meta, &headings, &activities)?;
-    st.meta = meta;
-    st.headings = headings;
-    st.activities = activities;
+    save_sprache_full(&dir.join("sprache.dat"), &meta, &headings, &occupations, &sports)?;
+    save_deckung(&resolve_deckung_path(&dir), &deckung)?;
+    let (re_meta, _) = parse_sprache(&dir.join("sprache.dat"))?;
+    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&dir.join("sprache.dat"))?;
+    let occ_count = re_occ.len();
+    let mut merged = re_occ;
+    merged.extend(re_spr);
+    let re_deckung = parse_deckung(&resolve_deckung_path(&dir)).unwrap_or_default();
+    st.meta = re_meta;
+    st.headings = re_headings;
+    st.occupation_count = occ_count;
+    st.activities = merged;
+    st.deckung = re_deckung;
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_sprache_cmd(state: State<Mutex<AppState>>) -> Result<(), String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    reset_sprache_from_org(&dir)?;
+    let (re_meta, re_units) = parse_sprache(&dir.join("sprache.dat"))?;
+    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&dir.join("sprache.dat"))?;
+    let occ_count = re_occ.len();
+    let mut merged = re_occ;
+    merged.extend(re_spr);
+    st.meta = re_meta;
+    st.units = re_units;
+    st.headings = re_headings;
+    st.occupation_count = occ_count;
+    st.activities = merged;
     Ok(())
 }
 
@@ -1474,6 +1556,7 @@ fn main() {
             gruppen_tree: Vec::new(),
             rec_files: HashMap::new(),
             headings: Vec::new(),
+            occupation_count: 31,
             activities: Vec::new(),
             deckung: Vec::new(),
             recipes: HashMap::new(),
@@ -1520,7 +1603,9 @@ fn main() {
             save_recipe_cmd,
             recalculate_all_recipes_cmd,
             save_record_as_recipe_cmd,
-            save_sprache_cmd,
+            save_descriptions_cmd,
+            reset_sprache_cmd,
+            get_deckung_details_cmd,
             run_multi_analysis_cmd,
             build_shopping_list_cmd,
             load_foodfreq_cmd,

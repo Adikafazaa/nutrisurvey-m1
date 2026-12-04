@@ -85,7 +85,9 @@ async function loadFolder(dir) {
     ? sanitizeDisplayIndices(info.defaultDisplayIndices)
     : sanitizeDisplayIndices(state.displayIndices);
   if (info.headings?.length) state.headings = info.headings;
+  state.occupationCount = Number.isInteger(info.occupationCount) ? info.occupationCount : 31;
   state.activities = info.activities || [];
+  state.deckung = info.deckung || [];
   state.portionUnits = info.portionUnits || [];
   state.retention = info.retention || [];
   const rcdNames = Object.keys(info.recFiles).sort();
