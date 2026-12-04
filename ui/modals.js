@@ -3744,7 +3744,7 @@ const HELP_TOPICS = [
   { group: "Help for the program functions", title: "Read and change recommendations", body: "Edit nutrient target tables across .rcd files or reset them from .org defaults." },
   { group: "Help for the program functions", title: "Modification of nutrient description, headings and groups for energy values", body: "Edit sprache.dat labels across Nutrients, Headings, Activities, and Foods for deficit supply." },
   { group: "Help for the program functions", title: "Import of data from a previous version of NutriSurvey", body: "Import foods/recipes, recommendation files, deficit lists, and FFQ templates from an older installation folder." },
-  { group: "Help for the program functions", title: "Individual anthropometric assessment", body: "Track child measurements and compute WHO LMS WAZ, HAZ, WHZ, BMI, BMIZ, % of median, and percentile curves." },
+  { group: "Help for the program functions", title: "Individual anthropometric assessment", body: "Track child measurements and compute NCHS 1977 WAZ, HAZ, WHZ, BMI, % of median, percentiles, and growth curves." },
 ];
 
 export function openHelpModal(mode = "contents", initialTopic = 0) {

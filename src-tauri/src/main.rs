@@ -1505,7 +1505,8 @@ fn compute_anthro_cmd(
     state: State<Mutex<AppState>>,
 ) -> Result<AnthroResult, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    if st.lms.len() < 1604 && st.who2005.len() < 13546 && !use_nchs.unwrap_or(false) {
+    let nchs = use_nchs.unwrap_or(true);
+    if !nchs && st.lms.len() < 1604 && st.who2005.len() < 13546 {
         return Err("ant_new.dat LMS reference table not loaded".into());
     }
     let who = if st.who2005.len() >= 13546 { Some(st.who2005.as_slice()) } else { None };
@@ -1518,7 +1519,7 @@ fn compute_anthro_cmd(
         height_cm,
         edema.unwrap_or(false),
         measured_as.as_deref(),
-        use_nchs.unwrap_or(false),
+        nchs,
     ))
 }
 
@@ -1526,11 +1527,12 @@ fn compute_anthro_cmd(
 fn get_anthro_curves_cmd(
     sex: String,
     metric: String,
+    use_nchs: Option<bool>,
     state: State<Mutex<AppState>>,
 ) -> Result<Vec<AnthroCurvePoint>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let who = if st.who2005.len() >= 13546 { Some(st.who2005.as_slice()) } else { None };
-    Ok(compute_anthro_curve_series(&st.lms, who, &sex, &metric))
+    Ok(compute_anthro_curve_series(&st.lms, who, &sex, &metric, use_nchs.unwrap_or(true)))
 }
 
 fn main() {

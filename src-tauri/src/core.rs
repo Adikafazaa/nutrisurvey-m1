@@ -4707,14 +4707,39 @@ pub fn parse_anthro_children(path: &Path) -> Result<Vec<AnthroChild>, String> {
         let p: Vec<&str> = s.split(sep).collect();
         if p.len() == 3 { format!("{}{}{}{}{}", p[1], sep, p[0], sep, p[2]) } else { s.to_string() }
     };
+    let strip_ai = |s: &str| -> String {
+        let t = s.trim();
+        t.strip_prefix("AI: ")
+            .or_else(|| t.strip_prefix("AI:"))
+            .unwrap_or(t)
+            .trim()
+            .to_string()
+    };
     let mut out = Vec::new();
     for blk in blocks.iter().skip(1) {
-        let ls: Vec<&str> = blk.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
-        if ls.len() < 3 {
+        let raw_lines: Vec<&str> = blk
+            .lines()
+            .skip_while(|l| l.trim().is_empty())
+            .collect();
+        if raw_lines.len() < 3 {
+            continue;
+        }
+        let name = raw_lines[0].trim().to_string();
+        let sex = raw_lines[1].trim().to_string();
+        let birthdate = norm_date(raw_lines[2].trim());
+        if name.is_empty() && sex.is_empty() && birthdate.is_empty() {
             continue;
         }
         let mut visits = Vec::new();
-        for l in ls.iter().skip(4) {
+        let (info, visit_start) = match raw_lines.get(3) {
+            Some(l) if !l.contains('\t') => (strip_ai(l), 4_usize),
+            _ => (String::new(), 3_usize),
+        };
+        for l in raw_lines.iter().skip(visit_start) {
+            let t = l.trim();
+            if t.is_empty() {
+                continue;
+            }
             let cols: Vec<&str> = l.split('\t').collect();
             if cols.len() >= 3 {
                 let w = cols[1].trim().replace(',', ".").parse::<f32>().unwrap_or(0.0);
@@ -4722,27 +4747,52 @@ pub fn parse_anthro_children(path: &Path) -> Result<Vec<AnthroChild>, String> {
                 visits.push(AnthroVisit { date: norm_date(cols[0].trim()), weight_kg: w, height_cm: h });
             }
         }
-        out.push(AnthroChild {
-            name: ls[0].to_string(),
-            sex: ls[1].to_string(),
-            birthdate: norm_date(ls[2]),
-            info: ls.get(3).map(|s| (*s).to_string()).unwrap_or_default(),
-            visits,
-        });
+        out.push(AnthroChild { name, sex, birthdate, info, visits });
     }
     Ok(out)
+}
+
+fn fmt_anthro_num(v: f32) -> String {
+    let r = (v as f64 * 10.0).round_ties_even() / 10.0;
+    let s = format!("{:.1}", r);
+    s.strip_suffix(".0").unwrap_or(&s).replace('.', ",")
 }
 
 pub fn save_anthro_children(path: &Path, children: &[AnthroChild]) -> Result<(), String> {
     let mut out = String::from("dmy\r\n");
     for ch in children {
+        let sex = if ch.sex.eq_ignore_ascii_case("m")
+            || ch.sex.eq_ignore_ascii_case("b")
+            || ch.sex.eq_ignore_ascii_case("boy")
+        {
+            "m"
+        } else {
+            "f"
+        };
+        let info_flat = ch.info.replace(['\r', '\n'], " ");
+        let info_trim = info_flat.trim();
         out.push_str("¥\r\n");
-        out.push_str(&format!("{}\r\n{}\r\n{}\r\n{}\r\n", ch.name, ch.sex, ch.birthdate, if ch.info.is_empty() { " " } else { &ch.info }));
+        out.push_str(&format!(
+            "{}\r\n{}\r\n{}\r\nAI: {}\r\n",
+            ch.name.trim(),
+            sex,
+            ch.birthdate.trim(),
+            info_trim
+        ));
         for v in &ch.visits {
-            out.push_str(&format!("{}\t{}\t{}\r\n", v.date, v.weight_kg, v.height_cm));
+            let dt = v.date.trim();
+            if dt.is_empty() || (v.weight_kg <= 0.0 && v.height_cm <= 0.0) {
+                continue;
+            }
+            out.push_str(&format!(
+                "{}\t{}\t{}\r\n",
+                dt,
+                fmt_anthro_num(v.weight_kg),
+                fmt_anthro_num(v.height_cm)
+            ));
         }
     }
-    fs::write(path, encode_cp1252(&out)).map_err(|e| format!("Failed saving anthro_data.dat: {e}"))
+    write_dat_with_backup(path, &encode_cp1252(&out), "anthro_data.dat")
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -5199,8 +5249,69 @@ pub fn compute_anthro_curve_series(
     who2005: Option<&[WhoLmsRow]>,
     sex: &str,
     metric: &str,
+    use_nchs: bool,
 ) -> Vec<AnthroCurvePoint> {
     let is_boy = sex.eq_ignore_ascii_case("m") || sex.eq_ignore_ascii_case("b") || sex.eq_ignore_ascii_case("boy");
+    let z_levels = [-3.0_f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
+
+    if use_nchs {
+        let nchs_sd = |lo: f64, med: f64, hi: f64| -> [f32; 7] {
+            let mut sd = [0.0_f32; 7];
+            for (k, &z) in z_levels.iter().enumerate() {
+                let v = if z <= 0.0 {
+                    med + (z / 1.8807936) * (med - lo)
+                } else {
+                    med + (z / 1.8807936) * (hi - med)
+                };
+                sd[k] = v.max(0.0) as f32;
+            }
+            sd
+        };
+        if metric == "whz" {
+            let len_tbl = if is_boy { NCHS_WHZ_LEN_M } else { NCHS_WHZ_LEN_W };
+            let std_tbl = if is_boy { NCHS_WHZ_STAND_M } else { NCHS_WHZ_STAND_W };
+            let max_h = if is_boy { 145 } else { 137 };
+            return (49..=max_h)
+                .step_by(2)
+                .filter_map(|h_int| {
+                    let h = h_int as f32;
+                    let tbl = if h < 86.0 { len_tbl } else { std_tbl };
+                    let p = tbl.iter().rfind(|p| h >= p.0 && h < p.1)?;
+                    let dx = (h - p.2) as f64;
+                    Some(AnthroCurvePoint {
+                        x: h,
+                        sd: nchs_sd(eval_cubic(dx, &p.3), eval_cubic(dx, &p.4), eval_cubic(dx, &p.5)),
+                    })
+                })
+                .collect();
+        }
+        let mut months: Vec<f32> = (0..=213).step_by(3).map(|m| m as f32).collect();
+        months.push(215.99);
+        return months
+            .into_iter()
+            .filter_map(|m| {
+                let sd = if metric == "haz" {
+                    if is_boy {
+                        let p = NCHS_HAZ_M.iter().rfind(|p| m >= p.0 && m < p.1)?;
+                        let dx = (m - p.2) as f64;
+                        nchs_sd(eval_cubic(dx, &p.3), eval_cubic(dx, &p.4), eval_cubic(dx, &p.5))
+                    } else {
+                        let lo = eval_nchs1(NCHS_HAZ_W_LO, m)?;
+                        let med = eval_nchs1(NCHS_HAZ_W_MED, m)?;
+                        let hi = eval_nchs1(NCHS_HAZ_W_HI, m)?;
+                        nchs_sd(lo, med, hi)
+                    }
+                } else {
+                    let tbl = if is_boy { NCHS_WAZ_M } else { NCHS_WAZ_W };
+                    let p = tbl.iter().rfind(|p| m >= p.0 && m < p.1)?;
+                    let dx = (m - p.2) as f64;
+                    nchs_sd(eval_cubic(dx, &p.3), eval_cubic(dx, &p.4), eval_cubic(dx, &p.5))
+                };
+                Some(AnthroCurvePoint { x: m / 12.0, sd })
+            })
+            .collect();
+    }
+
     let val_from_lms = |l: f64, m: f64, s: f64, z: f64| -> f32 {
         let v = if l.abs() < 1e-6 {
             m * (s * z).exp()
@@ -5209,7 +5320,6 @@ pub fn compute_anthro_curve_series(
         };
         v as f32
     };
-    let z_levels = [-3.0_f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0];
 
     if let Some(who) = who2005.filter(|w| w.len() >= 13546) {
         if metric == "whz" {
@@ -7336,6 +7446,48 @@ mod tests {
         assert_eq!(read_f32_le(&up_708, 0x0D2 + 44 * 4), 12.5);
         assert_eq!(read_f32_le(&up_708, 0x0D2 + 133 * 4), 77.0);
         assert_eq!(read_f32_le(&up_708, 0x452), 100.0);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn anthro_nchs_and_data_roundtrip_preserve_ai_commas_and_bak() {
+        let base = std::env::temp_dir().join("ns_anthro_156_test");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let dat = base.join("anthro_data.dat");
+
+        // Write native-like file with ReadOnly attribute
+        let sample = "dmy\r\n¥\r\nKofi Kwanza\r\nf\r\n25/10/2001\r\nAI: Additional information\r\n25/10/2005\t16,6\t100\r\n";
+        fs::write(&dat, encode_cp1252(sample)).unwrap();
+        let mut p = fs::metadata(&dat).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&dat, p).unwrap();
+
+        let mut parsed = parse_anthro_children(&dat).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "Kofi Kwanza");
+        assert_eq!(parsed[0].info, "Additional information");
+        assert!((parsed[0].visits[0].weight_kg - 16.6).abs() < 1e-4);
+        assert_eq!(parsed[0].visits[0].height_cm, 100.0);
+
+        // Include empty row (should be pruned) & save (should create .bak & clear ReadOnly)
+        parsed[0].visits.push(AnthroVisit { date: "".into(), weight_kg: 0.0, height_cm: 0.0 });
+        parsed[0].sex = "boy".into();
+        save_anthro_children(&dat, &parsed).unwrap();
+
+        assert!(base.join("anthro_data.bak").exists());
+        let saved_text = decode_cp1252(&fs::read(&dat).unwrap());
+        assert!(saved_text.contains("\r\nm\r\n25/10/2001\r\nAI: Additional information\r\n25/10/2005\t16,6\t100\r\n"));
+        assert_eq!(parse_anthro_children(&dat).unwrap()[0].visits.len(), 1);
+
+        // NCHS 1977 metrics & curves work without ant_new.dat / who2005
+        let m = compute_anthro_metrics_with_opts(&[], None, "f", 1461.0, 16.6, 100.0, false, None, true);
+        assert!(m.waz.is_some() && m.haz.is_some() && m.whz.is_some() && m.bmiz.is_none());
+        let c_wa = compute_anthro_curve_series(&[], None, "w", "waz", true);
+        assert!(c_wa.first().unwrap().x == 0.0 && (c_wa.last().unwrap().x - 18.0).abs() < 0.05);
+        let c_wh = compute_anthro_curve_series(&[], None, "w", "whz", true);
+        assert!(c_wh.first().unwrap().x == 49.0 && c_wh.last().unwrap().x == 137.0);
 
         let _ = fs::remove_dir_all(&base);
     }

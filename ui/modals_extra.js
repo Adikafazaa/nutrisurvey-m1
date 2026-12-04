@@ -3859,7 +3859,7 @@ export function openImportPreviousModal(onDbChanged) {
   });
 }
 
-// B24 + B25. Tanth_cf -> TGrafikanthro — Individual anthropometric assessment
+// B24 + B25. Tanth_cf -> TGrafikanthro — Individual anthropometric assessment (NCHS 1977)
 export async function openAnthroModal() {
   let children = [];
   try {
@@ -3868,28 +3868,95 @@ export async function openAnthroModal() {
     openMessageModal({ title: "Anthropometry", message: String(err) });
     return;
   }
-  if (!children.length) {
-    children = [{ name: "Sample Child", sex: "girl", birthdate: "01.01.2022", info: "", visits: [{ date: "01.06.2023", weightKg: 10.2, heightCm: 78.0 }] }];
-  }
-  let cIdx = 0;
-  let vIdx = 0;
 
+  const fmtDate = (d) => {
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    return `${dd}.${mm}.${d.getFullYear()}`;
+  };
+  const today = new Date();
+  const dob4Y = new Date(today.getFullYear() - 4, today.getMonth(), today.getDate());
+  const makeDefaultChild = () => ({
+    name: "",
+    sex: "girl",
+    birthdate: fmtDate(dob4Y),
+    info: "",
+    visits: [{ date: fmtDate(today), weightKg: 16, heightCm: 102 }],
+  });
+  const cloneChild = (c) => ({
+    name: c.name || "",
+    sex: c.sex || "girl",
+    birthdate: c.birthdate || "",
+    info: c.info || "",
+    visits: (c.visits || []).map((v) => ({
+      date: v.date || "",
+      weightKg: Number(v.weightKg) || 0,
+      heightCm: Number(v.heightCm) || 0,
+    })),
+  });
+  const splitChildName = (raw) => {
+    const s = String(raw || "").trim();
+    if (!s) return ["", ""];
+    if (s.includes(",")) {
+      const [a, ...rest] = s.split(",");
+      return [a.trim(), rest.join(",").trim()];
+    }
+    const sp = s.indexOf(" ");
+    return sp >= 0 ? [s.slice(0, sp).trim(), s.slice(sp + 1).trim()] : [s, ""];
+  };
+  const joinChildName = (fam, fst) => [String(fam || "").trim(), String(fst || "").trim()].filter(Boolean).join(" ");
   const parseDmy = (s) => {
-    const parts = String(s || "").trim().split(/[./-]/).map((n) => parseInt(n, 10));
-    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-    const [d, m, y] = parts;
-    if (d < 1 || d > 31 || m < 1 || m > 12 || !y) return null;
-    return Date.UTC(y < 100 ? 2000 + y : y, m - 1, d);
+    const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    const d = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const yrRaw = parseInt(m[3], 10);
+    const y = m[3].length <= 2 ? (yrRaw < 50 ? 2000 + yrRaw : 1900 + yrRaw) : yrRaw;
+    if (d < 1 || d > 31 || mo < 1 || mo > 12 || y < 1900) return null;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+    return dt.getTime();
   };
   const calcAgeDays = (dob, exam) => {
-    const a = parseDmy(dob), b = parseDmy(exam);
-    if (a == null || b == null) return 365;
-    return Math.max(0, Math.round((b - a) / 86400000));
+    const a = parseDmy(dob);
+    const b = parseDmy(exam);
+    if (a == null || b == null) return null;
+    return Math.round((b - a) / 86400000);
+  };
+  const sortVisitsByDate = (visList) => {
+    visList.sort((a, b) => {
+      const ta = parseDmy(a.date);
+      const tb = parseDmy(b.date);
+      if (ta == null && tb == null) return 0;
+      if (ta == null) return 1;
+      if (tb == null) return -1;
+      return ta - tb;
+    });
+  };
+  const fmtGridNum = (v) => {
+    if (v == null || !Number.isFinite(Number(v)) || Number(v) <= 0) return "";
+    return f32RoundHalfEven(v, 1).replace(/\.0$/, "");
+  };
+  const hasVisitData = (v) => Boolean(String(v?.date || "").trim()) && (Number(v.weightKg) > 0 || Number(v.heightCm) > 0);
+  const labelColorStyle = (z) => {
+    if (z == null || Math.abs(z) >= 98.0) return { text: "NA", bg: "#F0F032", fg: "#000000", isNa: true };
+    const az = Math.abs(z);
+    if (az < 1.0) return { text: f32RoundHalfEven(z, 2), bg: "#008000", fg: "#FFFFFF", isNa: false };
+    if (az < 2.0) return { text: f32RoundHalfEven(z, 2), bg: "#FEB325", fg: "#000000", isNa: false };
+    return { text: f32RoundHalfEven(z, 2), bg: "#FF0000", fg: "#FFFFFF", isNa: false };
   };
 
+  let cIdx = -1; // Native FormCreate/FormActivate: no subject selected initially
+  let draftChild = makeDefaultChild();
+  let vIdx = 0;
+  let dirty = false;
+  let closingNow = false;
+  let attemptClose = closeModal;
+  const activeChild = () => draftChild;
+
   showModal({
-    title: "Anthropometry",
-    width: "900px",
+    title: "Individual anthropometric assessment",
+    width: "1040px",
     bodyHtml: `
       <div class="flex-row" style="justify-content:space-between;margin-bottom:6px">
         <div class="flex-row" style="gap:4px">
@@ -3902,8 +3969,8 @@ export async function openAnthroModal() {
         </div>
         <b style="font-size:13px">Anthropometry child</b>
       </div>
-      <div class="dlg-split" style="align-items:flex-start">
-        <div class="dlg-col" style="width:416px;flex-shrink:0">
+      <div class="dlg-split" style="align-items:flex-start;gap:12px">
+        <div class="dlg-col" style="flex:1 1 484px;min-width:260px">
           <div class="flex-row" style="justify-content:space-between">
             <div class="field"><label>Date of Birth</label><input id="an-dob" type="text" placeholder="dd.mm.yyyy" style="width:110px" /></div>
             <div class="dlg-col" style="gap:4px">
@@ -3911,34 +3978,77 @@ export async function openAnthroModal() {
               <label class="dlg-radio"><input type="radio" name="an-sex" value="boy" /> Boy</label>
             </div>
           </div>
-          <div class="modal-scroll" style="height:280px"><table class="modal-table compact-table">
-            <thead><tr><th>Exam date</th><th class="num">Wt</th><th class="num">Ht</th><th class="num">WAZ</th><th class="num">HAZ</th><th class="num">WHZ</th><th class="num">BMI</th><th class="num">BMIZ</th></tr></thead>
+          <div class="an-scroll"><table id="an-tbl">
+            <colgroup>
+              <col style="width:86px"/><col style="width:60px"/><col style="width:92px"/>
+              <col style="width:50px"/><col style="width:50px"/><col style="width:50px"/>
+              <col style="width:42px"/><col style="width:42px"/>
+            </colgroup>
+            <thead><tr>
+              <th>Examination date</th>
+              <th class="num">Weight (kg)</th>
+              <th class="num">Length/ Height (cm)</th>
+              <th class="num">WAZ</th>
+              <th class="num">HAZ</th>
+              <th class="num">WHZ</th>
+              <th class="num">BMI</th>
+              <th class="num">BMIZ</th>
+            </tr></thead>
             <tbody id="an-pg"></tbody>
           </table></div>
         </div>
-        <div class="dlg-col" style="flex:1">
-          <div class="dlg-split" style="align-items:flex-start">
-            <div class="dlg-col" style="flex:1">
+        <div class="dlg-col" style="flex:0 1 504px;min-width:494px;max-width:100%">
+          <div class="dlg-split" style="align-items:flex-start;gap:8px">
+            <div class="dlg-col" style="flex:1;min-width:0">
               <div class="dlg-split" style="gap:8px">
                 <div class="field" style="flex:1"><label>Family name</label><input id="an-family" type="text" /></div>
                 <div class="field" style="flex:1"><label>First name</label><input id="an-first" type="text" /></div>
               </div>
-              <div class="field"><label>Additional Information</label><textarea id="an-info" rows="2"></textarea></div>
+              <div class="field"><label>Additional Information</label><textarea id="an-info" rows="3"></textarea></div>
             </div>
-            <div class="dlg-col" style="width:170px;flex-shrink:0">
+            <div class="dlg-col" style="width:168px;flex-shrink:0">
               <label style="font-size:11.5px;color:var(--muted)">Please select a child</label>
-              <div class="cn-list" id="an-list" style="min-height:105px;height:105px"></div>
+              <div class="cn-list" id="an-list" style="min-height:112px;height:112px"></div>
             </div>
           </div>
           <fieldset class="dlg-groupbox">
             <legend>Result</legend>
-            <div style="display:grid;grid-template-columns:118px minmax(0, 1fr) 74px 58px;gap:6px;align-items:center;font-size:11.5px">
-              <span></span><span>Percentile (0..100)</span><span class="num">% of median</span><span class="num">Z-score</span>
-              <span>Weight-for-Age</span><div class="anthro-track"><div class="anthro-marker" id="mk-w"></div></div><b class="num" id="pm-w">—</b><b class="num" id="zs-w">—</b>
-              <span>Height-for-Age</span><div class="anthro-track"><div class="anthro-marker" id="mk-h"></div></div><b class="num" id="pm-h">—</b><b class="num" id="zs-h">—</b>
-              <span>Weight-for-Height</span><div class="anthro-track"><div class="anthro-marker" id="mk-wh"></div></div><b class="num" id="pm-wh">—</b><b class="num" id="zs-wh">—</b>
+            <div class="an-res-grid">
+              <span></span>
+              <span style="text-align:center">Percentile</span>
+              <span></span>
+              <span class="num">% of median</span>
+              <span class="num">Z-score</span>
+              <span></span>
+
+              <span>Weight-for-Age</span>
+              <div class="anthro-track"><div class="anthro-diamond hidden" id="mk-w"></div></div>
+              <span class="anthro-pct-num" id="pct-w"></span>
+              <span class="anthro-val-aqua" id="pm-w"></span>
+              <span class="anthro-z-badge" id="zs-w"></span>
+              <span class="anthro-status" id="st-w"></span>
+
+              <span>Height-for-Age</span>
+              <div class="anthro-track"><div class="anthro-diamond hidden" id="mk-h"></div></div>
+              <span class="anthro-pct-num" id="pct-h"></span>
+              <span class="anthro-val-aqua" id="pm-h"></span>
+              <span class="anthro-z-badge" id="zs-h"></span>
+              <span class="anthro-status" id="st-h"></span>
+
+              <span>Weight-for-Height</span>
+              <div class="anthro-track"><div class="anthro-diamond hidden" id="mk-wh"></div></div>
+              <span class="anthro-pct-num" id="pct-wh"></span>
+              <span class="anthro-val-aqua" id="pm-wh"></span>
+              <span class="anthro-z-badge" id="zs-wh"></span>
+              <span class="anthro-status" id="st-wh"></span>
+
+              <span></span>
+              <div class="anthro-scale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>
+              <span></span>
+              <span></span>
+              <span class="anthro-val-aqua" id="an-mos"></span>
+              <span>Months</span>
             </div>
-            <div style="text-align:right;font-size:11.5px;margin-top:4px"><b id="an-mos">—</b> Months</div>
           </fieldset>
           <div class="flex-row" style="gap:8px">
             <button type="button" id="an-c1" style="flex:1">Charts one time point</button>
@@ -3948,123 +4058,404 @@ export async function openAnthroModal() {
       </div>`,
     buttons: [
       { label: "Help", onClick: () => openHelpModal("contents", 25) },
-      { label: "Close", primary: true, onClick: closeModal },
+      { label: "Close", primary: true, onClick: () => attemptClose() },
     ],
     onMount: (bd) => {
       const saveBtn = bd.querySelector("#an-save");
-      const markDirty = () => { saveBtn.disabled = false; };
+      const titleSpan = bd.querySelector(".modal-header span");
+      const setDirty = (val) => {
+        dirty = Boolean(val);
+        saveBtn.disabled = !dirty;
+      };
+      const markDirty = () => setDirty(true);
+
       const computeVisitMetrics = async (ch, vis) => {
+        const ageDays = calcAgeDays(ch.birthdate, vis?.date);
+        const w = Number(vis?.weightKg) || 0;
+        const h = Number(vis?.heightCm) || 0;
+        if (ageDays == null || ageDays < 0 || (w <= 0 && h <= 0)) return null;
         try {
           return await invoke("compute_anthro_cmd", {
             sex: ch.sex.toLowerCase().startsWith("b") || ch.sex === "m" ? "m" : "w",
-            ageDays: calcAgeDays(ch.birthdate, vis.date),
-            weightKg: vis.weightKg,
-            heightCm: vis.heightCm,
+            ageDays,
+            weightKg: w,
+            heightCm: h,
+            useNchs: true,
           });
         } catch {
           return null;
         }
       };
 
-      const render = async () => {
+      const renderResultPanel = (curRes) => {
+        const setRow = (sfx, pct, pm, z, statusLbl) => {
+          const st = labelColorStyle(z);
+          const mkEl = bd.querySelector(`#mk-${sfx}`);
+          const pctEl = bd.querySelector(`#pct-${sfx}`);
+          const pmEl = bd.querySelector(`#pm-${sfx}`);
+          const zsEl = bd.querySelector(`#zs-${sfx}`);
+          const stEl = bd.querySelector(`#st-${sfx}`);
+          if (st.isNa || pct == null) {
+            mkEl.classList.add("hidden");
+            pctEl.textContent = "";
+            pmEl.textContent = "";
+          } else {
+            const pClamped = Math.max(0, Math.min(100, pct));
+            mkEl.classList.remove("hidden");
+            mkEl.style.left = `${pClamped.toFixed(1)}%`;
+            pctEl.textContent = f32RoundHalfEven(pClamped, 0);
+            pmEl.textContent = pm != null ? f32RoundHalfEven(pm, 0) : "";
+          }
+          zsEl.textContent = st.text;
+          zsEl.style.backgroundColor = st.bg;
+          zsEl.style.color = st.fg;
+          stEl.textContent = z != null && z < -2.0 ? statusLbl : "";
+        };
+        setRow("w", curRes?.wPct, curRes?.wPctMed, curRes?.waz, "underweight");
+        setRow("h", curRes?.hPct, curRes?.hPctMed, curRes?.haz, "stunted");
+        setRow("wh", curRes?.whPct, curRes?.whPctMed, curRes?.whz, "wasted");
+        const mosEl = bd.querySelector("#an-mos");
+        mosEl.textContent = curRes && curRes.ageMonths >= 0 ? f32RoundHalfEven(curRes.ageMonths, 2) : "";
+      };
+
+      const refreshComputedOnly = async () => {
+        const ch = activeChild();
+        const pg = bd.querySelector("#an-pg");
+        const results = await Promise.all(ch.visits.map((v) => computeVisitMetrics(ch, v)));
+        const fmtZGrid = (z) => (z != null && Math.abs(z) < 20.0 ? f32RoundHalfEven(z, 3) : "");
+        ch.visits.forEach((_, idx) => {
+          const tr = pg.children[idx];
+          if (!tr) return;
+          tr.classList.toggle("selected", idx === vIdx);
+          const r = results[idx];
+          if (tr.children.length >= 8) {
+            tr.children[3].textContent = fmtZGrid(r?.waz);
+            tr.children[4].textContent = fmtZGrid(r?.haz);
+            tr.children[5].textContent = fmtZGrid(r?.whz);
+            tr.children[6].textContent = r && r.bmi > 0 ? f32RoundHalfEven(r.bmi, 1) : "";
+            tr.children[7].textContent = ""; // Native 'N' mode leaves BMIZ blank
+          }
+        });
+        renderResultPanel(results[vIdx] || null);
+      };
+
+      const renderListAndHeader = () => {
+        const savedName = cIdx >= 0 && children[cIdx] ? children[cIdx].name : "";
+        titleSpan.textContent = savedName ? `Individual anthropometric assessment: ${savedName}` : "Individual anthropometric assessment";
         const listEl = bd.querySelector("#an-list");
         listEl.innerHTML = "";
         children.forEach((c, idx) => {
           const d = document.createElement("div");
           d.className = "cn-item" + (idx === cIdx ? " selected" : "");
           d.innerHTML = `<span>${esc(c.name || "(Unnamed)")}</span>`;
-          d.onclick = () => { cIdx = idx; vIdx = 0; render(); };
+          d.onclick = () => {
+            if (idx === cIdx && !dirty) return;
+            guardDirty(() => {
+              cIdx = idx;
+              draftChild = cloneChild(children[idx]);
+              vIdx = 0;
+              setDirty(false);
+              render();
+            });
+          };
           listEl.appendChild(d);
         });
-        const ch = children[cIdx];
-        if (!ch) return;
-        bd.querySelector("#an-dob").value = ch.birthdate || "";
-        const rawNm = String(ch.name || "");
-        const parts = rawNm.includes(",") ? rawNm.split(",", 2) : rawNm.trim().split(/\s+/, 2);
-        bd.querySelector("#an-family").value = (parts[0] || "").trim();
-        bd.querySelector("#an-first").value = (parts[1] || "").trim();
-        bd.querySelector("#an-info").value = ch.info || "";
-        const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
-        bd.querySelector(`input[name="an-sex"][value="${isBoy ? "boy" : "girl"}"]`).checked = true;
+      };
 
+      const renderGridAndResult = async () => {
+        const ch = activeChild();
         const pg = bd.querySelector("#an-pg");
         pg.innerHTML = "";
         const results = await Promise.all(ch.visits.map((v) => computeVisitMetrics(ch, v)));
+        const fmtZGrid = (z) => (z != null && Math.abs(z) < 20.0 ? f32RoundHalfEven(z, 3) : "");
         ch.visits.forEach((v, idx) => {
           const r = results[idx];
           const tr = document.createElement("tr");
           if (idx === vIdx) tr.classList.add("selected");
-          const fmtZ = (z) => z != null ? z.toFixed(2) : "—";
-          tr.innerHTML = `<td><input type="text" value="${esc(v.date)}" style="width:74px;padding:2px 4px"/></td>
-            <td class="num"><input type="number" step="0.1" value="${v.weightKg}" style="width:44px;padding:2px 3px;text-align:right"/></td>
-            <td class="num"><input type="number" step="0.1" value="${v.heightCm}" style="width:46px;padding:2px 3px;text-align:right"/></td>
-            <td class="num">${fmtZ(r?.waz)}</td><td class="num">${fmtZ(r?.haz)}</td><td class="num">${fmtZ(r?.whz)}</td>
-            <td class="num">${r ? r.bmi.toFixed(1) : "—"}</td><td class="num">${fmtZ(r?.bmiz)}</td>`;
-          tr.onclick = () => { vIdx = idx; render(); };
+          tr.innerHTML = `
+            <td class="an-edit-cell"><input type="text" value="${esc(v.date)}" /></td>
+            <td class="an-edit-cell num"><input type="text" style="text-align:right" value="${esc(fmtGridNum(v.weightKg))}" /></td>
+            <td class="an-edit-cell num"><input type="text" style="text-align:right" value="${esc(fmtGridNum(v.heightCm))}" /></td>
+            <td class="num">${fmtZGrid(r?.waz)}</td>
+            <td class="num">${fmtZGrid(r?.haz)}</td>
+            <td class="num">${fmtZGrid(r?.whz)}</td>
+            <td class="num">${r && r.bmi > 0 ? f32RoundHalfEven(r.bmi, 1) : ""}</td>
+            <td class="num"></td>`;
+          tr.onclick = () => {
+            if (vIdx !== idx) {
+              vIdx = idx;
+              refreshComputedOnly();
+            }
+          };
+          tr.oncontextmenu = (e) => {
+            e.preventDefault();
+            vIdx = idx;
+            refreshComputedOnly();
+            const cm = document.getElementById("context-menu");
+            if (!cm) return;
+            cm.innerHTML = "";
+            cm.style.zIndex = "500";
+            const btn = document.createElement("button");
+            btn.className = "popup-item";
+            btn.textContent = "Delete Row";
+            btn.onclick = () => {
+              cm.classList.add("hidden");
+              bd.querySelector("#an-delr").click();
+            };
+            cm.appendChild(btn);
+            cm.classList.remove("hidden");
+            cm.style.left = `${Math.min(e.clientX, window.innerWidth - 150)}px`;
+            cm.style.top = `${Math.min(e.clientY, window.innerHeight - 60)}px`;
+          };
           const inps = tr.querySelectorAll("input");
-          inps[0].onchange = () => { v.date = inps[0].value; markDirty(); render(); };
-          inps[1].onchange = () => { v.weightKg = parseNativeFloat(inps[1].value) || 0; markDirty(); render(); };
-          inps[2].onchange = () => { v.heightCm = parseNativeFloat(inps[2].value) || 0; markDirty(); render(); };
+          inps[0].oninput = () => { v.date = inps[0].value; markDirty(); };
+          inps[0].onchange = () => {
+            v.date = inps[0].value.trim();
+            inps[0].value = v.date;
+            markDirty();
+            refreshComputedOnly();
+          };
+          inps[1].oninput = () => {
+            const p = parseNativeFloat(inps[1].value);
+            v.weightKg = Number.isFinite(p) ? p : 0;
+            markDirty();
+          };
+          inps[1].onchange = () => {
+            const p = parseNativeFloat(inps[1].value);
+            v.weightKg = Number.isFinite(p) && p > 0 ? p : 0;
+            inps[1].value = fmtGridNum(v.weightKg);
+            markDirty();
+            refreshComputedOnly();
+          };
+          inps[2].oninput = () => {
+            const p = parseNativeFloat(inps[2].value);
+            v.heightCm = Number.isFinite(p) ? p : 0;
+            markDirty();
+          };
+          inps[2].onchange = () => {
+            const p = parseNativeFloat(inps[2].value);
+            v.heightCm = Number.isFinite(p) && p > 0 ? p : 0;
+            inps[2].value = fmtGridNum(v.heightCm);
+            markDirty();
+            refreshComputedOnly();
+          };
+          inps.forEach((inp) => {
+            inp.onkeydown = (ev) => {
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                inp.dispatchEvent(new Event("change"));
+              }
+            };
+          });
           pg.appendChild(tr);
         });
+        renderResultPanel(results[vIdx] || null);
+      };
 
-        const curRes = results[vIdx] || results[0];
-        const setBar = (idMk, idPm, idZs, pct, pm, z) => {
-          bd.querySelector(idMk).style.left = `${Math.max(2, Math.min(98, pct ?? 50))}%`;
-          bd.querySelector(idPm).textContent = pm != null ? `${pm.toFixed(1)}%` : "—";
-          bd.querySelector(idZs).textContent = z != null ? z.toFixed(2) : "—";
+      const render = async () => {
+        renderListAndHeader();
+        const ch = activeChild();
+        bd.querySelector("#an-dob").value = ch.birthdate || "";
+        const [fam, fst] = splitChildName(ch.name);
+        bd.querySelector("#an-family").value = fam;
+        bd.querySelector("#an-first").value = fst;
+        bd.querySelector("#an-info").value = ch.info || "";
+        const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
+        bd.querySelector(`input[name="an-sex"][value="${isBoy ? "boy" : "girl"}"]`).checked = true;
+        await renderGridAndResult();
+      };
+
+      const performSave = (onSaved) => {
+        const ch = activeChild();
+        const famInput = bd.querySelector("#an-family").value.trim();
+        const fstInput = bd.querySelector("#an-first").value.trim();
+        const commitSave = async (famVal, fstVal) => {
+          const fullName = joinChildName(famVal, fstVal);
+          if (!fullName) return;
+          const cleanChild = cloneChild(ch);
+          cleanChild.name = fullName;
+          cleanChild.visits = cleanChild.visits.filter(hasVisitData);
+          sortVisitsByDate(cleanChild.visits);
+          const nextList = cIdx >= 0 ? children.map((c, i) => (i === cIdx ? cleanChild : cloneChild(c))) : [...children.map(cloneChild), cleanChild];
+          const savedIdx = cIdx >= 0 ? cIdx : nextList.length - 1;
+          try {
+            await invoke("save_anthro_children_cmd", { children: nextList });
+            children = nextList;
+            cIdx = savedIdx;
+            draftChild = cloneChild(children[cIdx]);
+            vIdx = Math.min(vIdx, Math.max(0, cleanChild.visits.length - 1));
+            setDirty(false);
+            await render();
+            onSaved?.();
+          } catch (err) {
+            openMessageModal({ title: "Save Error", message: String(err) });
+          }
         };
-        setBar("#mk-w", "#pm-w", "#zs-w", curRes?.wPct, curRes?.wPctMed, curRes?.waz);
-        setBar("#mk-h", "#pm-h", "#zs-h", curRes?.hPct, curRes?.hPctMed, curRes?.haz);
-        setBar("#mk-wh", "#pm-wh", "#zs-wh", curRes?.whPct, curRes?.whPctMed, curRes?.whz);
-        bd.querySelector("#an-mos").textContent = curRes ? curRes.ageMonths.toFixed(1) : "—";
+        if (!famInput && !fstInput) {
+          openInputBoxModal({
+            title: "Anthropometry",
+            prompt: "Please enter a name for saving the data of the subject",
+            value: "",
+            onOk: async (entered) => {
+              const nm = String(entered || "").trim();
+              if (!nm) return;
+              const [f0, f1] = splitChildName(nm);
+              bd.querySelector("#an-family").value = f0;
+              bd.querySelector("#an-first").value = f1;
+              await commitSave(f0, f1);
+            },
+          });
+          return;
+        }
+        commitSave(famInput, fstInput);
       };
 
-      bd.querySelector("#an-dob").onchange = (e) => { children[cIdx].birthdate = e.target.value; markDirty(); render(); };
-      const syncChildName = () => {
-        const fam = bd.querySelector("#an-family").value.trim();
-        const fst = bd.querySelector("#an-first").value.trim();
-        children[cIdx].name = fst ? `${fam}, ${fst}` : fam;
-        markDirty();
-        render();
+      const guardDirty = (onProceed) => {
+        if (!dirty) {
+          onProceed();
+          return;
+        }
+        openMessageModal({
+          title: "Confirm",
+          message: "Data not saved. Should it be saved?",
+          buttons: [
+            { label: "Yes", primary: true, onClick: () => performSave(onProceed) },
+            { label: "No", onClick: () => { setDirty(false); onProceed(); } },
+            { label: "Cancel" },
+          ],
+        });
       };
-      bd.querySelector("#an-family").onchange = syncChildName;
-      bd.querySelector("#an-first").onchange = syncChildName;
-      bd.querySelector("#an-info").onchange = (e) => { children[cIdx].info = e.target.value; markDirty(); };
+
+      attemptClose = () => {
+        if (closingNow) return;
+        guardDirty(() => {
+          closingNow = true;
+          closeModal();
+        });
+      };
+
+      bd.addEventListener("click", (e) => {
+        document.getElementById("context-menu")?.classList.add("hidden");
+        if (e.target === bd || e.target.closest(".modal-close-x")) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          attemptClose();
+        }
+      }, true);
+      const onKeyDown = (e) => {
+        if (e.key !== "Escape") return;
+        if (document.getElementById("modal-root")?.lastElementChild !== bd) return;
+        const cm = document.getElementById("context-menu");
+        if (cm && !cm.classList.contains("hidden")) {
+          cm.classList.add("hidden");
+          e.stopImmediatePropagation();
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        attemptClose();
+      };
+      window.addEventListener("keydown", onKeyDown, true);
+      const prevOnClose = bd._onClose;
+      bd._onClose = () => {
+        window.removeEventListener("keydown", onKeyDown, true);
+        document.getElementById("context-menu")?.classList.add("hidden");
+        prevOnClose?.();
+      };
+
+      bd.querySelector("#an-dob").oninput = (e) => { activeChild().birthdate = e.target.value; markDirty(); };
+      bd.querySelector("#an-dob").onchange = (e) => { activeChild().birthdate = e.target.value.trim(); markDirty(); refreshComputedOnly(); };
+      const syncChildName = (refreshHeader = false) => {
+        const fam = bd.querySelector("#an-family").value;
+        const fst = bd.querySelector("#an-first").value;
+        activeChild().name = joinChildName(fam, fst);
+        markDirty();
+        if (refreshHeader) renderListAndHeader();
+      };
+      bd.querySelector("#an-family").oninput = () => syncChildName(false);
+      bd.querySelector("#an-family").onchange = () => syncChildName(true);
+      bd.querySelector("#an-first").oninput = () => syncChildName(false);
+      bd.querySelector("#an-first").onchange = () => syncChildName(true);
+      bd.querySelector("#an-info").oninput = (e) => { activeChild().info = e.target.value; markDirty(); };
       bd.querySelectorAll('input[name="an-sex"]').forEach((r) => {
-        r.onchange = () => { children[cIdx].sex = r.value; markDirty(); render(); };
+        r.onchange = () => { activeChild().sex = r.value; markDirty(); refreshComputedOnly(); };
       });
       bd.querySelector("#an-new").onclick = () => {
-        children.push({ name: "New Child", sex: "girl", birthdate: "01.01.2023", info: "", visits: [{ date: "01.01.2024", weightKg: 9.0, heightCm: 74.0 }] });
-        cIdx = children.length - 1; vIdx = 0; markDirty(); render();
+        guardDirty(() => {
+          cIdx = -1;
+          draftChild = makeDefaultChild();
+          vIdx = 0;
+          setDirty(false);
+          render();
+        });
       };
-      bd.querySelector("#an-save").onclick = async () => {
-        await invoke("save_anthro_children_cmd", { children });
-        saveBtn.disabled = true;
-      };
+      bd.querySelector("#an-save").onclick = () => performSave();
       bd.querySelector("#an-ins").onclick = () => {
-        children[cIdx].visits.push({ date: "01.01.2024", weightKg: 10.0, heightCm: 80.0 });
-        vIdx = children[cIdx].visits.length - 1; markDirty(); render();
+        const ch = activeChild();
+        const insAt = Math.max(0, Math.min(vIdx, ch.visits.length));
+        ch.visits.splice(insAt, 0, { date: "", weightKg: 0, heightCm: 0 });
+        vIdx = insAt;
+        markDirty();
+        renderGridAndResult();
       };
       bd.querySelector("#an-delr").onclick = () => {
-        if (children[cIdx].visits.length) { children[cIdx].visits.splice(vIdx, 1); vIdx = Math.max(0, vIdx - 1); markDirty(); render(); }
+        const ch = activeChild();
+        if (!ch.visits.length || vIdx < 0 || vIdx >= ch.visits.length) return;
+        ch.visits.splice(vIdx, 1);
+        vIdx = Math.max(0, Math.min(vIdx, ch.visits.length - 1));
+        markDirty();
+        renderGridAndResult();
       };
       bd.querySelector("#an-dels").onclick = () => {
-        if (children.length > 1) { children.splice(cIdx, 1); cIdx = Math.max(0, cIdx - 1); markDirty(); render(); }
+        if (cIdx < 0 || !children[cIdx]) {
+          openMessageModal({ title: "Information", message: "Please select first a name in the list" });
+          return;
+        }
+        const delIdx = cIdx;
+        const delName = children[delIdx].name || "(Unnamed)";
+        openMessageModal({
+          title: "Confirm",
+          message: `Should ${delName} be deleted?`,
+          buttons: [
+            {
+              label: "Yes",
+              primary: true,
+              onClick: async () => {
+                const nextList = children.filter((_, idx) => idx !== delIdx);
+                try {
+                  await invoke("save_anthro_children_cmd", { children: nextList });
+                  children = nextList;
+                  cIdx = -1;
+                  draftChild = makeDefaultChild();
+                  vIdx = 0;
+                  setDirty(false);
+                  await render();
+                } catch (err) {
+                  openMessageModal({ title: "Delete Error", message: String(err) });
+                }
+              },
+            },
+            { label: "No" },
+          ],
+        });
       };
       bd.querySelector("#an-print").onclick = async () => {
-        const ch = children[cIdx];
-        if (!ch) return;
+        const ch = activeChild();
         const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
         const sexTxt = isBoy ? "Boy" : "Girl";
-        const rawNm = String(ch.name || "");
-        const parts = rawNm.includes(",") ? rawNm.split(",", 2) : [rawNm, ""];
-        const dispName = `${(parts[0] || "").trim()} ${(parts[1] || "").trim()}`.trim();
-        const latestVis = ch.visits?.[ch.visits.length - 1];
-        const ageRes = latestVis ? await computeVisitMetrics(ch, latestVis) : null;
-        const ageStr = ageRes ? `${(ageRes.ageMonths / 12).toFixed(1)} years` : "";
-        const results = await Promise.all((ch.visits || []).map((v) => computeVisitMetrics(ch, v)));
-        const fmtZ = (z) => (z != null ? formatNative(z, 2) : "-");
+        const [fam, fst] = splitChildName(ch.name);
+        const dispName = joinChildName(fam, fst);
+        const validVis = (ch.visits || []).filter(hasVisitData).map((v) => ({ ...v }));
+        sortVisitsByDate(validVis);
+        const results = await Promise.all(validVis.map((v) => computeVisitMetrics(ch, v)));
+        let ageStr = "";
+        for (let k = results.length - 1; k >= 0; k--) {
+          if (results[k] && results[k].ageMonths >= 0) {
+            ageStr = `${f32RoundHalfEven(results[k].ageMonths / 12, 1)} years`;
+            break;
+          }
+        }
+        const fmtZPrint = (z) => (z != null && Math.abs(z) < 20.0 ? f32RoundHalfEven(z, 3) : "");
         const rtf = [
           `${RTF_A4_TUR_PREAMBLE}\\pard\\f0\\fs30\\b Individual anthropometric assessment\\b0\\fs24\\par \\par \\tql\\tx3000 `,
           `Name: \\tab ${escRtf(dispName)}\\par `,
@@ -4075,31 +4466,49 @@ export async function openAnthroModal() {
           `\\tqc\\tx2300\\tqc\\tx3700\\tqc\\tx4800\\tqc\\tx5800\\tqc\\tx6800\\tqc\\tx7800\\tqc\\tx8800 `,
           `Exam. date\\tab Weight (kg)\\tab Height (cm)\\tab WAZ\\tab HAZ\\tab WHZ\\tab\\par `,
         ];
-        (ch.visits || []).forEach((v, idx) => {
+        validVis.forEach((v, idx) => {
           const r = results[idx];
-          rtf.push(`${escRtf(v.date)}\\tab ${formatNative(v.weightKg, 1)}\\tab ${formatNative(v.heightCm, 1)}\\tab ${fmtZ(r?.waz)}\\tab ${fmtZ(r?.haz)}\\tab ${fmtZ(r?.whz)}\\tab\\par `);
+          rtf.push(`${escRtf(v.date)}\\tab ${escRtf(fmtGridNum(v.weightKg))}\\tab ${escRtf(fmtGridNum(v.heightCm))}\\tab ${escRtf(fmtZPrint(r?.waz))}\\tab ${escRtf(fmtZPrint(r?.haz))}\\tab ${escRtf(fmtZPrint(r?.whz))}\\tab\\par `);
         });
         rtf.push("\\par\\pard\\par }");
         await openRawRtf(rtf.join(""));
       };
       const openAnthroChart = async (multi) => {
-        const ch = children[cIdx];
+        const ch = activeChild();
         const sexCode = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m" ? "m" : "w";
+        const srcVis = multi
+          ? (ch.visits || []).filter((v) => String(v.date || "").trim()).map((v) => ({ ...v }))
+          : [ch.visits[vIdx]].filter(Boolean);
+        if (multi) sortVisitsByDate(srcVis);
         const pts = [];
-        for (const v of (multi ? ch.visits : [ch.visits[vIdx]].filter(Boolean))) {
+        for (const v of srcVis) {
           const m = await computeVisitMetrics(ch, v);
-          if (m) pts.push({ label: v.date, ageMonths: m.ageMonths, weightKg: v.weightKg, heightCm: v.heightCm, waz: m.waz ?? 0, haz: m.haz ?? 0, whz: m.whz ?? 0 });
+          if (m) {
+            pts.push({
+              label: v.date,
+              ageYears: m.ageMonths / 12,
+              weightKg: v.weightKg,
+              heightCm: v.heightCm,
+              waz: m.waz,
+              haz: m.haz,
+              whz: m.whz,
+            });
+          }
         }
         let metric = "waz";
         const curvesByMetric = {};
         for (const mk of ["waz", "haz", "whz"]) {
-          try { curvesByMetric[mk] = await invoke("get_anthro_curves_cmd", { sex: sexCode, metric: mk }); } catch { curvesByMetric[mk] = []; }
+          try {
+            curvesByMetric[mk] = await invoke("get_anthro_curves_cmd", { sex: sexCode, metric: mk, useNchs: true });
+          } catch {
+            curvesByMetric[mk] = [];
+          }
         }
         showModal({
           title: "Chart",
           width: "685px",
           bodyHtml: `
-            <div id="ga-svg"></div>
+            <div id="ga-svg" class="chart-scroll-box" style="background:#ffffff"></div>
             <div class="flex-row no-print" style="justify-content:space-between;margin-top:8px">
               <div class="flex-row" style="gap:12px">
                 <label class="dlg-radio"><input type="radio" name="ga-m" value="waz" checked /> Weight-for-Age</label>
@@ -4114,7 +4523,7 @@ export async function openAnthroModal() {
                 openMessageModal({ title: "Clipboard", message: "No chart data available to copy." });
                 return;
               }
-              const txt = pts.map((p) => `${p.label}\tWt:${p.weightKg}\tHt:${p.heightCm}\t${metric.toUpperCase()}:${p[metric].toFixed(2)}`).join("\n");
+              const txt = pts.map((p) => `${p.label}\tWt:${p.weightKg}\tHt:${p.heightCm}\t${metric.toUpperCase()}:${p[metric] != null ? p[metric].toFixed(2) : ""}`).join("\n");
               const ok = await copySvgToWhiteClipboard(svg, txt);
               openMessageModal({
                 title: "Clipboard",
@@ -4135,48 +4544,109 @@ export async function openAnthroModal() {
           ],
           onMount: (cbd) => {
             const draw = () => {
-              const W = 620, H = 280, ML = 50, MR = 58, MT = 28, MB = 36;
+              const W = 613, H = 369, ML = 48, MR = 92, MT = 28, MB = 38;
+              const PW = W - ML - MR, PH = H - MT - MB;
               const curve = curvesByMetric[metric] || [];
-              const xOfPt = (p) => (metric === "whz" ? p.heightCm : p.ageMonths);
+              const xOfPt = (p) => (metric === "whz" ? p.heightCm : p.ageYears);
               const yOfPt = (p) => (metric === "haz" ? p.heightCm : p.weightKg);
-              const xVals = [...curve.map((c) => c.x), ...pts.map(xOfPt)];
-              const yVals = [...curve.flatMap((c) => [c.sd[0], c.sd[6]]), ...pts.map(yOfPt)];
-              const minX = xVals.length ? Math.floor(Math.min(...xVals)) : 0;
-              const maxX = xVals.length ? Math.ceil(Math.max(...xVals)) : 60;
-              const minY = yVals.length ? Math.floor(Math.min(...yVals) - 1) : 0;
-              const maxY = yVals.length ? Math.ceil(Math.max(...yVals) + 1) : 25;
-              const sx = (x) => ML + ((x - minX) / Math.max(1e-6, maxX - minX)) * (W - ML - MR);
-              const sy = (y) => H - MB - ((y - minY) / Math.max(1e-6, maxY - minY)) * (H - MT - MB);
-              const sdStyles = [
-                { k: 0, lbl: "-3 SD", col: "#ef4444", dash: "2,2" },
-                { k: 1, lbl: "-2 SD", col: "#f97316", dash: "4,3" },
-                { k: 2, lbl: "-1 SD", col: "#eab308", dash: "4,3" },
-                { k: 3, lbl: "Median", col: "#16a34a", dash: "" },
-                { k: 4, lbl: "+1 SD", col: "#eab308", dash: "4,3" },
-                { k: 5, lbl: "+2 SD", col: "#f97316", dash: "4,3" },
-                { k: 6, lbl: "+3 SD", col: "#ef4444", dash: "2,2" },
+              const validPts = pts.filter((p) => {
+                const z = p[metric];
+                const xv = xOfPt(p), yv = yOfPt(p);
+                return z != null && Math.abs(z) <= 6.0 && Number.isFinite(xv) && Number.isFinite(yv) && xv >= 0 && yv > 0;
+              });
+              let minX, maxX, minY, maxY, xTicks, yTicks, yTickStep;
+              if (!multi) {
+                if (metric === "waz") {
+                  minX = 0; maxX = 18; minY = 0; maxY = 90; yTickStep = 10;
+                  xTicks = Array.from({ length: 19 }, (_, i) => i);
+                  yTicks = Array.from({ length: 10 }, (_, i) => i * 10);
+                } else if (metric === "haz") {
+                  minX = 0; maxX = 18; minY = 0; maxY = 190; yTickStep = 20;
+                  xTicks = Array.from({ length: 19 }, (_, i) => i);
+                  yTicks = Array.from({ length: 10 }, (_, i) => i * 20);
+                } else {
+                  minX = 50; maxX = 150; minY = 0; maxY = 45; yTickStep = 5;
+                  xTicks = Array.from({ length: 11 }, (_, i) => 50 + i * 10);
+                  yTicks = Array.from({ length: 10 }, (_, i) => i * 5);
+                }
+              } else {
+                const xs = validPts.map(xOfPt);
+                const padX = metric === "whz" ? 3 : 0.35;
+                minX = xs.length ? Math.max(metric === "whz" ? 49 : 0, Math.floor(Math.min(...xs) - padX)) : (metric === "whz" ? 50 : 0);
+                maxX = xs.length ? Math.min(metric === "whz" ? 150 : 18, Math.ceil(Math.max(...xs) + padX)) : (metric === "whz" ? 110 : 5);
+                if (maxX <= minX) maxX = minX + (metric === "whz" ? 10 : 1);
+                const cWin = curve.filter((c) => c.x >= minX - 1 && c.x <= maxX + 1);
+                const ys = [...validPts.map(yOfPt), ...cWin.flatMap((c) => [c.sd[0], c.sd[6]])].filter(Number.isFinite);
+                minY = ys.length ? Math.max(0, Math.floor(Math.min(...ys) - 1)) : 0;
+                maxY = ys.length ? Math.ceil(Math.max(...ys) + 1) : 25;
+                if (maxY <= minY) maxY = minY + 5;
+                const xCnt = Math.min(10, Math.max(4, Math.round(maxX - minX)));
+                xTicks = Array.from({ length: xCnt + 1 }, (_, i) => Number((minX + ((maxX - minX) * i) / xCnt).toFixed(1)));
+                yTickStep = Math.max(1, Math.ceil((maxY - minY) / 8));
+                yTicks = [];
+                for (let yt = Math.ceil(minY); yt <= maxY; yt += yTickStep) yTicks.push(yt);
+              }
+              const sx = (x) => ML + ((x - minX) / Math.max(1e-6, maxX - minX)) * PW;
+              const sy = (y) => H - MB - ((y - minY) / Math.max(1e-6, maxY - minY)) * PH;
+
+              const drawSpecs = [
+                { k: 0, col: "#FF0000" },
+                { k: 6, col: "#FF0000" },
+                { k: 1, col: "#FEB325" },
+                { k: 5, col: "#FEB325" },
+                ...(metric === "whz" ? [{ k: 2, col: "#0000FF" }, { k: 4, col: "#0000FF" }] : []),
+                { k: 3, col: "#008000", w: 1.7 },
               ];
-              const sdLines = sdStyles.map((st) => {
+              const sdLines = drawSpecs.map((sp) => {
                 if (!curve.length) return "";
-                const pStr = curve.map((c) => `${sx(c.x).toFixed(1)},${sy(c.sd[st.k]).toFixed(1)}`).join(" ");
-                const lastC = curve[curve.length - 1];
-                return `<polyline fill="none" stroke="${st.col}" stroke-width="${st.k === 3 ? "1.7" : "1.1"}" ${st.dash ? `stroke-dasharray="${st.dash}"` : ""} points="${pStr}"/>
-                  <text x="${(sx(lastC.x) + 4).toFixed(1)}" y="${(sy(lastC.sd[st.k]) + 3).toFixed(1)}" font-size="9" fill="${st.col}">${st.lbl}</text>`;
+                const pStr = curve.map((c) => `${sx(c.x).toFixed(1)},${sy(c.sd[sp.k]).toFixed(1)}`).join(" ");
+                return `<polyline fill="none" stroke="${sp.col}" stroke-width="${sp.w || 1.2}" points="${pStr}" clip-path="url(#ga-plot-clip)"/>`;
               }).join("");
-              const ptPoly = pts.map((p) => `${sx(xOfPt(p)).toFixed(1)},${sy(yOfPt(p)).toFixed(1)}`).join(" ");
+
+              const legendItems = [
+                { lbl: "± 3 SD", col: "#FF0000" },
+                { lbl: "± 2 SD", col: "#FEB325" },
+                ...(metric === "whz" ? [{ lbl: "± 1 SD", col: "#0000FF" }] : []),
+                { lbl: "Median", col: "#008000" },
+              ];
+              const legendHtml = legendItems.map((it, i) => {
+                const lx = W - MR + 10, ly = MT + 8 + i * 20;
+                return `<rect x="${lx}" y="${ly}" width="10" height="10" fill="${it.col}" stroke="#000000" stroke-width="0.6"/>
+                  <text x="${lx + 15}" y="${ly + 9}" font-size="10.5" fill="#000000" font-family="'Times New Roman', serif">${it.lbl}</text>`;
+              }).join("");
+
+              const ptPoly = validPts.map((p) => `${sx(xOfPt(p)).toFixed(1)},${sy(yOfPt(p)).toFixed(1)}`).join(" ");
               const titleMap = { waz: "Weight-for-Age", haz: "Height-for-Age", whz: "Weight-for-Height" };
-              const xLbl = metric === "whz" ? "Length / Height (cm)" : "Age (Months)";
+              const xLbl = metric === "whz" ? "cm" : "years";
               const yLbl = metric === "haz" ? "cm" : "kg";
-              cbd.querySelector("#ga-svg").innerHTML = `<svg id="ga-svg-canvas" class="svg-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-                <text x="${W / 2}" y="16" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text)">${titleMap[metric]} (${esc(ch.name || "")})</text>
-                <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-                <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="var(--text)" opacity="0.6"/>
-                <text x="${ML - 6}" y="${MT + 8}" text-anchor="end" font-size="10" fill="var(--text)">${maxY} ${yLbl}</text>
-                <text x="${ML - 6}" y="${H - MB}" text-anchor="end" font-size="10" fill="var(--text)">${minY} ${yLbl}</text>
-                <text x="${(ML + W - MR) / 2}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="var(--text)">${xLbl}</text>
+              const xTickSvg = xTicks.map((xt) => {
+                const px = sx(xt).toFixed(1);
+                return `<line x1="${px}" y1="${H - MB}" x2="${px}" y2="${H - MB + 4}" stroke="#000000"/>
+                  <text x="${px}" y="${H - MB + 15}" text-anchor="middle" font-size="10" fill="#000000" font-family="'Times New Roman', serif">${xt}</text>`;
+              }).join("");
+              const yTickSvg = yTicks.map((yt) => {
+                const py = sy(yt).toFixed(1);
+                return `<line x1="${ML - 4}" y1="${py}" x2="${ML}" y2="${py}" stroke="#000000"/>
+                  <text x="${ML - 7}" y="${(Number(py) + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#000000" font-family="'Times New Roman', serif">${yt}</text>`;
+              }).join("");
+
+              cbd.querySelector("#ga-svg").innerHTML = `<svg id="ga-svg-canvas" class="svg-chart" style="background:#ffffff" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+                <defs><clipPath id="ga-plot-clip"><rect x="${ML}" y="${MT}" width="${PW}" height="${PH}"/></clipPath></defs>
+                <rect x="0" y="0" width="${W}" height="${H}" fill="#ffffff"/>
+                <text x="${(ML + W) / 2}" y="17" text-anchor="middle" font-size="12.5" font-weight="700" fill="#000000" font-family="'Times New Roman', serif">${titleMap[metric]}${ch.name ? ` (${esc(ch.name)})` : ""}</text>
+                <text x="10" y="17" font-size="11" font-weight="600" fill="#000000" font-family="'Times New Roman', serif">${yLbl}</text>
+                <line x1="${ML}" y1="${MT}" x2="${ML}" y2="${H - MB}" stroke="#000000"/>
+                <line x1="${ML}" y1="${H - MB}" x2="${W - MR}" y2="${H - MB}" stroke="#000000"/>
+                ${xTickSvg}
+                ${yTickSvg}
+                <text x="${W - MR + 12}" y="${H - MB + 14}" font-size="11" fill="#000000" font-family="'Times New Roman', serif">${xLbl}</text>
                 ${sdLines}
-                ${pts.length > 1 ? `<polyline fill="none" stroke="#15803d" stroke-width="2.2" points="${ptPoly}"/>` : ""}
-                ${pts.map((p) => `<circle cx="${sx(xOfPt(p)).toFixed(1)}" cy="${sy(yOfPt(p)).toFixed(1)}" r="4.2" fill="#15803d" stroke="#ffffff" stroke-width="1"/>`).join("")}
+                ${multi && validPts.length > 1 ? `<polyline fill="none" stroke="#000000" stroke-width="1.4" points="${ptPoly}" clip-path="url(#ga-plot-clip)"/>` : ""}
+                ${validPts.map((p) => {
+                  const px = sx(xOfPt(p)), py = sy(yOfPt(p));
+                  return `<rect x="${(px - 3.5).toFixed(1)}" y="${(py - 3.5).toFixed(1)}" width="7" height="7" fill="#00FF00" stroke="#000000" stroke-width="1" clip-path="url(#ga-plot-clip)"/>`;
+                }).join("")}
+                ${legendHtml}
               </svg>`;
             };
             cbd.querySelectorAll('input[name="ga-m"]').forEach((r) => { r.onchange = () => { metric = r.value; draw(); }; });

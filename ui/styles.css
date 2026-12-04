@@ -1446,22 +1446,146 @@ body.cn-dragging, body.cn-dragging * { cursor: grabbing !important; user-select:
 #rz-ing-tbl tr.selected td { background-color: var(--lf-sticky-sel-bg); }
 #rz-ing-tbl tr:hover td { background-color: var(--lf-sticky-hover-bg); cursor: pointer; }
 #rz-ing-tbl tr.selected:hover td { background-color: var(--lf-sticky-sel-hover-bg); }
+/* 1.5.6 Tanth_cf — Sticky grid (100% solid HEX) & Native #F0F032/#87CEFA Result indicators */
+.an-scroll {
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 290px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--lf-sticky-bg);
+}
+#an-tbl {
+  width: 472px;
+  min-width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  box-sizing: border-box;
+  font-size: 11.5px;
+  background-color: var(--lf-sticky-bg);
+}
+#an-tbl th, #an-tbl td {
+  box-sizing: border-box;
+  padding: 2px 4px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background-color: var(--lf-sticky-bg);
+}
+#an-tbl th:last-child, #an-tbl td:last-child { border-right: none; }
+#an-tbl thead th {
+  position: sticky;
+  top: 0px;
+  z-index: 30;
+  background-color: var(--lf-sticky-hdr-bg);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: normal;
+  vertical-align: bottom;
+  border-bottom: 1px solid var(--border-strong);
+  padding: 4px;
+}
+#an-tbl tbody td {
+  position: relative;
+  z-index: 1;
+  height: 24px;
+  white-space: nowrap;
+  background-color: var(--lf-sticky-bg);
+}
+#an-tbl tbody td.an-edit-cell { padding: 1px 2px; }
+#an-tbl tbody tr:hover td { background-color: var(--lf-sticky-hover-bg); cursor: pointer; }
+#an-tbl tbody tr.selected td { background-color: var(--lf-sticky-sel-bg); }
+#an-tbl tbody tr.selected:hover td { background-color: var(--lf-sticky-sel-hover-bg); }
+#an-tbl td input {
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 2px;
+  padding: 0 3px;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text);
+  background-color: var(--lf-sticky-bg);
+  outline: none;
+}
+#an-tbl tbody tr:hover td input { background-color: var(--lf-sticky-hover-bg); }
+#an-tbl tbody tr.selected td input { background-color: var(--lf-sticky-sel-bg); }
+#an-tbl tbody tr.selected:hover td input { background-color: var(--lf-sticky-sel-hover-bg); }
+#an-tbl tbody tr td input:focus {
+  background-color: var(--lf-sticky-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.an-res-grid {
+  display: grid;
+  grid-template-columns: 98px 124px 24px 68px 50px minmax(76px, 1fr);
+  column-gap: 5px;
+  row-gap: 6px;
+  align-items: center;
+  font-size: 11px;
+}
+.an-res-grid > span { white-space: nowrap; }
 .anthro-track {
   position: relative;
-  width: 100%;
-  min-width: 90px;
-  height: 15px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--danger) 0%, var(--warn) 15%, var(--ok) 35%, var(--ok) 65%, var(--warn) 85%, var(--danger) 100%);
+  width: 124px;
+  height: 17px;
+  box-sizing: border-box;
+  border: 1px solid #000000;
+  background-color: #F0F032;
+  flex-shrink: 0;
+  overflow: hidden;
 }
-.anthro-marker {
+.anthro-diamond {
   position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 3px;
-  background: var(--text);
-  transform: translateX(-50%);
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  background-color: #87CEFA;
+  border: 1px solid #000000;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.anthro-scale {
+  width: 124px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  line-height: 1.1;
+  color: var(--text);
+}
+.anthro-pct-num {
+  min-width: 24px;
+  text-align: right;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.anthro-val-aqua {
+  background-color: #87CEFA;
+  color: #000000;
+  font-weight: 600;
+  text-align: center;
+  padding: 1px 4px;
+  border-radius: 2px;
+  min-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.anthro-z-badge {
+  font-weight: 600;
+  text-align: center;
+  padding: 1px 4px;
+  border-radius: 2px;
+  min-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.anthro-status {
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  min-width: 72px;
 }
 /* 1.5.4 Modification of nutrient description, headings and groups (.be-tbl) — isolated solid-HEX sticky layers */
 .be-scroll {
