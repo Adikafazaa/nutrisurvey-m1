@@ -4703,6 +4703,62 @@ pub fn compute_anthro_curve_series(
         .collect()
 }
 
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct WinebisDefaults {
+    pub rec_file_hint: Option<String>,
+    pub use_12_30_58: Option<bool>,
+    pub kcal: Option<bool>,
+    pub show_portion_col: Option<bool>,
+    pub print_with_diagram: Option<bool>,
+    pub printout_template: Option<String>,
+    pub print_indices: Option<[i32; 2]>,
+}
+
+fn read_short_string(buf: &[u8], off: usize, max_len: usize) -> Option<String> {
+    if buf.len() <= off {
+        return None;
+    }
+    let ln = (buf[off] as usize).min(buf.len() - off - 1).min(max_len);
+    Some(decode_cp1252(&buf[off + 1..off + 1 + ln]).trim().to_string())
+}
+
+/// Parses startup Option defaults from Native `winebis.ini` (`PTR_DAT_0057f3f4`, 4455 B per slot).
+pub fn parse_winebis_defaults(wb: &[u8]) -> WinebisDefaults {
+    let kcal = if wb.len() >= 0x55 {
+        let f = f32::from_le_bytes([wb[0x51], wb[0x52], wb[0x53], wb[0x54]]);
+        (f.is_finite() && f > 0.0).then_some(f > 2.0)
+    } else {
+        None
+    };
+    let use_12_30_58 = (wb.len() > 0x0C92).then(|| wb[0x0C92] == b'B');
+    let rec_file_hint = read_short_string(wb, 0x0D9F, 50).filter(|s| !s.is_empty());
+    let printout_template = read_short_string(wb, 0x0DE1, 80);
+    let print_with_diagram = (wb.len() > 0x0E32).then(|| wb[0x0E32] == b'g');
+    let print_indices = if wb.len() > 0x0E35 && wb[0x0E34] > 0 && wb[0x0E35] > 0 {
+        let map_col = |b: u8| -> i32 {
+            if (b as usize) <= NUM_NUTRIENTS {
+                (b - 1) as i32
+            } else {
+                -1
+            }
+        };
+        Some([map_col(wb[0x0E34]), map_col(wb[0x0E35])])
+    } else {
+        None
+    };
+    let show_portion_col = (wb.len() > 0x0ED8).then(|| wb[0x0ED8] != 0);
+
+    WinebisDefaults {
+        rec_file_hint,
+        use_12_30_58,
+        kcal,
+        show_portion_col,
+        print_with_diagram,
+        printout_template,
+        print_indices,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6253,5 +6309,50 @@ mod tests {
         assert_eq!(reloaded[0].portions.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_winebis_defaults_reads_all_options_and_no_sentinel() {
+        let mut wb = vec![0u8; 0x1167];
+        wb[0x51..0x55].copy_from_slice(&1.0_f32.to_le_bytes()); // kJ
+        wb[0x0C92] = b'D'; // Fix values
+        wb[0x0D9F] = 7;
+        wb[0x0DA0..0x0DA7].copy_from_slice(b"rda.rcd");
+        wb[0x0DE1] = 12;
+        wb[0x0DE2..0x0DEE].copy_from_slice(b"template.dot");
+        wb[0x0E32] = b'g'; // print with diagram
+        wb[0x0E34] = 0xE1; // "no"
+        wb[0x0E35] = 0xE1; // "no"
+        wb[0x0ED8] = 100; // Column for portion measures enabled
+
+        let d = parse_winebis_defaults(&wb);
+        assert_eq!(d.kcal, Some(false));
+        assert_eq!(d.use_12_30_58, Some(false));
+        assert_eq!(d.rec_file_hint.as_deref(), Some("rda.rcd"));
+        assert_eq!(d.printout_template.as_deref(), Some("template.dot"));
+        assert_eq!(d.print_with_diagram, Some(true));
+        assert_eq!(d.print_indices, Some([-1, -1]));
+        assert_eq!(d.show_portion_col, Some(true));
+
+        // Verify empty template & kcal & Calculated defaults
+        wb[0x51..0x55].copy_from_slice(&4.184_f32.to_le_bytes());
+        wb[0x0C92] = b'B';
+        wb[0x0DE1] = 0;
+        wb[0x0E32] = b'n';
+        wb[0x0E34] = 1;
+        wb[0x0E35] = 5;
+        wb[0x0ED8] = 0;
+        let d2 = parse_winebis_defaults(&wb);
+        assert_eq!(d2.kcal, Some(true));
+        assert_eq!(d2.use_12_30_58, Some(true));
+        assert_eq!(d2.printout_template.as_deref(), Some(""));
+        assert_eq!(d2.print_with_diagram, Some(false));
+        assert_eq!(d2.print_indices, Some([0, 4]));
+        assert_eq!(d2.show_portion_col, Some(false));
+
+        // Truncated buffers return safe None without panicking
+        assert_eq!(parse_winebis_defaults(&[]), WinebisDefaults::default());
+        let short = vec![0u8; 100];
+        assert_eq!(parse_winebis_defaults(&short).use_12_30_58, None);
     }
 }

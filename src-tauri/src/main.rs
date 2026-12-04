@@ -7,14 +7,15 @@ use crate::core::{
     compute_anthro_curve_series, compute_anthro_metrics_with_opts, compute_energy_requirement,
     compute_food_group_distribution, compute_food_group_distribution_detailed, compute_nutrient_sorting,
     compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_row_values,
-    compute_single_nutrients_report, decode_cp1252, encode_cp1252, export_diet_epl_grid,
+    compute_single_nutrients_report, encode_cp1252, export_diet_epl_grid,
     export_foodfreq_grid, export_foods_txt, export_interview, find_food_picture_data_url, import_foods_txt,
     import_fta_records, is_food_code_used_in_rezepte, load_fta_items_with_flags, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
     parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
     parse_gruppen_tree, parse_interview, parse_rcd, parse_retention_schemes, parse_rezepte,
-    parse_sprache, parse_sprache_extras, parse_sprache_main_groups, prune_rezepte_against_foods,
+    parse_sprache, parse_sprache_extras, parse_sprache_main_groups, parse_winebis_defaults,
+    prune_rezepte_against_foods,
     read_lm_info_entry, recalculate_all_recipes_to_disk, rows_to_diet_items,
     save_anthro_children, save_bls, save_changed_recipe_to_disk, save_rcd, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
@@ -73,7 +74,11 @@ struct LoadedDatasetInfo {
     retention: Vec<RetentionScheme>,
     default_rec_file: Option<String>,
     default_use_12_30_58: Option<bool>,
-    default_print_indices: Option<[usize; 2]>,
+    default_kcal: Option<bool>,
+    default_show_portion_col: Option<bool>,
+    default_print_with_diagram: Option<bool>,
+    default_printout_template: Option<String>,
+    default_print_indices: Option<[i32; 2]>,
 }
 
 #[derive(serde::Serialize)]
@@ -195,25 +200,12 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         })
         .collect();
 
-    let (default_rec_file, default_use_12_30_58, default_print_indices) =
-        if let Ok(wb) = fs::read(path.join("winebis.ini")) {
-            let rcd = if wb.len() > 0x0DA0 {
-                let ln = (wb[0x0D9F] as usize).min(wb.len().saturating_sub(0x0DA0)).min(50);
-                let s = decode_cp1252(&wb[0x0DA0..0x0DA0 + ln]).trim().to_string();
-                rec_labels.keys().find(|k| k.eq_ignore_ascii_case(&s)).cloned()
-            } else {
-                None
-            };
-            let calc = (wb.len() > 0x0C92).then_some(wb[0x0C92] == b'B');
-            let pcols = if wb.len() > 0x0E35 && wb[0x0E34] > 0 && wb[0x0E35] > 0 {
-                Some([(wb[0x0E34] - 1) as usize, (wb[0x0E35] - 1) as usize])
-            } else {
-                None
-            };
-            (rcd, calc, pcols)
-        } else {
-            (None, None, None)
-        };
+    let wb_defaults = fs::read(path.join("winebis.ini"))
+        .map(|wb| parse_winebis_defaults(&wb))
+        .unwrap_or_default();
+    let default_rec_file = wb_defaults
+        .rec_file_hint
+        .and_then(|s| rec_labels.keys().find(|k| k.eq_ignore_ascii_case(&s)).cloned());
 
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     st.data_dir = Some(path);
@@ -245,8 +237,12 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         portion_units,
         retention,
         default_rec_file,
-        default_use_12_30_58,
-        default_print_indices,
+        default_use_12_30_58: wb_defaults.use_12_30_58,
+        default_kcal: wb_defaults.kcal,
+        default_show_portion_col: wb_defaults.show_portion_col,
+        default_print_with_diagram: wb_defaults.print_with_diagram,
+        default_printout_template: wb_defaults.printout_template,
+        default_print_indices: wb_defaults.print_indices,
     })
 }
 

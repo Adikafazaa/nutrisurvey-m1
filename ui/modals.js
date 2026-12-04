@@ -1708,15 +1708,15 @@ html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !i
 
 // 6. TOptionen (Options — 510x384 native 4 GroupBoxes layout, Reset bottom-left, Label Template for MS-Word)
 export async function openOptionsModal(onApply) {
-  let p1 = state.printNutrientIndices[0] ?? 0;
-  let p2 = state.printNutrientIndices[1] ?? 4;
+  let p1 = Number.isInteger(state.printNutrientIndices?.[0]) ? state.printNutrientIndices[0] : 0;
+  let p2 = Number.isInteger(state.printNutrientIndices?.[1]) ? state.printNutrientIndices[1] : 4;
   let dotFiles = ["template.dot"];
   try {
     dotFiles = await invoke("list_template_dots");
   } catch {}
   const validMeta = state.meta.filter((m) => m.name.trim());
-  const nutOpts = validMeta.map((m) => `<option value="${m.index}">${esc(m.short_name)}</option>`).join("");
-  const nameOf = (idx) => (idx != null && idx >= 0 && state.meta[idx]?.name?.trim()) ? state.meta[idx].short_name : "none";
+  const nutOpts = validMeta.map((m) => `<option value="${m.index}">${esc(m.name)}</option>`).join("");
+  const nameOf = (idx) => (idx != null && idx >= 0 && state.meta[idx]?.name?.trim()) ? state.meta[idx].name : "";
 
   showModal({
     title: "Options",
@@ -1733,7 +1733,7 @@ export async function openOptionsModal(onApply) {
           </div>
           <div class="dlg-col" style="flex:1">
             <input id="op-rtf" type="text" tabindex="1" value="${esc(state.printoutPath)}" />
-            <input id="op-dot" type="text" tabindex="2" value="${esc(state.printoutTemplate)}" />
+            <input id="op-dot" type="text" tabindex="2" value="${esc(state.printoutTemplate || "")}" />
             <label class="dlg-radio" style="margin-top:2px"><input id="op-diagram" type="checkbox" tabindex="13" ${state.printWithDiagram ? "checked" : ""} /> Print with diagram</label>
           </div>
         </div>
@@ -1745,10 +1745,10 @@ export async function openOptionsModal(onApply) {
             <div style="display:grid;grid-template-columns:minmax(0, 1fr) 28px minmax(0, 1fr);gap:6px;align-items:center">
               <select id="op-pick" tabindex="5" style="width:100%">${nutOpts}</select>
               <button type="button" id="op-set1" tabindex="6" style="padding:2px 0">&gt;</button>
-              <input id="op-p1-txt" type="text" readonly tabindex="-1" style="width:100%" value="${esc(nameOf(state.printNutrientIndices[0]))}" />
+              <input id="op-p1-txt" type="text" readonly tabindex="-1" style="width:100%" value="${esc(nameOf(p1))}" />
               <button type="button" id="op-no" tabindex="4" style="justify-self:start">no</button>
               <button type="button" id="op-set2" tabindex="7" style="padding:2px 0">&gt;</button>
-              <input id="op-p2-txt" type="text" readonly tabindex="-1" style="width:100%" value="${esc(nameOf(state.printNutrientIndices[1]))}" />
+              <input id="op-p2-txt" type="text" readonly tabindex="-1" style="width:100%" value="${esc(nameOf(p2))}" />
             </div>
           </fieldset>
           <label class="dlg-radio"><input id="op-portion-col" type="checkbox" tabindex="12" ${state.showPortionCol ? "checked" : ""} /> Column for portion measures</label>
@@ -1772,11 +1772,13 @@ export async function openOptionsModal(onApply) {
       { label: "Reset", left: true, tabindex: 14, onClick: (bd) => {
         p1 = 0; p2 = 4;
         bd.querySelector("#op-rtf").value = "noname.rtf";
-        bd.querySelector("#op-dot").value = "template.dot";
+        bd.querySelector("#op-dot").value = "";
         bd.querySelector("#op-diagram").checked = false;
+        const pickEl = bd.querySelector("#op-pick");
+        if (pickEl?.options.length) pickEl.selectedIndex = 0;
         bd.querySelector("#op-p1-txt").value = nameOf(p1);
         bd.querySelector("#op-p2-txt").value = nameOf(p2);
-        bd.querySelector('input[name="op-macro"][value="0"]').checked = true;
+        bd.querySelector('input[name="op-macro"][value="1"]').checked = true;
         bd.querySelector('input[name="op-unit"][value="kcal"]').checked = true;
         bd.querySelector("#op-portion-col").checked = false;
         bd.dispatchEvent(new CustomEvent("op-sync-dots"));
@@ -1784,8 +1786,8 @@ export async function openOptionsModal(onApply) {
       { label: "Help", tabindex: 15, onClick: () => openHelpModal("contents", 20) },
       { label: "Cancel", tabindex: 16, onClick: closeModal },
       { label: "Save and Close", primary: true, tabindex: 17, onClick: (bd) => {
-        state.printoutPath = bd.querySelector("#op-rtf").value || "noname.rtf";
-        state.printoutTemplate = bd.querySelector("#op-dot").value || "template.dot";
+        state.printoutPath = bd.querySelector("#op-rtf").value.trim() || "noname.rtf";
+        state.printoutTemplate = bd.querySelector("#op-dot").value.trim();
         state.printWithDiagram = bd.querySelector("#op-diagram").checked;
         state.kcal = bd.querySelector('input[name="op-unit"]:checked')?.value === "kcal";
         state.use123058 = bd.querySelector('input[name="op-macro"]:checked')?.value === "1";
@@ -1802,20 +1804,37 @@ export async function openOptionsModal(onApply) {
       const dotList = bd.querySelector("#op-dot-list");
       const dotInp = bd.querySelector("#op-dot");
       const renderDots = () => {
+        const curBase = dotInp.value.trim().split(/[\\/]/).pop().toLowerCase();
         dotList.innerHTML = "";
         dotFiles.forEach((f) => {
           const d = document.createElement("div");
-          if (dotInp.value.toLowerCase().endsWith(f.toLowerCase())) d.className = "selected";
+          if (curBase && curBase === f.toLowerCase()) d.className = "selected";
           d.textContent = f;
           d.onclick = () => { dotInp.value = f; renderDots(); };
           dotList.appendChild(d);
         });
       };
       renderDots();
+      dotInp.addEventListener("input", renderDots);
       bd.addEventListener("op-sync-dots", renderDots);
-      bd.querySelector("#op-set1").onclick = () => { p1 = parseInt(pick.value, 10); bd.querySelector("#op-p1-txt").value = nameOf(p1); };
-      bd.querySelector("#op-set2").onclick = () => { p2 = parseInt(pick.value, 10); bd.querySelector("#op-p2-txt").value = nameOf(p2); };
-      bd.querySelector("#op-no").onclick = () => { p1 = -1; p2 = -1; bd.querySelector("#op-p1-txt").value = "none"; bd.querySelector("#op-p2-txt").value = "none"; };
+      bd.querySelector("#op-set1").onclick = () => {
+        const picked = parseInt(pick.value, 10);
+        if (!Number.isInteger(picked) || picked === p2) return;
+        p1 = picked;
+        bd.querySelector("#op-p1-txt").value = nameOf(p1);
+      };
+      bd.querySelector("#op-set2").onclick = () => {
+        const picked = parseInt(pick.value, 10);
+        if (!Number.isInteger(picked) || picked === p1) return;
+        p2 = picked;
+        bd.querySelector("#op-p2-txt").value = nameOf(p2);
+      };
+      bd.querySelector("#op-no").onclick = () => {
+        p1 = -1;
+        p2 = -1;
+        bd.querySelector("#op-p1-txt").value = "";
+        bd.querySelector("#op-p2-txt").value = "";
+      };
     },
   });
 }

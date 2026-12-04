@@ -82,6 +82,10 @@ async function loadFolder(dir) {
   if (!state.userTouchedPrefs) {
     if (info.defaultRecFile && rcdNames.includes(info.defaultRecFile)) state.recFile = info.defaultRecFile;
     if (typeof info.defaultUse123058 === "boolean") state.use123058 = info.defaultUse123058;
+    if (typeof info.defaultKcal === "boolean") state.kcal = info.defaultKcal;
+    if (typeof info.defaultShowPortionCol === "boolean") state.showPortionCol = info.defaultShowPortionCol;
+    if (typeof info.defaultPrintWithDiagram === "boolean") state.printWithDiagram = info.defaultPrintWithDiagram;
+    if (typeof info.defaultPrintoutTemplate === "string") state.printoutTemplate = info.defaultPrintoutTemplate;
     if (Array.isArray(info.defaultPrintIndices) && info.defaultPrintIndices.length === 2) {
       state.printNutrientIndices = info.defaultPrintIndices;
     }

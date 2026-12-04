@@ -103,7 +103,7 @@ export const state = {
     activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
   },
   printoutPath: "noname.rtf",
-  printoutTemplate: "template.dot",
+  printoutTemplate: "",
   printWithDiagram: false,
 
   meta: [],
@@ -158,8 +158,8 @@ export function loadPrefs() {
       state.printNutrientIndices = p.printNutrientIndices;
     }
     if (p.colWidths && typeof p.colWidths === "object") state.colWidths = p.colWidths;
-    if (p.printoutPath) state.printoutPath = p.printoutPath;
-    if (p.printoutTemplate) state.printoutTemplate = p.printoutTemplate;
+    if (typeof p.printoutPath === "string" && p.printoutPath) state.printoutPath = p.printoutPath;
+    if (typeof p.printoutTemplate === "string") state.printoutTemplate = p.printoutTemplate;
     if (typeof p.printWithDiagram === "boolean") state.printWithDiagram = p.printWithDiagram;
     if (p.energyProfile) {
       Object.assign(state.energyProfile, p.energyProfile);
