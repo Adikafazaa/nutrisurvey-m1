@@ -4141,6 +4141,423 @@ pub fn save_sprache_full(
     write_dat_with_backup(path, &encode_cp1252(&joined), "sprache.dat")
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ImportPrevOpts {
+    pub import_foods: bool,
+    pub import_def: bool,
+    pub import_rcd: bool,
+    pub import_ffq: bool,
+}
+
+const SP_634_INVALID_DIR: &str = "The selected directory doesn't contain an old version of NutriSurvey or is identical with the new version of NutriSurvey!";
+const SP_635_NO_SELECTION: &str = "Please make first a selection";
+const BLS_LEGACY_2005_SIZE: usize = 673;
+const BLS_LEGACY_OLD_SIZE: usize = 708;
+const RCD_LEGACY_2005_SIZE: usize = 617;
+const BLS_NEG_SENTINEL: u32 = 0xB3D6_BF95; // -1e-7 f32 (FUN_00496f9c)
+const RCD_NEG_SENTINEL: u32 = 0xBF80_0000; // -1.0 f32 (FUN_00497464)
+
+fn norm_dir_key(p: &Path) -> String {
+    let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = resolved.to_string_lossy();
+    let trimmed = s.strip_prefix(r"\\?\").unwrap_or(&s).trim_end_matches(['\\', '/']);
+    if cfg!(windows) { trimmed.to_lowercase() } else { trimmed.to_string() }
+}
+
+pub fn is_same_directory(a: &Path, b: &Path) -> bool {
+    norm_dir_key(a) == norm_dir_key(b)
+}
+
+fn find_ci_file(dir: &Path, target: &str) -> Option<PathBuf> {
+    let direct = dir.join(target);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(target))
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn char_slice_range(s: &str, start_ch: usize, max_chars: Option<usize>) -> &str {
+    let mut iter = s.char_indices();
+    let start_byte = match iter.nth(start_ch) {
+        Some((b, _)) => b,
+        None => return "",
+    };
+    match max_chars {
+        None => &s[start_byte..],
+        Some(0) => "",
+        Some(len) => match iter.nth(len - 1) {
+            Some((end_b, _)) => &s[start_byte..end_b],
+            None => &s[start_byte..],
+        },
+    }
+}
+
+fn bls_stride_score(raw: &[u8], stride: usize) -> Option<usize> {
+    if raw.len() % stride != 0 {
+        return None;
+    }
+    let sample_n = (raw.len() / stride).min(16);
+    let max_name = if stride == BLS_RECORD_SIZE { 100 } else { 60 };
+    let mut score = 0_usize;
+    for rec in raw.chunks_exact(stride).take(sample_n) {
+        let c_len = rec[0] as usize;
+        if !(1..=7).contains(&c_len) || !rec[1..=c_len].iter().all(|&b| !b.is_ascii_control()) {
+            return None;
+        }
+        if rec[8] as usize > max_name {
+            return None;
+        }
+        score += 10;
+        if stride == BLS_RECORD_SIZE {
+            if rec[109] as usize > 100 || rec[0x483] > 1 {
+                return None;
+            }
+            if rec[0x482] == 0x42 {
+                score += 2;
+            }
+        }
+    }
+    Some(score)
+}
+
+pub fn upgrade_bls_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let strides = [BLS_RECORD_SIZE, BLS_LEGACY_2005_SIZE, BLS_LEGACY_OLD_SIZE];
+    let stride = strides
+        .iter()
+        .copied()
+        .filter_map(|st| bls_stride_score(raw, st).map(|sc| (sc, st)))
+        .max_by_key(|&(sc, st)| (sc, st == BLS_RECORD_SIZE, st == BLS_LEGACY_2005_SIZE))
+        .map(|(_, st)| st)
+        .or_else(|| strides.iter().copied().find(|&st| raw.len() % st == 0))
+        .ok_or_else(|| format!("Unexpected legacy bls.dat size: {}", raw.len()))?;
+
+    if stride == BLS_RECORD_SIZE {
+        return Ok(raw.to_vec());
+    }
+    let neg_bytes = BLS_NEG_SENTINEL.to_le_bytes();
+    let count = raw.len() / stride;
+    let mut out = vec![0_u8; count * BLS_RECORD_SIZE];
+
+    for (src, dst) in raw.chunks_exact(stride).zip(out.chunks_exact_mut(BLS_RECORD_SIZE)) {
+        let c_len = (src[0] as usize).min(7);
+        dst[0] = c_len as u8;
+        dst[1..1 + c_len].copy_from_slice(&src[1..1 + c_len]);
+
+        let n_len = (src[8] as usize).min(60);
+        dst[8] = n_len as u8;
+        dst[9..9 + n_len].copy_from_slice(&src[9..9 + n_len]);
+        dst[109] = 0;
+
+        for k in 0..NUM_NUTRIENTS {
+            dst[0x0D2 + k * 4..0x0D6 + k * 4].copy_from_slice(&neg_bytes);
+        }
+
+        if stride == BLS_LEGACY_2005_SIZE {
+            for k in 0..139 {
+                let s_off = 0x045 + k * 4;
+                let b = &src[s_off..s_off + 4];
+                let val = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                let out_b = if k >= 134 && (!val.is_finite() || val <= 0.0) {
+                    &neg_bytes[..]
+                } else {
+                    b
+                };
+                dst[0x0D2 + k * 4..0x0D6 + k * 4].copy_from_slice(out_b);
+            }
+            dst[0x452..0x482].copy_from_slice(&src[0x271..0x2A1]);
+        } else {
+            // 708-byte (0x2C4) BLS remap from TFKonvert__BitBtn7Click (0x54b266)
+            for (dst_start, src_start, len) in [(0, 0, 44), (44, 45, 4), (48, 50, 9), (57, 60, 28), (85, 90, 48)] {
+                for i in 0..len {
+                    let s_off = 0x045 + (src_start + i) * 4;
+                    let d_off = 0x0D2 + (dst_start + i) * 4;
+                    dst[d_off..d_off + 4].copy_from_slice(&src[s_off..s_off + 4]);
+                }
+            }
+            dst[0x2E6..0x2EA].copy_from_slice(&src[0x271..0x275]);
+            dst[0x452..0x482].copy_from_slice(&src[0x294..0x2C4]);
+        }
+        dst[0x482] = 0x42;
+        dst[0x483] = 0;
+    }
+    Ok(out)
+}
+
+fn rcd_stride_score(raw: &[u8], stride: usize) -> Option<usize> {
+    if raw.len() % stride != 0 {
+        return None;
+    }
+    let sample_n = (raw.len() / stride).min(16);
+    let mut score = 0_usize;
+    for rec in raw.chunks_exact(stride).take(sample_n) {
+        let n = rec[0] as usize;
+        if n > 60 {
+            return None;
+        }
+        if n > 0 && rec[1..=n].iter().all(|&b| !b.is_ascii_control()) {
+            score += 10;
+        }
+        if stride == RCD_RECORD_SIZE {
+            let tail_sentinel = &rec[0x03D + 139 * 4..0x03D + 140 * 4];
+            if tail_sentinel == RCD_NEG_SENTINEL.to_le_bytes() {
+                score += 4;
+            }
+        }
+    }
+    Some(score)
+}
+
+pub fn upgrade_rcd_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let strides = [RCD_RECORD_SIZE, RCD_LEGACY_2005_SIZE];
+    let stride = strides
+        .iter()
+        .copied()
+        .filter_map(|st| rcd_stride_score(raw, st).map(|sc| (sc, st)))
+        .max_by_key(|&(sc, st)| (sc, st == RCD_RECORD_SIZE))
+        .map(|(_, st)| st)
+        .or_else(|| strides.iter().copied().find(|&st| raw.len() % st == 0))
+        .ok_or_else(|| format!("Unexpected .rcd size: {}", raw.len()))?;
+
+    if stride == RCD_RECORD_SIZE {
+        return Ok(raw.to_vec());
+    }
+    let count = raw.len() / RCD_LEGACY_2005_SIZE;
+    let neg_bytes = RCD_NEG_SENTINEL.to_le_bytes();
+    let mut out = vec![0_u8; count * RCD_RECORD_SIZE];
+    for (src, dst) in raw.chunks_exact(RCD_LEGACY_2005_SIZE).zip(out.chunks_exact_mut(RCD_RECORD_SIZE)) {
+        let n = (src[0] as usize).min(60);
+        dst[0] = n as u8;
+        dst[1..1 + n].copy_from_slice(&src[1..1 + n]);
+        dst[0x03D..0x03D + 139 * 4].copy_from_slice(&src[0x03D..0x03D + 139 * 4]);
+        for k in 139..NUM_NUTRIENTS {
+            dst[0x03D + k * 4..0x041 + k * 4].copy_from_slice(&neg_bytes);
+        }
+    }
+    Ok(out)
+}
+
+fn is_fixed_rez_end_marker(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || matches!(t, "///" | "---" | "***") {
+        return true;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    if !chars.iter().take(5).all(|c| c.is_whitespace()) {
+        return false;
+    }
+    chars.len() == 13
+        || (chars.len() > 12 && matches!((chars[5], chars[12]), ('_' | 'X' | 'Y', ' ')))
+}
+
+pub fn upgrade_rezepte_bytes(raw: &[u8]) -> Vec<u8> {
+    let text = decode_cp1252(raw);
+    if text.lines().any(|l| l.contains('\t')) {
+        return raw.to_vec();
+    }
+    enum State {
+        SeekHeader,
+        ExpectComposition,
+        InIngredients,
+        InNotes,
+    }
+    let mut state = State::SeekHeader;
+    let mut out = String::new();
+    for line in text.lines() {
+        match state {
+            State::SeekHeader => {
+                if is_fixed_rez_end_marker(line) {
+                    continue;
+                }
+                let g = char_slice_range(line, 0, Some(5)).trim();
+                let code = char_slice_range(line, 5, Some(7)).trim();
+                let name = char_slice_range(line, 13, None).trim_end();
+                out.push_str(&format!("{g}\t{code}\t{name}\r\n"));
+                state = State::ExpectComposition;
+            }
+            State::ExpectComposition => {
+                out.push_str(line.trim_end());
+                out.push_str("\r\n");
+                state = State::InIngredients;
+            }
+            State::InIngredients => {
+                if is_fixed_rez_end_marker(line) {
+                    out.push_str("\r\n");
+                    state = State::SeekHeader;
+                } else {
+                    let g = char_slice_range(line, 0, Some(5)).trim();
+                    let code = char_slice_range(line, 5, Some(7)).trim();
+                    if !g.is_empty() && !code.is_empty() && g.replace(',', ".").parse::<f32>().is_ok() {
+                        let name = char_slice_range(line, 13, None).trim_end().replacen('@', "\t", 1);
+                        out.push_str(&format!("{g}\t{code}\t{name}\r\n"));
+                    } else {
+                        out.push_str(line.trim_end());
+                        out.push_str("\r\n");
+                        state = State::InNotes;
+                    }
+                }
+            }
+            State::InNotes => {
+                if is_fixed_rez_end_marker(line) {
+                    out.push_str("\r\n");
+                    state = State::SeekHeader;
+                } else {
+                    out.push_str(line.trim_end());
+                    out.push_str("\r\n");
+                }
+            }
+        }
+    }
+    encode_cp1252(&out)
+}
+
+pub fn upgrade_foodfreq_bytes(raw: &[u8]) -> Vec<u8> {
+    let text = decode_cp1252(raw);
+    if text.lines().any(|l| l.contains('\t')) {
+        return raw.to_vec();
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let c0 = char_slice_range(line, 0, Some(5)).trim();
+        let c1 = char_slice_range(line, 5, Some(7)).trim();
+        let c2 = char_slice_range(line, 13, None).trim();
+        if c0.is_empty() && !c2.is_empty() {
+            out.push_str(&format!("\t\t{c2}\r\n"));
+        } else if c0 == "0" {
+            out.push_str(&format!("0\t{c1}\t{c2}\r\n"));
+        } else if c0.is_empty() && c1.is_empty() && c2.is_empty() {
+            out.push_str("\t\t\r\n");
+        } else if line.starts_with('a') {
+            out.push_str(line.trim_end());
+            out.push_str("\r\n");
+        }
+    }
+    encode_cp1252(&out)
+}
+
+pub fn upgrade_deckung_sections(
+    sections: Vec<(String, Vec<String>)>,
+    meta: &[NutrientMeta],
+) -> Vec<(String, Vec<String>)> {
+    sections
+        .into_iter()
+        .map(|(title, codes)| {
+            let trimmed = title.trim();
+            let already_full = meta.iter().any(|m| !m.name.trim().is_empty() && m.name.trim().eq_ignore_ascii_case(trimmed));
+            let next_title = if already_full {
+                trimmed.to_string()
+            } else {
+                meta.iter()
+                    .find(|m| {
+                        !m.short_name.trim().is_empty()
+                            && m.short_name.trim().eq_ignore_ascii_case(trimmed)
+                            && !m.name.trim().is_empty()
+                    })
+                    .map(|m| m.name.trim().to_string())
+                    .unwrap_or_else(|| trimmed.to_string())
+            };
+            (next_title, codes)
+        })
+        .collect()
+}
+
+pub fn import_previous_version(
+    src_dir: &Path,
+    dst_dir: &Path,
+    meta: &[NutrientMeta],
+    opts: ImportPrevOpts,
+) -> Result<Vec<String>, String> {
+    if !opts.import_foods && !opts.import_def && !opts.import_rcd && !opts.import_ffq {
+        return Err(SP_635_NO_SELECTION.to_string());
+    }
+    let src_bls = if src_dir.is_dir() { find_ci_file(src_dir, "bls.dat") } else { None };
+    if src_bls.is_none() || is_same_directory(src_dir, dst_dir) {
+        return Err(SP_634_INVALID_DIR.to_string());
+    }
+    let mut imported = Vec::new();
+    if opts.import_foods {
+        let bls_path = src_bls.expect("checked Some");
+        let raw_bls = fs::read(&bls_path).map_err(|e| format!("Failed reading bls.dat: {e}"))?;
+        let up_bls = upgrade_bls_bytes(&raw_bls)?;
+        write_dat_with_backup(&dst_dir.join("bls.dat"), &up_bls, "bls.dat")?;
+        imported.push("bls.dat".to_string());
+
+        if let Some(rez_path) = find_ci_file(src_dir, "rezepte.dat") {
+            let raw_rez = fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?;
+            let up_rez = upgrade_rezepte_bytes(&raw_rez);
+            write_dat_with_backup(&dst_dir.join("rezepte.dat"), &up_rez, "rezepte.dat")?;
+            imported.push("rezepte.dat".to_string());
+        }
+    }
+    if opts.import_def {
+        let src_dek = resolve_deckung_path(src_dir);
+        if src_dek.is_file() {
+            let sections = upgrade_deckung_sections(parse_deckung(&src_dek)?, meta);
+            let dst_dek = resolve_deckung_path(dst_dir);
+            save_deckung(&dst_dek, &sections)?;
+            imported.push(
+                dst_dek
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("DECKUNG.DAT")
+                    .to_string(),
+            );
+        }
+    }
+    if opts.import_rcd {
+        let mut rcd_files: Vec<(String, PathBuf)> = fs::read_dir(src_dir)
+            .map_err(|e| format!("Failed reading source directory: {e}"))?
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rcd")) {
+                    let name = p.file_name()?.to_str()?.to_string();
+                    Some((name, p))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        rcd_files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        for (fname, src_path) in rcd_files {
+            validate_rcd_filename(&fname)?;
+            let raw_rcd = fs::read(&src_path).map_err(|e| format!("Failed reading {fname}: {e}"))?;
+            let up_rcd = upgrade_rcd_bytes(&raw_rcd)?;
+            let dst_path = dst_dir.join(&fname);
+            clear_readonly_attr(&dst_path);
+            fs::write(&dst_path, &up_rcd).map_err(|e| format!("Failed writing {fname}: {e}"))?;
+            imported.push(fname);
+        }
+    }
+    if opts.import_ffq {
+        if let Some(ffq_path) = find_ci_file(src_dir, "foodfreq.dat") {
+            let raw_ffq = fs::read(&ffq_path).map_err(|e| format!("Failed reading foodfreq.dat: {e}"))?;
+            let up_ffq = upgrade_foodfreq_bytes(&raw_ffq);
+            let dst_ffq = dst_dir.join("foodfreq.dat");
+            clear_readonly_attr(&dst_ffq);
+            fs::write(&dst_ffq, &up_ffq).map_err(|e| format!("Failed writing foodfreq.dat: {e}"))?;
+            imported.push("foodfreq.dat".to_string());
+        }
+    }
+    Ok(imported)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterviewNode {
@@ -6787,5 +7204,139 @@ mod tests {
         assert_eq!(re_dek, vec![("protein".into(), vec!["J381011".into()])]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_previous_version_validates_and_upgrades_legacy_formats() {
+        let base = std::env::temp_dir().join("nutrisurvey_import_prev_test");
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("old_2005");
+        let dst = base.join("new_2007");
+        let empty_dir = base.join("no_bls");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::create_dir_all(&empty_dir).unwrap();
+
+        let mut meta = vec![NutrientMeta {
+            index: 0,
+            name: "energy".into(),
+            short_name: "ENER".into(),
+            unit: "kJ".into(),
+            code: "ENER".into(),
+            decimals: 1,
+        }];
+        meta.push(NutrientMeta {
+            index: 2,
+            name: "protein".into(),
+            short_name: "PROT".into(),
+            unit: "g".into(),
+            code: "PROT".into(),
+            decimals: 3,
+        });
+
+        // 1. Validation: no checkbox -> sp[635]; same dir or missing bls.dat -> sp[634]
+        let all_opts = ImportPrevOpts { import_foods: true, import_def: true, import_rcd: true, import_ffq: true };
+        assert_eq!(import_previous_version(&src, &dst, &meta, ImportPrevOpts::default()).unwrap_err(), SP_635_NO_SELECTION);
+        assert_eq!(import_previous_version(&empty_dir, &dst, &meta, all_opts).unwrap_err(), SP_634_INVALID_DIR);
+
+        // 2. Legacy 673-B bls.dat (2005) + ReadOnly destination + backup .bak
+        let mut bls_2005 = vec![0_u8; 673];
+        write_short_str(&mut bls_2005[0..8], 7, "F110111");
+        write_short_str(&mut bls_2005[8..69], 60, "Apple legacy");
+        bls_2005[0x045..0x049].copy_from_slice(&217.0_f32.to_le_bytes()); // energy
+        bls_2005[0x045 + 135 * 4..0x049 + 135 * 4].copy_from_slice(&0.0_f32.to_le_bytes()); // clamp <=0 -> -1e-7
+        bls_2005[0x271..0x275].copy_from_slice(&125.0_f32.to_le_bytes());
+        bls_2005[0x275..0x279].copy_from_slice(&150.0_f32.to_le_bytes());
+        bls_2005[0x295] = 1;
+        bls_2005[0x29D..0x2A1].copy_from_slice(&10.0_f32.to_le_bytes());
+        fs::write(src.join("bls.dat"), &bls_2005).unwrap();
+        assert_eq!(import_previous_version(&src, &src, &meta, all_opts).unwrap_err(), SP_634_INVALID_DIR);
+
+        // Pre-existing ReadOnly targets in dst (including bls.bak & custom.rcd)
+        let dst_bls = dst.join("bls.dat");
+        fs::write(&dst_bls, [0_u8; 1156]).unwrap();
+        let mut p_bls = fs::metadata(&dst_bls).unwrap().permissions();
+        p_bls.set_readonly(true);
+        fs::set_permissions(&dst_bls, p_bls).unwrap();
+        fs::write(dst.join("bls.bak"), b"oldbak").unwrap();
+        let mut p_bak = fs::metadata(dst.join("bls.bak")).unwrap().permissions();
+        p_bak.set_readonly(true);
+        fs::set_permissions(dst.join("bls.bak"), p_bak).unwrap();
+
+        // 3. Legacy fixed-width rezepte.dat with '@' note + separator line
+        let rez_old = " 1825_014800 Apple sauce (R)\r\nZusammensetzung:\r\n 1500F110111 Apple fresh@cored\r\nNote line 1\r\n     _       \r\n";
+        fs::write(src.join("rezepte.dat"), encode_cp1252(rez_old)).unwrap();
+
+        // 4. Legacy 617-B custom.rcd + ReadOnly destination
+        let mut rcd_old = vec![0_u8; 617];
+        write_short_str(&mut rcd_old[0..61], 60, "Adult custom");
+        rcd_old[0x03D..0x041].copy_from_slice(&8500.0_f32.to_le_bytes());
+        fs::write(src.join("custom_plan.rcd"), &rcd_old).unwrap();
+        let dst_rcd = dst.join("custom_plan.rcd");
+        fs::write(&dst_rcd, vec![0_u8; 957]).unwrap();
+        let mut p_rcd = fs::metadata(&dst_rcd).unwrap().permissions();
+        p_rcd.set_readonly(true);
+        fs::set_permissions(&dst_rcd, p_rcd).unwrap();
+
+        // 5. DECKUNG.DAT old short_name -> full name
+        fs::write(src.join("deckung.dat"), encode_cp1252("þPROT\r\n\r\nF110111\r\n")).unwrap();
+
+        // 6. Legacy fixed-width foodfreq.dat
+        let ffq_old = "             BREAKFAST\r\n\r\n0    F110111 Apple fresh (125 g)\r\n";
+        fs::write(src.join("foodfreq.dat"), encode_cp1252(ffq_old)).unwrap();
+
+        let imported = import_previous_version(&src, &dst, &meta, all_opts).unwrap();
+        assert!(imported.contains(&"bls.dat".to_string()));
+        assert!(imported.contains(&"rezepte.dat".to_string()));
+        assert!(imported.contains(&"DECKUNG.DAT".to_string()) || imported.contains(&"deckung.dat".to_string()));
+        assert!(imported.contains(&"custom_plan.rcd".to_string()));
+        assert!(imported.contains(&"foodfreq.dat".to_string()));
+        assert_eq!(fs::read(dst.join("bls.bak")).unwrap(), vec![0_u8; 1156]);
+
+        let mut units = HashMap::new();
+        units.insert(1_u8, "g".to_string());
+        let foods = parse_bls(&dst_bls, &units).unwrap();
+        assert_eq!(foods.len(), 1);
+        assert_eq!(foods[0].code, "F110111");
+        assert_eq!(foods[0].name, "Apple legacy");
+        assert!((foods[0].nutrients[0] - 217.0).abs() < 1e-4);
+        assert!(foods[0].nutrients[135] < 0.0 && foods[0].nutrients[223] < 0.0);
+        assert_eq!(foods[0].kitchen_waste, 10.0);
+
+        let recipes = parse_rezepte(&dst.join("rezepte.dat")).unwrap();
+        let r = recipes.get("_014800").unwrap();
+        assert_eq!(r.ingredients.len(), 1);
+        assert_eq!(r.ingredients[0].name, "Apple fresh");
+        assert_eq!(r.ingredients[0].notes, "cored");
+        assert_eq!(r.notes, "Note line 1");
+
+        let rec_groups = parse_rcd(&dst_rcd).unwrap();
+        assert_eq!(rec_groups.len(), 1);
+        assert_eq!(rec_groups[0].label, "Adult custom");
+        assert!((rec_groups[0].nutrients[0] - 8500.0).abs() < 1e-4);
+        assert_eq!(rec_groups[0].nutrients[200], -1.0);
+
+        let dek = parse_deckung(&resolve_deckung_path(&dst)).unwrap();
+        assert_eq!(dek, vec![("protein".into(), vec!["F110111".into()])]);
+
+        let mut by_code = HashMap::new();
+        by_code.insert("F110111".into(), 0_usize);
+        let (ffq_rows, _) = parse_diet_epl_grid_opts(&dst.join("foodfreq.dat"), &by_code, &foods, true).unwrap();
+        assert!(ffq_rows.len() >= 3);
+
+        // Also test 708-B (0x2C4) remap spot-check
+        let mut bls_708 = vec![0_u8; 708];
+        write_short_str(&mut bls_708[0..8], 7, "A000001");
+        write_short_str(&mut bls_708[8..69], 60, "Very old food");
+        bls_708[0x045 + 45 * 4..0x045 + 46 * 4].copy_from_slice(&12.5_f32.to_le_bytes()); // -> dst[44]
+        bls_708[0x271..0x275].copy_from_slice(&77.0_f32.to_le_bytes()); // -> dst[133]
+        bls_708[0x294..0x298].copy_from_slice(&100.0_f32.to_le_bytes()); // default portion
+        let up_708 = upgrade_bls_bytes(&bls_708).unwrap();
+        assert_eq!(up_708.len(), 1156);
+        assert_eq!(read_f32_le(&up_708, 0x0D2 + 44 * 4), 12.5);
+        assert_eq!(read_f32_le(&up_708, 0x0D2 + 133 * 4), 77.0);
+        assert_eq!(read_f32_le(&up_708, 0x452), 100.0);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

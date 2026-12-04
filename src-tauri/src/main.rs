@@ -9,7 +9,7 @@ use crate::core::{
     compute_nutrient_stats, compute_nutrient_stats_for_groups, compute_row_values,
     compute_single_nutrients_report, encode_cp1252, export_diet_epl_grid,
     export_foodfreq_grid, export_foods_txt, export_interview, find_food_picture_data_url, import_foods_txt,
-    import_fta_records, is_food_code_used_in_rezepte, load_fta_items_with_flags, macro_energy_pct, nutrient_presets,
+    import_fta_records, import_previous_version, is_food_code_used_in_rezepte, load_fta_items_with_flags, macro_energy_pct, nutrient_presets,
     parse_ant_new, parse_anthro_children, parse_anthro_who2005, parse_bls, parse_deckung,
     parse_diet_epl, parse_diet_epl_grid, parse_diet_epl_grid_opts, parse_epl_days,
     parse_epl_rec_and_profile, parse_foodfreq_print_lines, parse_gruppen,
@@ -24,7 +24,7 @@ use crate::core::{
     write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
-    GridRow, GridRowKind, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
+    GridRow, GridRowKind, ImportPrevOpts, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
     NutrientSortBar, NutrientSummaryRow, PlanAnalysis, PortionOption, RecGroup, RecalculateRecipesResult,
     RecipeEntry, RecipeIngredient, RecipeWorkspaceData,
     RetentionScheme, RowDisplayValues, WeightCurveInput, WeightCurveOutput, WhoLmsRow, KCAL_FACTOR,
@@ -1461,32 +1461,22 @@ fn import_previous_version_cmd(
     import_ffq: bool,
     state: State<Mutex<AppState>>,
 ) -> Result<Vec<String>, String> {
-    let st = state.lock().map_err(|_| "State lock failed")?;
-    let dst_dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let src = PathBuf::from(src_dir);
-    let mut copied = Vec::new();
-    let mut try_cp = |name: &str| {
-        let s = src.join(name);
-        if s.exists() && fs::copy(&s, dst_dir.join(name)).is_ok() {
-            copied.push(name.to_string());
-        }
+    let (dst_dir, meta) = {
+        let st = state.lock().map_err(|_| "State lock failed")?;
+        let dst = st.data_dir.clone().ok_or("Dataset not loaded")?;
+        (dst, st.meta.clone())
     };
-    if import_foods {
-        try_cp("bls.dat");
-        try_cp("rezepte.dat");
-    }
-    if import_def.unwrap_or(false) {
-        try_cp("deckung.dat");
-    }
-    if import_rcd {
-        for rcd in ["dge2000.rcd", "dge.rcd", "fao-who.rcd", "rda.rcd"] {
-            try_cp(rcd);
-        }
-    }
-    if import_ffq {
-        try_cp("foodfreq.dat");
-    }
-    Ok(copied)
+    import_previous_version(
+        &PathBuf::from(src_dir),
+        &dst_dir,
+        &meta,
+        ImportPrevOpts {
+            import_foods,
+            import_def: import_def.unwrap_or(false),
+            import_rcd,
+            import_ffq,
+        },
+    )
 }
 
 #[tauri::command]

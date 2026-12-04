@@ -3804,20 +3804,22 @@ export function openDescriptionsModal(onDbChanged) {
 // B23. TFKonvert — Import of data from a previous version of NutriSurvey
 export function openImportPreviousModal(onDbChanged) {
   let srcDir = "";
+  const sp634 = "The selected directory doesn't contain an old version of NutriSurvey or is identical with the new version of NutriSurvey!";
   showModal({
     title: "FKonvert",
     width: "551px",
     bodyHtml: `
-      <div style="font-size:12px;margin-bottom:8px">Please choose the directory of the previous NutriSurvey version and items to import:</div>
+      <div style="text-align:center;font-weight:600;font-size:12px;line-height:1.45;margin-bottom:10px">
+        Please select the directory of the old NutriSurvey version<br/>
+        and select then the things which should be imported
+      </div>
       <div class="dlg-split" style="align-items:flex-start">
         <div class="dlg-col" style="width:220px">
-          <button type="button" id="fk-browse">Browse source folder...</button>
-          <div id="fk-dir" style="font-size:11.5px;color:var(--muted);word-break:break-all">No directory selected</div>
+          <button type="button" id="fk-browse">Select folder...</button>
+          <div id="fk-dir" style="font-size:11.5px;color:var(--muted);word-break:break-all;margin-top:4px">No directory selected</div>
         </div>
         <div class="dlg-col" style="flex:1">
-          <label class="dlg-radio"><input type="checkbox" id="fk-foods" checked /> Foods and recipes</label>
-          <label class="dlg-radio" style="opacity:0.5"><input type="checkbox" disabled /> Client databases (disabled)</label>
-          <label class="dlg-radio" style="opacity:0.5"><input type="checkbox" disabled /> Diet selection files (disabled)</label>
+          <label class="dlg-radio"><input type="checkbox" id="fk-foods" /> Foods and recipes</label>
           <label class="dlg-radio"><input type="checkbox" id="fk-def" /> Foods for deficit supply</label>
           <label class="dlg-radio"><input type="checkbox" id="fk-rcd" /> Recommendation files</label>
           <label class="dlg-radio"><input type="checkbox" id="fk-ffq" /> Food Frequency</label>
@@ -3827,17 +3829,25 @@ export function openImportPreviousModal(onDbChanged) {
       { label: "Help", onClick: () => openHelpModal("contents", 24) },
       { label: "Cancel", onClick: closeModal },
       { label: "OK", primary: true, onClick: async (bd) => {
-        if (!srcDir) { openMessageModal({ title: "FKonvert", message: "Please select a source directory first." }); return; }
-        const copied = await invoke("import_previous_version_cmd", {
-          srcDir,
-          importFoods: bd.querySelector("#fk-foods").checked,
-          importDef: bd.querySelector("#fk-def").checked,
-          importRcd: bd.querySelector("#fk-rcd").checked,
-          importFfq: bd.querySelector("#fk-ffq").checked,
-        });
-        closeModal();
-        openMessageModal({ title: "FKonvert", message: copied.length ? `Imported: ${copied.join(", ")}` : "No matching legacy files found." });
-        if (copied.length) onDbChanged?.();
+        const importFoods = bd.querySelector("#fk-foods").checked;
+        const importDef = bd.querySelector("#fk-def").checked;
+        const importRcd = bd.querySelector("#fk-rcd").checked;
+        const importFfq = bd.querySelector("#fk-ffq").checked;
+        if (!importFoods && !importDef && !importRcd && !importFfq) {
+          openMessageModal({ title: "Information", message: "Please make first a selection" });
+          return;
+        }
+        if (!srcDir) {
+          openMessageModal({ title: "Information", message: sp634 });
+          return;
+        }
+        try {
+          await invoke("import_previous_version_cmd", { srcDir, importFoods, importDef, importRcd, importFfq });
+          closeModal();
+          await onDbChanged?.();
+        } catch (err) {
+          openMessageModal({ title: "Information", message: String(err) });
+        }
       }},
     ],
     onMount: (bd) => {
