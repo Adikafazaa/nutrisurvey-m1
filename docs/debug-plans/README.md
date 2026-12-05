@@ -42,9 +42,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `45` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `1.4.2_modify_food_database.md`, `1.4.3_include_more_foods_from_other_databases.md`, `1.4.4_change_portion_sizes.md`, `1.4.5_save_food_record_as_recipe.md`, `1.4.6_change_a_recipe.md`, `1.4.7_save_foods_in_a_file.md`, `1.4.8_import_foods_from_file.md`, `1.5.1_options.md`, `1.5.2_choose_nutrients_f3.md`, `1.5.3_read_and_change_recommendations.md`, `1.5.4_modification_of_nutrient_description_headings_groups.md`, `1.5.5_import_data_from_previous_version.md`, `1.5.6_individual_anthropometric_assessment.md`, `1.5.7_hidden_items_extras.md`, `1.6.1_contents_f1.md`, `1.6.2_info.md`, `1.6.3_hidden_items_help.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `60` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `1.4.2_modify_food_database.md`, `1.4.3_include_more_foods_from_other_databases.md`, `1.4.4_change_portion_sizes.md`, `1.4.5_save_food_record_as_recipe.md`, `1.4.6_change_a_recipe.md`, `1.4.7_save_foods_in_a_file.md`, `1.4.8_import_foods_from_file.md`, `1.5.1_options.md`, `1.5.2_choose_nutrients_f3.md`, `1.5.3_read_and_change_recommendations.md`, `1.5.4_modification_of_nutrient_description_headings_groups.md`, `1.5.5_import_data_from_previous_version.md`, `1.5.6_individual_anthropometric_assessment.md`, `1.5.7_hidden_items_extras.md`, `1.6.1_contents_f1.md`, `1.6.2_info.md`, `1.6.3_hidden_items_help.md`, `2.1_new_food_record.md`, `2.2_open_food_record.md`, `2.3_save_food_record.md`, `2.4_cut_lines.md`, `2.5_copy_lines.md`, `2.6_insert_lines_paste.md`, `2.7_insert_empty_line.md`, `2.8_delete_content_of_line.md`, `2.9_headings.md`, `2.10_calculation_of_energy_requirement.md`, `2.13_food_search.md`, `2.14_nutrient_selection.md`, `2.15_anthropometry_child.md`, `2.16_help.md`, `2.17_hidden_toolbar_icons.md`, `5.2.4_selection_of_portions_tportionen.md`)
   - **`[IN_PROGRESS]`:** `0` (—)
-  - **`[PENDING]`:** `57` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `42` (dikerjakan satu per satu secara bertahap)
 
 ---
 
@@ -123,23 +123,23 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 ### 07. Icon Toolbar (`07-icon-toolbar/`) [15 Aktif + 2 FROZEN]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `2.1` | New food record | `07-icon-toolbar/2.1_new_food_record.md` | `[PENDING]` | Memicu alur yang sama dgn `1.1.1` |
-| `2.2` | Open food record | `07-icon-toolbar/2.2_open_food_record.md` | `[PENDING]` | — |
-| `2.3` | Save food record | `07-icon-toolbar/2.3_save_food_record.md` | `[PENDING]` | — |
-| `2.4` | Cut lines | `07-icon-toolbar/2.4_cut_lines.md` | `[PENDING]` | — |
-| `2.5` | Copy lines | `07-icon-toolbar/2.5_copy_lines.md` | `[PENDING]` | — |
-| `2.6` | Insert lines (Paste) | `07-icon-toolbar/2.6_insert_lines_paste.md` | `[PENDING]` | — |
-| `2.7` | Insert empty line | `07-icon-toolbar/2.7_insert_empty_line.md` | `[PENDING]` | — |
-| `2.8` | Delete content of line | `07-icon-toolbar/2.8_delete_content_of_line.md` | `[PENDING]` | — |
-| `2.9` | Headings | `07-icon-toolbar/2.9_headings.md` | `[PENDING]` | — |
-| `2.10` | Calculation of energy requirement | `07-icon-toolbar/2.10_calculation_of_energy_requirement.md` | `[PENDING]` | — |
+| `2.1` | New food record | [2.1_new_food_record.md](07-icon-toolbar/2.1_new_food_record.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, `tabIndex=-1` + restore `#grid-scroll`, `ICONS` M1); 0 Zona Terlarang |
+| `2.2` | Open food record | [2.2_open_food_record.md](07-icon-toolbar/2.2_open_food_record.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, `tabIndex=-1` + restore `#grid-scroll`, `ICONS` M1); 0 Zona Terlarang |
+| `2.3` | Save food record | [2.3_save_food_record.md](07-icon-toolbar/2.3_save_food_record.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `Sicherb +0x324`, `25x25`, `gap: 0`, `tabIndex=-1` + restore `#grid-scroll`); 0 Zona Terlarang |
+| `2.4` | Cut lines | [2.4_cut_lines.md](07-icon-toolbar/2.4_cut_lines.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: fix fokus klik `#grid-scroll`, bebas fokus luar grid Q5A, `25x25`, `gap: 0`); 0 Zona Terlarang |
+| `2.5` | Copy lines | [2.5_copy_lines.md](07-icon-toolbar/2.5_copy_lines.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: fix fokus klik `#grid-scroll`, bebas fokus luar grid Q5A, `25x25`, `gap: 0`); 0 Zona Terlarang |
+| `2.6` | Insert lines (Paste) | [2.6_insert_lines_paste.md](07-icon-toolbar/2.6_insert_lines_paste.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: fix fokus klik `#grid-scroll`, tetap `disabled` saat clipboard kosong Q6A, `25x25`, `gap: 0`); 0 Zona Terlarang |
+| `2.7` | Insert empty line | [2.7_insert_empty_line.md](07-icon-toolbar/2.7_insert_empty_line.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: fix bug fokus klik `tabIndex=-1` + `#grid-scroll`, `25x25`, `gap: 0`); 0 Zona Terlarang |
+| `2.8` | Delete content of line | [2.8_delete_content_of_line.md](07-icon-toolbar/2.8_delete_content_of_line.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: fix bug fokus klik `tabIndex=-1` + `#grid-scroll`, `25x25`, `gap: 0`); 0 Zona Terlarang |
+| `2.9` | Headings | [2.9_headings.md](07-icon-toolbar/2.9_headings.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, `tabIndex=-1`, `ICONS` M1); 0 Zona Terlarang |
+| `2.10` | Calculation of energy requirement | [2.10_calculation_of_energy_requirement.md](07-icon-toolbar/2.10_calculation_of_energy_requirement.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, batas kanan `2.11`/`2.12 [FROZEN]` aman); 0 Zona Terlarang |
 | `2.11` | Report | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten fitur `Report` |
 | `2.12` | Chart | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten fitur Diagram `TGrafikForm` |
-| `2.13` | Food Search | `07-icon-toolbar/2.13_food_search.md` | `[PENDING]` | — |
-| `2.14` | Nutrient selection | `07-icon-toolbar/2.14_nutrient_selection.md` | `[PENDING]` | — |
-| `2.15` | Anthropometry child | `07-icon-toolbar/2.15_anthropometry_child.md` | `[PENDING]` | Rujuk silang: memanggil modal `1.5.6` (`[DONE]`); audit khusus entry point/ikon toolbar tetap menyusul |
-| `2.16` | Help | `07-icon-toolbar/2.16_help.md` | `[PENDING]` | Rujuk silang: memanggil `openHelp("contents")` yang sudah `[DONE]` via `1.6.1`; audit khusus entry point/ikon toolbar menyusul |
-| `2.17` | Hidden Toolbar Icons | `07-icon-toolbar/2.17_hidden_toolbar_icons.md` | `[PENDING]` | Client DB (`SpeedButton2`), Anthro Survey (`SpeedButton4` teroklusi), Baseline Survey (`SpeedButton7`) — tetap diaudit terpisah dari `1.5.7` |
+| `2.13` | Food Search | [2.13_food_search.md](07-icon-toolbar/2.13_food_search.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, `tabIndex=-1`, `ICONS` M1); 0 Zona Terlarang |
+| `2.14` | Nutrient selection | [2.14_nutrient_selection.md](07-icon-toolbar/2.14_nutrient_selection.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, tanpa guard ekstra Q7A, `ICONS` M1); 0 Zona Terlarang |
+| `2.15` | Anthropometry child | [2.15_anthropometry_child.md](07-icon-toolbar/2.15_anthropometry_child.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, pertahankan `requiresHandler` Q8A, `ICONS` M1); 0 Zona Terlarang |
+| `2.16` | Help | [2.16_help.md](07-icon-toolbar/2.16_help.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `25x25`, `gap: 0`, pertahankan `gapBefore: 31` Q10A, `ICONS` M1); 0 Zona Terlarang |
+| `2.17` | Hidden Toolbar Icons | [2.17_hidden_toolbar_icons.md](07-icon-toolbar/2.17_hidden_toolbar_icons.md) | `[DONE]` | Verified PASS (`Q1–Q11` Opsi A / `Q3: A1`: `#toolbar .icon-btn` `25x25`, `gap: 0`, hapus `.tb-sep`, hidden/occluded tetap nonaktif Q9A, celah `31px` Q10A, `1.5.7`/`5.4` independen Q11A; 0 Zona Terlarang) |
 
 ### 08. Sub-Header & Display Options (`08-subheader-display-options/`) [7 Aktif + 2 FROZEN]
 | Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |

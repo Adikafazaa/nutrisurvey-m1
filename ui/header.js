@@ -302,14 +302,25 @@ function buildToolbar() {
     }
     for (const b of grp.items) {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.id = b.id;
       btn.className = "icon-btn";
+      btn.tabIndex = -1;
       btn.title = b.title;
       btn.innerHTML = ICONS[b.icon];
       btn.dataset.allowUnloaded = b.allowUnloaded ? "1" : "0";
       if (b.requiresHandler) btn.dataset.requiresHandler = b.requiresHandler;
       btn.disabled = !b.allowUnloaded;
-      btn.onclick = () => b.fn?.();
+      btn.onclick = () => {
+        const res = b.fn?.();
+        const restoreFocus = () => {
+          if (!document.getElementById("modal-root")?.childElementCount) {
+            document.getElementById("grid-scroll")?.focus({ preventScroll: true });
+          }
+        };
+        restoreFocus();
+        if (res && typeof res.then === "function") res.then(restoreFocus, restoreFocus);
+      };
       tb.appendChild(btn);
     }
   });
