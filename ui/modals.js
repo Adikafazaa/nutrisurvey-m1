@@ -607,14 +607,23 @@ export function openMessageModal({ title = "Information", message, buttons, hide
 
 // Inline Overlay ListBox2 + BitBtn1: Recipe composition (Spec 5.5 A)
 export async function openRecipeCompositionModal(code) {
+  document.querySelector(".inline-recipe-overlay")?._closeOv?.(false);
   document.querySelector(".inline-recipe-overlay")?.remove();
-  const rec = await invoke("get_recipe_composition", { code });
+  const trimmed = String(code || "").trim();
+  const pfx = trimmed.charAt(0).toUpperCase();
+  if (!trimmed || (pfx !== "_" && pfx !== "X" && pfx !== "Y")) {
+    document.getElementById("grid-scroll")?.focus({ preventScroll: true });
+    return;
+  }
+  const rec = await invoke("get_recipe_composition", { code: trimmed });
   if (!rec) {
-    openMessageModal({ title: "Recipe composition", message: `No composition entry found for ${code} in rezepte.dat.` });
+    openMessageModal({ title: "Recipe composition", message: `No composition entry found for ${trimmed} in rezepte.dat.` });
     return;
   }
   const pane = document.getElementById("grid-pane");
   if (!pane) return;
+  document.querySelector(".inline-recipe-overlay")?._closeOv?.(false);
+  document.querySelector(".inline-recipe-overlay")?.remove();
   const ov = document.createElement("div");
   ov.className = "inline-recipe-overlay";
   const lines = [
@@ -626,11 +635,54 @@ export async function openRecipeCompositionModal(code) {
     <div style="display:flex;justify-content:flex-end">
       <button type="button" id="lb2-ok" class="btn-primary" style="width:75px">OK</button>
     </div>`;
-  const closeOv = () => { ov.remove(); document.getElementById("grid-scroll")?.focus(); };
-  ov.querySelector("#lb2-ok").onclick = closeOv;
-  ov.onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeOv(); } };
+  const onKey = (e) => {
+    if (isModalOpen()) return;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      e.preventDefault();
+      closeOv(true);
+    }
+  };
+  const onOutside = (e) => {
+    if (isModalOpen()) return;
+    if (!ov.contains(e.target)) closeOv(false);
+  };
+  const closeOv = (restoreFocus = true) => {
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("mousedown", onOutside, true);
+    ov.remove();
+    if (restoreFocus) document.getElementById("grid-scroll")?.focus({ preventScroll: true });
+  };
+  ov._closeOv = closeOv;
+  ov.querySelector("#lb2-ok").onclick = () => closeOv(true);
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("mousedown", onOutside, true);
   pane.appendChild(ov);
   ov.querySelector("#lb2-ok").focus();
+}
+
+export async function openFoodPictureModal(code, name) {
+  const c = String(code || "").trim();
+  let hit = null;
+  try {
+    hit = c ? await invoke("find_food_picture_cmd", { code: c }) : null;
+  } catch {
+    hit = null;
+  }
+  if (Array.isArray(hit) && hit[1]) {
+    const [fname, dataUrl] = hit;
+    showModal({
+      title: "Picture for food/recipe",
+      width: "610px",
+      bodyHtml: `<div style="text-align:center"><img src="${dataUrl}" alt="${esc(fname)}" style="max-width:100%;max-height:420px;border-radius:4px" /></div>`,
+      buttons: [{ label: "OK", primary: true, onClick: closeModal }],
+    });
+    return;
+  }
+  openMessageModal({
+    title: "Picture for food/recipe",
+    message: `${c ? `${c} — ` : ""}${name || c}\n(No local image file matching ${c || "?"} found in ${state.dataDir}/bilder)`,
+  });
 }
 
 // 1. TLebensmittelwahl (Food selection — 745x520 native toolbar: Fix + Sort + dynamic Picture)

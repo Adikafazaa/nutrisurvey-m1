@@ -209,21 +209,20 @@ select {
 .control-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 #rec-group {
-  min-width: 195px;
-  max-width: 250px;
-  height: 25px;
+  width: 185px;
+  height: 24px;
 }
 .rec-static-label {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
-  padding: 2px 6px;
+  padding: 0 2px;
   white-space: nowrap;
 }
-.ctrl-btn { height: 25px; padding: 2px 10px; font-weight: 500; }
+.ctrl-btn { width: 61px; height: 25px; padding: 0 4px; font-weight: 500; }
 
 .days-stepper {
   display: inline-flex;
@@ -231,11 +230,16 @@ select {
   gap: 2px;
 }
 .days-stepper input {
-  width: 42px;
-  height: 25px;
+  width: 30px;
+  height: 24px;
+  padding: 0 2px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
+.days-stepper input::-webkit-inner-spin-button,
+.days-stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .spin-arrows {
   display: inline-flex;
   flex-direction: column;
@@ -257,7 +261,7 @@ select {
 /* Display Options GroupBox */
 .display-options-box {
   margin: 0;
-  padding: 2px 8px 6px;
+  padding: 2px 6px 5px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   display: flex;
@@ -273,7 +277,7 @@ select {
 .display-options-row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 0;
 }
 .disp-btn {
   min-width: 30px;
@@ -287,6 +291,20 @@ select {
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
+}
+.disp-btn:not([data-mode="NC"]) {
+  width: 26px;
+  min-width: 26px;
+  height: 25px;
+  padding: 0;
+  font-weight: 600;
+  font-size: 11px;
+}
+.disp-btn[data-mode="TA"] { margin-left: 4px; }
+.disp-btn[data-mode="MA"] {
+  width: 25px;
+  min-width: 25px;
+  margin-right: 1px;
 }
 
 /* Main Workspace (2 Native Panes) */
@@ -500,7 +518,7 @@ select {
 
 /* Right Analysis Panel (ListBox1 equivalent) */
 .analysis-pane {
-  width: 268px;
+  width: 200px;
   flex-shrink: 0;
   min-height: 0;
   background: var(--card);
@@ -511,18 +529,22 @@ select {
   overflow: hidden;
 }
 .analysis-header {
-  padding: 6px 10px;
+  padding: 4px 6px;
   background: var(--surface-header);
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-#analysis-mode-title { font-weight: 600; font-size: 12px; }
-.macro-summary {
+#analysis-mode-title {
+  font-family: "Courier New", Courier, monospace;
+  font-weight: 700;
   font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .analysis-scroll {
   flex: 1;
@@ -534,24 +556,16 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 10px;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 11.5px;
-  gap: 6px;
-  white-space: nowrap;
+  padding: 1px 6px;
+  font-family: "Courier New", Courier, monospace;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 14px;
+  gap: 4px;
+  white-space: pre;
 }
+.analysis-item > span { font-family: inherit; }
 .analysis-item:nth-child(even) { background: rgba(128, 128, 128, 0.04); }
-.analysis-bar-wrap {
-  flex: 1;
-  height: 7px;
-  background: var(--surface-sub);
-  border-radius: 4px;
-  overflow: hidden;
-  min-width: 48px;
-}
-.analysis-bar { height: 100%; background: var(--accent); }
-.analysis-bar.over { background: var(--warn); }
-.analysis-bar.good { background: var(--ok); }
 
 /* Explicit Custom Scrollbars (Vertical & Horizontal) */
 .grid-scroll::-webkit-scrollbar,
@@ -611,6 +625,20 @@ select {
 .popup-item:not(:disabled):hover { background: var(--accent); color: #fff; }
 .popup-item .sc { opacity: 0.68; font-size: 11px; }
 .popup-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+#context-menu {
+  max-height: calc(100vh - 16px);
+  padding: 3px;
+}
+#context-menu .popup-item {
+  padding: 3px 10px;
+  line-height: 1.25;
+}
+#context-menu .popup-item:focus-visible,
+#context-menu .popup-item.ctx-active {
+  outline: none;
+  background: var(--accent);
+  color: #fff;
+}
 
 /* Native Modals in M1 Styling */
 .modal-backdrop {

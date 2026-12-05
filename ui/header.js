@@ -14,8 +14,15 @@ import {
 
 let handlers = {};
 let activeMenuKey = null;
+const DAYS_ARROW_MAX = 100;
 
 export function setHeaderHandlers(h) { handlers = h; }
+
+export function restoreGridFocus() {
+  if (!document.getElementById("modal-root")?.childElementCount) {
+    document.getElementById("grid-scroll")?.focus({ preventScroll: true });
+  }
+}
 
 function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -230,9 +237,156 @@ function openDropdownMenu(key, triggerBtn) {
 export function closeMenus() {
   activeMenuKey = null;
   document.getElementById("menu-dropdown")?.classList.add("hidden");
-  document.getElementById("context-menu")?.classList.add("hidden");
+  const cm = document.getElementById("context-menu");
+  cm?.classList.add("hidden");
+  if (cm && !document.getElementById("modal-root")?.childElementCount) {
+    cm.querySelectorAll(".popup-item").forEach((b) => b.classList.remove("ctx-active"));
+    cm.style.zIndex = "";
+  }
   document.getElementById("context-submenu")?.classList.add("hidden");
   document.querySelectorAll(".menu-trigger").forEach((b) => b.classList.remove("open"));
+}
+
+export function isGridContextMenuOpen() {
+  const cm = document.getElementById("context-menu");
+  return Boolean(
+    !document.getElementById("modal-root")?.childElementCount &&
+    cm &&
+    !cm.classList.contains("hidden") &&
+    cm.firstElementChild?.textContent === "Portion sizes"
+  );
+}
+
+export function enhanceGridContextMenu(anchorX, anchorY, onRecipeClick) {
+  const cm = document.getElementById("context-menu");
+  if (!isGridContextMenuOpen() || !cm) return;
+
+  const row = state.rows[state.activeCell.row];
+  const isFood = row?.kind === "food" && Boolean(row.code);
+
+  if (isFood && ![...cm.children].some((b) => b.textContent === "Recipe composition")) {
+    const b = document.createElement("button");
+    b.className = "popup-item";
+    b.textContent = "Recipe composition";
+    b.onclick = () => {
+      closeMenus();
+      onRecipeClick?.(row.code);
+    };
+    cm.firstElementChild.after(b);
+  }
+
+  const picSet = new Set(state.pictureCodes || []);
+  const grpSet = Array.isArray(state.availableGroupPrefixes) && state.availableGroupPrefixes.length
+    ? new Set(state.availableGroupPrefixes.map((p) => String(p).toUpperCase()))
+    : null;
+
+  for (const b of [...cm.querySelectorAll(".popup-item")]) {
+    b.classList.remove("ctx-active");
+    const txt = b.textContent || "";
+    if (txt === "Picture for food/recipe") {
+      b.style.display = !isFood || !picSet.has(row.code) ? "none" : "";
+    } else if (grpSet) {
+      const m = txt.match(/^\(([B-HJ-NP-Z_])\)\s/);
+      if (m) b.style.display = !grpSet.has(m[1].toUpperCase()) ? "none" : "";
+    }
+  }
+
+  cm.style.zIndex = "";
+  cm.onmousemove = () => cm.querySelectorAll(".ctx-active").forEach((x) => x.classList.remove("ctx-active"));
+
+  const rawX = Number.isFinite(anchorX) ? anchorX : (parseFloat(cm.style.left) || 4);
+  const rawY = Number.isFinite(anchorY) ? anchorY : (parseFloat(cm.style.top) || 4);
+  cm.style.left = `${Math.max(4, Math.min(rawX, window.innerWidth - cm.offsetWidth - 4))}px`;
+  cm.style.top = `${Math.max(4, Math.min(rawY, window.innerHeight - cm.offsetHeight - 4))}px`;
+}
+
+export function handleGridContextMenuKeydown(e) {
+  const cm = document.getElementById("context-menu");
+  if (!isGridContextMenuOpen() || !cm) return false;
+
+  const ctrl = e.ctrlKey || e.metaKey;
+  const alt = e.altKey;
+  const items = [...cm.querySelectorAll(".popup-item")].filter(
+    (b) => b.style.display !== "none" && !b.hidden && !b.disabled
+  );
+
+  if (e.key === "Tab" && !ctrl && !alt) {
+    e.preventDefault();
+    closeMenus();
+    restoreGridFocus();
+    return true;
+  }
+
+  const setActive = (idx) => {
+    items.forEach((b) => b.classList.remove("ctx-active"));
+    const target = items[idx];
+    if (!target) return;
+    target.classList.add("ctx-active");
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+  };
+
+  if (!ctrl && !alt) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      if (!items.length) return true;
+      const curIdx = items.findIndex((b) => b.classList.contains("ctx-active"));
+      let nextIdx = 0;
+      if (e.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % items.length;
+      else if (e.key === "ArrowUp") nextIdx = curIdx <= 0 ? items.length - 1 : curIdx - 1;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = items.length - 1;
+      setActive(nextIdx);
+      return true;
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const active = items.find((b) => b.classList.contains("ctx-active"));
+      if (active) active.click();
+      else {
+        closeMenus();
+        restoreGridFocus();
+      }
+      return true;
+    }
+
+    if (e.key.length === 1) {
+      e.preventDefault();
+      const key = e.key.toUpperCase();
+      const matches = items.filter((b) => {
+        const txt = b.textContent || "";
+        const m = txt.match(/^\(([B-HJ-NP-Z_])\)\s/);
+        if (m) return m[1].toUpperCase() === key;
+        return txt.trim().toUpperCase().startsWith(key);
+      });
+      if (matches.length) {
+        const curMatchIdx = matches.findIndex((b) => b.classList.contains("ctx-active"));
+        const nextMatch = matches[(curMatchIdx + 1) % matches.length];
+        setActive(items.indexOf(nextMatch));
+      }
+      return true;
+    }
+
+    if (
+      e.key === "ArrowLeft" ||
+      e.key === "ArrowRight" ||
+      e.key === "PageUp" ||
+      e.key === "PageDown" ||
+      e.key === "Backspace" ||
+      e.key === "Delete" ||
+      e.key === "Insert" ||
+      e.key === "F2"
+    ) {
+      e.preventDefault();
+      return true;
+    }
+  }
+
+  if ((ctrl || alt || /^F\d+$/.test(e.key)) && e.key !== "Control" && e.key !== "Alt" && e.key !== "Meta") {
+    closeMenus();
+  }
+  return false;
 }
 
 function buildToolbar() {
@@ -313,13 +467,8 @@ function buildToolbar() {
       btn.disabled = !b.allowUnloaded;
       btn.onclick = () => {
         const res = b.fn?.();
-        const restoreFocus = () => {
-          if (!document.getElementById("modal-root")?.childElementCount) {
-            document.getElementById("grid-scroll")?.focus({ preventScroll: true });
-          }
-        };
-        restoreFocus();
-        if (res && typeof res.then === "function") res.then(restoreFocus, restoreFocus);
+        restoreGridFocus();
+        if (res && typeof res.then === "function") res.then(restoreGridFocus, restoreGridFocus);
       };
       tb.appendChild(btn);
     }
@@ -352,7 +501,15 @@ function buildDisplayOptions() {
     b.textContent = lbl;
     b.title = tip;
     b.disabled = true;
-    b.onclick = () => handlers.setDisplayMode?.(m);
+    if (m !== "NC") {
+      b.tabIndex = -1;
+      b.onclick = () => {
+        handlers.setDisplayMode?.(m);
+        restoreGridFocus();
+      };
+    } else {
+      b.onclick = () => handlers.setDisplayMode?.(m);
+    }
     row.appendChild(b);
   }
 }
@@ -364,16 +521,35 @@ function wireControlBar() {
   };
   document.getElementById("btn-portion").onclick = () => {
     if (state.rows[state.activeCell.row]?.kind === "food") handlers.openPortions?.(state.activeCell.row);
+    else restoreGridFocus();
   };
-  document.getElementById("days-input").onchange = (e) => {
-    const d = Math.max(1, Math.min(32767, parseInt(e.target.value || "1", 10) || 1));
-    commitMutation((s) => { s.days = d; });
+  const daysEl = document.getElementById("days-input");
+  const parseDaysInput = () => {
+    const parsed = parseInt(daysEl.value || "1", 10);
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(32767, parsed) : 1;
+  };
+  const applyDaysInput = (finalize) => {
+    const d = parseDaysInput();
+    if (d !== state.days) commitMutation((s) => { s.days = d; });
+    if (finalize) daysEl.value = String(d);
+  };
+  daysEl.oninput = () => applyDaysInput(false);
+  daysEl.onchange = () => applyDaysInput(true);
+  daysEl.onblur = () => applyDaysInput(true);
+  daysEl.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      applyDaysInput(true);
+      restoreGridFocus();
+    }
   };
   document.getElementById("btn-days-dec").onclick = () => {
     if (state.days > 1) commitMutation((s) => { s.days -= 1; });
+    restoreGridFocus();
   };
   document.getElementById("btn-days-inc").onclick = () => {
-    if (state.days < 32767) commitMutation((s) => { s.days += 1; });
+    if (state.days < DAYS_ARROW_MAX) commitMutation((s) => { s.days = Math.min(DAYS_ARROW_MAX, s.days + 1); });
+    restoreGridFocus();
   };
   document.getElementById("status-text").onclick = () => handlers.selectFolder?.();
 }
@@ -388,10 +564,11 @@ export function updateHeaderUI() {
   if (rfl) rfl.textContent = recLabel;
 
   document.getElementById("rec-group").disabled = !state.loaded;
-  document.getElementById("days-input").value = String(state.days);
-  document.getElementById("days-input").disabled = !state.loaded;
+  const daysEl = document.getElementById("days-input");
+  if (document.activeElement !== daysEl) daysEl.value = String(state.days);
+  daysEl.disabled = !state.loaded;
   document.getElementById("btn-days-dec").disabled = !state.loaded || state.days <= 1;
-  document.getElementById("btn-days-inc").disabled = !state.loaded;
+  document.getElementById("btn-days-inc").disabled = !state.loaded || state.days >= DAYS_ARROW_MAX;
 
   document.getElementById("btn-portion").disabled = !state.loaded;
 
@@ -410,6 +587,22 @@ export function updateHeaderUI() {
   });
 }
 
+function activeMealHeading(rows, activeRow) {
+  const cur = rows?.[activeRow];
+  if (!cur || cur.kind !== "food" || !cur.code) return null;
+  let start = activeRow;
+  while (start > 0 && rows[start - 1]?.kind === "food" && rows[start - 1]?.code) {
+    start -= 1;
+  }
+  if (rows[start - 1]?.kind === "heading") {
+    return (rows[start - 1].name || "").trim() || null;
+  }
+  if (rows[start - 1]?.kind === "empty" && rows[start - 2]?.kind === "heading") {
+    return (rows[start - 2].name || "").trim() || null;
+  }
+  return null;
+}
+
 export function renderAnalysisPanel() {
   const pane = document.getElementById("analysis-pane");
   if (state.displayMode === "NC") {
@@ -418,12 +611,12 @@ export function renderAnalysisPanel() {
   }
   pane.classList.remove("hidden");
 
-  const activeFoodRow = state.rows[state.activeCell.row]?.kind === "food" ? state.rows[state.activeCell.row] : null;
+  const mealHeading = state.displayMode === "MA" ? activeMealHeading(state.rows, state.activeCell.row) : null;
   const titles = {
     TA: "Total analysis:",
     AN: "% of recommendation:",
-    FA: activeFoodRow ? activeFoodRow.name : "",
-    MA: "Meal analysis:",
+    FA: "Food analysis (per 100g):",
+    MA: mealHeading ? `Meal analysis: ${mealHeading}` : "Meal analysis:",
   };
   document.getElementById("analysis-mode-title").textContent = titles[state.displayMode] ?? "Total analysis:";
 
@@ -434,19 +627,24 @@ export function renderAnalysisPanel() {
     return;
   }
 
-  const mp = res.macroPct;
-  const hasMacroEnergy = (mp.protein + mp.fat + mp.carb + mp.alcohol) > 0;
+  const mp = res.macroPct || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
+  const macroSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
   const macroPctTag = { 2: mp.protein, 3: mp.fat, 4: mp.carb, 8: mp.alcohol };
   listEl.innerHTML = "";
   for (const r of res.rows) {
     const div = document.createElement("div");
     div.className = "analysis-item";
     if (state.displayMode === "AN") {
-      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "      - %";
+      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "   - %";
       div.innerHTML = `<span>${escHtml(r.name)}</span><span>${escHtml(valTxt)}</span>`;
     } else {
-      const extra = hasMacroEnergy && macroPctTag[r.index] != null ? ` (${roundHalfEven(macroPctTag[r.index])}%)` : "";
-      div.innerHTML = `<span>${escHtml(r.name)}${extra}</span><span>${formatNative(r.amount, 1)} ${escHtml(r.unit)}</span>`;
+      const extra = macroPctTag[r.index] != null
+        ? ` (${String(macroSum > 0.0001 ? roundHalfEven(macroPctTag[r.index]) : 0).padStart(2, " ")}%)`
+        : "";
+      const valHtml = state.displayMode === "FA" && r.unavailable
+        ? `   - ${escHtml(r.unit)}`
+        : `${formatNative(r.amount, 1)} ${escHtml(r.unit)}`;
+      div.innerHTML = `<span>${escHtml(r.name)}${extra}</span><span>${valHtml}</span>`;
     }
     listEl.appendChild(div);
   }

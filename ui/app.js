@@ -17,7 +17,17 @@ import {
   sanitizeDisplayIndices,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
-import { initHeaderUI, setHeaderHandlers, updateHeaderUI, renderAnalysisPanel, closeMenus } from "./header.js";
+import {
+  initHeaderUI,
+  setHeaderHandlers,
+  updateHeaderUI,
+  renderAnalysisPanel,
+  closeMenus,
+  restoreGridFocus,
+  isGridContextMenuOpen,
+  enhanceGridContextMenu,
+  handleGridContextMenuKeydown,
+} from "./header.js";
 import {
   isModalOpen,
   closeModal,
@@ -39,6 +49,7 @@ import {
   openInputBoxModal,
   openMessageModal,
   openRecipeCompositionModal,
+  openFoodPictureModal,
 } from "./modals.js";
 import {
   openMultiAnalysisModal,
@@ -67,6 +78,8 @@ async function loadFolder(dir) {
   state.meta = info.meta;
   state.nutrientStats = info.nutrientStats || [];
   state.groups = info.groups;
+  state.availableGroupPrefixes = info.availableGroupPrefixes || [];
+  state.pictureCodes = info.pictureCodes || [];
   state.recFiles = info.recFiles;
   state.defaultPresets = (info.presets || []).map((p) => ({ name: p.name, indices: sanitizeDisplayIndices(p.indices) }));
   const iniPresets = !state.userTouchedPrefs && Array.isArray(info.defaultPresets) && info.defaultPresets.length
@@ -105,7 +118,7 @@ async function loadFolder(dir) {
   if (!rcdNames.includes(state.recFile)) {
     state.recFile = (info.defaultRecFile && rcdNames.includes(info.defaultRecFile))
       ? info.defaultRecFile
-      : rcdNames.includes("dge.rcd") ? "dge.rcd" : rcdNames.includes("dge2000.rcd") ? "dge2000.rcd" : (rcdNames[0] || "");
+      : rcdNames.includes("dge2000.rcd") ? "dge2000.rcd" : rcdNames.includes("dge.rcd") ? "dge.rcd" : (rcdNames[0] || "");
   }
   savePrefs();
   populateRecGroups();
@@ -124,7 +137,8 @@ function populateRecGroups() {
     opt.textContent = label;
     rg.appendChild(opt);
   });
-  rg.value = String(Math.min(state.recGroupIndex, Math.max(0, list.length - 1)));
+  state.recGroupIndex = Math.min(Math.max(0, state.recGroupIndex), Math.max(0, list.length - 1));
+  rg.value = String(state.recGroupIndex);
 }
 
 async function syncWorkspace() {
@@ -542,7 +556,7 @@ setGridActions({
   },
   openPortions: (row) => openPortionsModal(row),
   openRecipeComposition: (code) => openRecipeCompositionModal(code),
-  openFoodPicture: (code, name) => openMessageModal({ title: "Picture for food/recipe", message: `${name || code}\nNo embedded photo directory configured in ${state.dataDir}.` }),
+  openFoodPicture: (code, name) => openFoodPictureModal(code, name),
   notifySelectionChanged: () => {
     if (state.displayMode === "FA" || state.displayMode === "MA") syncWorkspace();
     else updateHeaderUI();
@@ -642,7 +656,13 @@ setHeaderHandlers({
 onStateChange((recompute = true) => (recompute ? syncWorkspace() : updateHeaderUI()));
 
 window.addEventListener("mousedown", (e) => {
-  if (!e.target.closest(".popup-menu") && !e.target.closest(".menu-trigger")) closeMenus();
+  if (!e.target.closest(".popup-menu") && !e.target.closest(".menu-trigger")) {
+    const hadGridCtx = isGridContextMenuOpen();
+    closeMenus();
+    if (hadGridCtx && !e.target.closest?.("input, select, button, textarea, a, td[data-row]")) {
+      restoreGridFocus();
+    }
+  }
 });
 
 window.addEventListener("keydown", (e) => {
@@ -655,19 +675,27 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     const top = document.getElementById("modal-root")?.lastElementChild;
     if (top?.dataset?.helpModal === "1") return;
+    closeMenus();
     const rawIdx = top?.dataset?.helpTopic;
     const topicIdx = rawIdx != null && Number.isFinite(Number(rawIdx)) ? Number(rawIdx) : 0;
     openHelpModal("contents", topicIdx);
     return;
   }
   if (e.key === "Escape") {
+    const hadGridCtx = isGridContextMenuOpen();
     closeMenus();
+    if (hadGridCtx) {
+      e.preventDefault();
+      restoreGridFocus();
+      return;
+    }
     if (isModalOpen()) {
       if (document.getElementById("modal-root")?.lastElementChild?.dataset.hideCloseX !== "1") closeModal();
       return;
     }
   }
   if (isModalOpen() || isEditingCell()) return;
+  if (isGridContextMenuOpen() && handleGridContextMenuKeydown(e)) return;
 
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); newPlan(); return; }
@@ -729,6 +757,25 @@ window.addEventListener("keydown", (e) => {
 loadPrefs();
 initHeaderUI();
 initGridInteractions();
+const gridScrollEl = document.getElementById("grid-scroll");
+gridScrollEl?.addEventListener("contextmenu", (e) => {
+  enhanceGridContextMenu(e.clientX, e.clientY, (code) => openRecipeCompositionModal(code));
+});
+gridScrollEl?.addEventListener("dblclick", (e) => {
+  const td = e.target.closest?.("td[data-row]");
+  if (!td) return;
+  const rect = td.getBoundingClientRect();
+  enhanceGridContextMenu(rect.left + 8, rect.bottom, (code) => openRecipeCompositionModal(code));
+});
+gridScrollEl?.addEventListener("scroll", () => {
+  if (!isModalOpen()) closeMenus();
+}, { passive: true });
+window.addEventListener("resize", () => {
+  if (!isModalOpen()) closeMenus();
+});
+window.addEventListener("blur", () => {
+  closeMenus();
+});
 updateHeaderUI();
 renderGrid();
 renderAnalysisPanel();

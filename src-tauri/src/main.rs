@@ -67,6 +67,8 @@ struct LoadedDatasetInfo {
     data_dir: String,
     food_count: usize,
     groups: Vec<(String, String)>,
+    available_group_prefixes: Vec<String>,
+    picture_codes: Vec<String>,
     rec_files: HashMap<String, Vec<String>>,
     meta: Vec<NutrientMeta>,
     nutrient_stats: Vec<[f32; 4]>,
@@ -114,6 +116,8 @@ struct SelectedFoodMeta {
     default_portion_g: f32,
     portions: Vec<PortionOption>,
     kitchen_waste: f32,
+    #[serde(default)]
+    pub has_picture: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -149,6 +153,31 @@ struct DeficitGroup {
 struct DeficitReport {
     has_deckung: bool,
     groups: Vec<DeficitGroup>,
+}
+
+/// Collects distinct uppercase leading food-code prefixes present in `foods` (Native `CM_Exist @ 0x5573e4`).
+fn collect_available_group_prefixes(foods: &[FoodRecord]) -> Vec<String> {
+    foods
+        .iter()
+        .filter_map(|f| {
+            f.code
+                .trim()
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase().to_string())
+        })
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
+        .collect()
+}
+
+/// Collects food codes flagged with an associated picture in `bls.dat` (`has_picture`).
+fn collect_picture_codes(foods: &[FoodRecord]) -> Vec<String> {
+    foods
+        .iter()
+        .filter(|f| f.has_picture)
+        .map(|f| f.code.clone())
+        .collect()
 }
 
 #[tauri::command]
@@ -202,6 +231,8 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
     }
 
     let food_count = foods.len();
+    let available_group_prefixes = collect_available_group_prefixes(&foods);
+    let picture_codes = collect_picture_codes(&foods);
     let presets: Vec<PresetInfo> = nutrient_presets()
         .into_iter()
         .map(|(name, indices)| PresetInfo {
@@ -251,6 +282,8 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         data_dir: dir,
         food_count,
         groups,
+        available_group_prefixes,
+        picture_codes,
         rec_files: rec_labels,
         meta,
         nutrient_stats,
@@ -456,6 +489,7 @@ fn compute_workspace(
                     default_portion_g: f.default_portion_g,
                     portions: f.portions.clone(),
                     kitchen_waste: f.kitchen_waste,
+                    has_picture: f.has_picture,
                 }
             })
         });
@@ -476,13 +510,21 @@ fn simulate_weight_curve_cmd(input: WeightCurveInput) -> WeightCurveOutput {
     simulate_weight_curve(&input)
 }
 
+fn lookup_recipe_composition(recipes: &HashMap<String, RecipeEntry>, code: &str) -> Option<RecipeEntry> {
+    let c = code.trim();
+    recipes
+        .get(c)
+        .cloned()
+        .or_else(|| recipes.iter().find(|(k, _)| k.eq_ignore_ascii_case(c)).map(|(_, v)| v.clone()))
+}
+
 #[tauri::command]
 fn get_recipe_composition(
     code: String,
     state: State<Mutex<AppState>>,
 ) -> Result<Option<RecipeEntry>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    Ok(st.recipes.get(code.trim()).cloned())
+    Ok(lookup_recipe_composition(&st.recipes, &code))
 }
 
 #[tauri::command]
@@ -1664,4 +1706,93 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod context_menu_tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::path::Path;
+
+    fn make_food(code: &str, has_picture: bool) -> FoodRecord {
+        FoodRecord {
+            code: code.to_string(),
+            name: code.to_string(),
+            synonyms: String::new(),
+            nutrients: Vec::new(),
+            default_portion_g: 100.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture,
+        }
+    }
+
+    #[test]
+    fn dataset_available_prefixes_and_picture_codes_consistency() {
+        let dir = Path::new(r"D:\KULIAH-2\SAYANGG\NUTRISURVEY");
+        let bls = dir.join("bls.dat");
+        let sprache = dir.join("sprache.dat");
+        if !bls.exists() || !sprache.exists() {
+            return;
+        }
+        let (_meta, units) = parse_sprache(&sprache).expect("parse_sprache");
+        let groups = parse_sprache_main_groups(&sprache).expect("parse_sprache_main_groups");
+        assert_eq!(groups.len(), 24, "main groups must stay unfiltered at 24");
+
+        let foods = parse_bls(&bls, &units).expect("parse_bls");
+        let prefixes = collect_available_group_prefixes(&foods);
+        assert!(!prefixes.iter().any(|p| p == "X"));
+        assert!(!prefixes.iter().any(|p| p == "Y"));
+        assert!(prefixes.iter().any(|p| p == "B"));
+        assert!(prefixes.iter().any(|p| p == "_"));
+
+        let pic_codes = collect_picture_codes(&foods);
+        let expected: HashSet<&str> = foods
+            .iter()
+            .filter(|f| f.has_picture)
+            .map(|f| f.code.as_str())
+            .collect();
+        assert!(!pic_codes.is_empty());
+        assert_eq!(pic_codes.len(), foods.iter().filter(|f| f.has_picture).count());
+        assert!(pic_codes.iter().all(|c| expected.contains(c.as_str())));
+    }
+
+    #[test]
+    fn context_menu_helpers_and_recipe_lookup() {
+        let foods = vec![
+            make_food(" b101 ", true),
+            make_food("B202", false),
+            make_food("_rec1", true),
+            make_food("   ", false),
+        ];
+        assert_eq!(collect_available_group_prefixes(&foods), vec!["B", "_"]);
+        assert_eq!(collect_picture_codes(&foods), vec![" b101 ", "_rec1"]);
+
+        let meta = SelectedFoodMeta {
+            row_no: Some(1),
+            code: "B101".into(),
+            name: "Bread".into(),
+            default_portion_g: 50.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture: true,
+        };
+        let json = serde_json::to_value(&meta).expect("serialize SelectedFoodMeta");
+        assert_eq!(json["hasPicture"], serde_json::json!(true));
+
+        let mut recipes = HashMap::new();
+        recipes.insert(
+            "_REC1".to_string(),
+            RecipeEntry {
+                code: "_REC1".to_string(),
+                name: "Test Recipe".to_string(),
+                yield_grams: 100.0,
+                ingredients: Vec::new(),
+                notes: String::new(),
+            },
+        );
+        assert!(lookup_recipe_composition(&recipes, "_REC1").is_some());
+        assert!(lookup_recipe_composition(&recipes, " _rec1 ").is_some());
+        assert!(lookup_recipe_composition(&recipes, "missing").is_none());
+    }
 }

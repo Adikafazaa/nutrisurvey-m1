@@ -109,6 +109,8 @@ pub struct NutrientSummaryRow {
     pub recommended: Option<f32>,
     pub pct_of_rec: Option<f32>,
     pub decimals: u8,
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -497,6 +499,7 @@ fn build_plan_analysis(
                 recommended: rec,
                 pct_of_rec,
                 decimals: 1,
+                unavailable: false,
             }
         })
         .collect();
@@ -963,40 +966,24 @@ pub fn analyze_meal(
     use_12_30_58: bool,
     target_energy_kcal: Option<f32>,
 ) -> PlanAnalysis {
-    if rows.is_empty() {
-        return analyze_plan_with_indices(
-            &[],
-            foods_by_code,
-            foods,
-            meta,
-            rec_group,
-            indices,
-            kcal,
-            1,
-            use_12_30_58,
-            target_energy_kcal,
-        );
-    }
-    let idx = active_row.min(rows.len() - 1);
-    let mut start = idx;
-    while start > 0 && rows[start].kind != GridRowKind::Heading {
-        start -= 1;
-    }
-    if rows[start].kind == GridRowKind::Heading {
-        start += 1;
-    }
-    let mut end = if rows[idx].kind == GridRowKind::Heading {
-        idx + 1
-    } else {
-        idx
-    };
-    while end < rows.len() && rows[end].kind != GridRowKind::Heading {
-        end += 1;
-    }
-    let meal_items = if start < end {
-        rows_to_diet_items(&rows[start..end])
-    } else {
+    let is_food = |r: &GridRow| r.kind == GridRowKind::Food && !r.code.is_empty();
+    let meal_items = if rows.is_empty() {
         Vec::new()
+    } else {
+        let idx = active_row.min(rows.len() - 1);
+        if !is_food(&rows[idx]) {
+            Vec::new()
+        } else {
+            let mut start = idx;
+            while start > 0 && is_food(&rows[start - 1]) {
+                start -= 1;
+            }
+            let mut end = idx + 1;
+            while end < rows.len() && is_food(&rows[end]) {
+                end += 1;
+            }
+            rows_to_diet_items(&rows[start..end])
+        }
     };
     // Native TMain__Zwischenanalyse sums the selected meal block without dividing by days.
     analyze_plan_with_indices(
@@ -1026,9 +1013,10 @@ pub fn analyze_single_food(
     target_energy_kcal: Option<f32>,
 ) -> PlanAnalysis {
     // Native FormActivate (FA/EA, 0x55a8c0) displays raw bls.dat nutrient values per 100 g.
-    let item = rows
+    let active_food = rows
         .get(active_row)
-        .filter(|r| r.kind == GridRowKind::Food && !r.code.is_empty())
+        .filter(|r| r.kind == GridRowKind::Food && !r.code.is_empty());
+    let item = active_food
         .map(|r| {
             vec![DietItem {
                 meal: r.meal.clone(),
@@ -1038,7 +1026,7 @@ pub fn analyze_single_food(
             }]
         })
         .unwrap_or_default();
-    analyze_plan_with_indices(
+    let mut res = analyze_plan_with_indices(
         &item,
         foods_by_code,
         foods,
@@ -1049,7 +1037,18 @@ pub fn analyze_single_food(
         1,
         use_12_30_58,
         target_energy_kcal,
-    )
+    );
+    if let Some(food) = active_food
+        .and_then(|r| foods_by_code.get(&r.code))
+        .and_then(|&food_idx| foods.get(food_idx))
+    {
+        for row in &mut res.rows {
+            if food.nutrients.get(row.index).copied().unwrap_or(0.0) < 0.0 {
+                row.unavailable = true;
+            }
+        }
+    }
+    res
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -7531,5 +7530,92 @@ mod tests {
         assert!(validate_external_url("www.nutrisurvey.de").is_err());
         assert!(validate_external_url("https://example.com & calc").is_err());
         assert!(validate_external_url("mailto:invalid").is_err());
+    }
+
+    fn make_test_meta_4() -> Vec<NutrientMeta> {
+        vec![
+            NutrientMeta { index: 0, name: "Energy".into(), short_name: "ENER".into(), unit: "kJ".into(), code: "ENER".into(), decimals: 1 },
+            NutrientMeta { index: 1, name: "Water".into(), short_name: "WATER".into(), unit: "g".into(), code: "WATER".into(), decimals: 1 },
+            NutrientMeta { index: 2, name: "Protein".into(), short_name: "PROT".into(), unit: "g".into(), code: "PROT".into(), decimals: 1 },
+            NutrientMeta { index: 3, name: "Fat".into(), short_name: "FAT".into(), unit: "g".into(), code: "FAT".into(), decimals: 1 },
+        ]
+    }
+
+    fn make_test_food(code: &str, name: &str, vals: &[(usize, f32)]) -> FoodRecord {
+        let mut nutrients = vec![0.0_f32; NUM_NUTRIENTS];
+        for &(idx, v) in vals {
+            nutrients[idx] = v;
+        }
+        FoodRecord {
+            code: code.into(),
+            name: name.into(),
+            synonyms: String::new(),
+            nutrients,
+            default_portion_g: 100.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture: false,
+        }
+    }
+
+    #[test]
+    fn fa_marks_negative_sentinel_unavailable_preserving_zero_amount() {
+        let meta = make_test_meta_4();
+        let foods = vec![make_test_food("F1", "Test food", &[(0, 418.4), (1, 0.0), (2, -1.0), (3, -1e-7)])];
+        let by_code: HashMap<String, usize> = [("F1".into(), 0)].into_iter().collect();
+        let rows = vec![
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "BREAKFAST".into(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "F1".into(), name: "Test food".into(), grams: 50.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: String::new() },
+        ];
+
+        let fa = analyze_single_food(&rows, 1, &by_code, &foods, &meta, None, &[0, 1, 2, 3], true, false, None);
+        assert!((fa.rows[0].amount - 100.0).abs() < 1e-4);
+        assert!(!fa.rows[0].unavailable);
+        assert_eq!(fa.rows[1].amount, 0.0);
+        assert!(!fa.rows[1].unavailable);
+        assert_eq!(fa.rows[2].amount, 0.0);
+        assert!(fa.rows[2].unavailable);
+        assert_eq!(fa.rows[3].amount, 0.0);
+        assert!(fa.rows[3].unavailable);
+
+        let fa_heading = analyze_single_food(&rows, 0, &by_code, &foods, &meta, None, &[0, 1, 2, 3], true, false, None);
+        assert!(fa_heading.rows.iter().all(|r| r.amount == 0.0 && !r.unavailable));
+
+        let ta = analyze_plan_with_indices(&rows_to_diet_items(&rows), &by_code, &foods, &meta, None, &[0, 1, 2, 3], true, 1, false, None);
+        assert!(ta.rows.iter().all(|r| !r.unavailable));
+        assert_eq!(ta.rows[2].amount, 0.0);
+    }
+
+    #[test]
+    fn ma_splits_on_empty_rows_and_zeros_non_food_cursor() {
+        let meta = make_test_meta_4();
+        let foods = vec![
+            make_test_food("F1", "Food 1", &[(0, 418.4)]), // 100 kcal / 100g
+            make_test_food("F2", "Food 2", &[(0, 836.8)]), // 200 kcal / 100g
+        ];
+        let by_code: HashMap<String, usize> = [("F1".into(), 0), ("F2".into(), 1)].into_iter().collect();
+        let rows = vec![
+            GridRow { kind: GridRowKind::Heading, code: String::new(), name: "BREAKFAST".into(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "F1".into(), name: "Food 1".into(), grams: 100.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "F1".into(), name: "Food 1".into(), grams: 50.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: "F2".into(), name: "Food 2".into(), grams: 100.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Food, code: String::new(), name: String::new(), grams: 50.0, portion: String::new(), meal: "BREAKFAST".into() },
+            GridRow { kind: GridRowKind::Empty, code: String::new(), name: String::new(), grams: 0.0, portion: String::new(), meal: "BREAKFAST".into() },
+        ];
+
+        assert_eq!(analyze_meal(&rows, 0, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
+        assert_eq!(analyze_meal(&rows, 3, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
+        assert_eq!(analyze_meal(&rows, 5, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
+        assert_eq!(analyze_meal(&rows, 6, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
+
+        let block1_a = analyze_meal(&rows, 1, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount;
+        let block1_b = analyze_meal(&rows, 2, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount;
+        assert!((block1_a - 150.0).abs() < 1e-4);
+        assert!((block1_b - 150.0).abs() < 1e-4);
+
+        let block2 = analyze_meal(&rows, 4, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount;
+        assert!((block2 - 200.0).abs() < 1e-4);
     }
 }

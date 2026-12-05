@@ -78,7 +78,7 @@ export const state = {
   clipboardRows: [],
 
   displayMode: "TA",
-  recFile: "dge.rcd",
+  recFile: "dge2000.rcd",
   recGroupIndex: 0,
   days: 1,
   kcal: true,
@@ -109,6 +109,8 @@ export const state = {
   meta: [],
   nutrientStats: [],
   groups: [],
+  availableGroupPrefixes: [],
+  pictureCodes: [],
   recFiles: {},
   presets: [],
   defaultPresets: [],
