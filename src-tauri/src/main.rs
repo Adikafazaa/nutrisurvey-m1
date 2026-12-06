@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod ai;
+pub mod ai_tools;
 pub mod autosave;
 pub mod core;
 
@@ -2060,11 +2061,28 @@ fn ai_reset_config_cmd(app: tauri::AppHandle) -> Result<ai::AiStatus, String> {
 async fn ai_chat_cmd(
     app: tauri::AppHandle,
     messages: Vec<ai::AiChatMessage>,
-    include_context: bool,
-    nutrition_summary: Option<String>,
+    worksheet_snapshot: ai_tools::AiWorksheetSnapshot,
+    state: State<'_, Mutex<AppState>>,
 ) -> Result<ai::AiChatReply, String> {
     let dir = resolve_ai_config_dir(&app)?;
-    ai::chat_openrouter_in_dir(&dir, messages, include_context, nutrition_summary).await
+    ai::chat_openrouter_in_dir(&dir, messages, |tool_name, args, logs, pending| {
+        let Ok(st) = state.lock() else {
+            return serde_json::json!({
+                "status": "error",
+                "error": "Gagal mengunci AppState untuk eksekusi tool."
+            })
+            .to_string();
+        };
+        let data = ai_tools::AiAppDataRef {
+            foods: &st.foods,
+            by_code: &st.by_code,
+            meta: &st.meta,
+            rec_files: &st.rec_files,
+            headings: &st.headings,
+        };
+        ai_tools::execute_tool(tool_name, args, &worksheet_snapshot, &data, logs, pending)
+    })
+    .await
 }
 
 #[tauri::command]

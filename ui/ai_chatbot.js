@@ -1,4 +1,4 @@
-import { state, formatNative } from "./state.js";
+import { state, formatNative, commitMutation, emptyRow } from "./state.js";
 import { ICONS } from "./icons.js";
 
 export const AI_WIDTH_STORAGE_KEY = "nutrisurvey_m1_ai_width";
@@ -13,10 +13,10 @@ let closeModalFn = null;
 let infoModalFn = null;
 let onToggleSidebarFn = null;
 let onResizeSidebarFn = null;
+let onSetDisplayModeFn = null;
 let onUiSyncFn = null;
 
 let aiSidebarOpen = false;
-let includeContext = true;
 let isSending = false;
 let aiSidebarWidth = AI_DEFAULT_WIDTH;
 let aiResizeBound = false;
@@ -36,6 +36,7 @@ export function configureAiChatbot(opts = {}) {
   if ("infoModal" in opts) infoModalFn = opts.infoModal || null;
   if ("onToggleSidebar" in opts) onToggleSidebarFn = opts.onToggleSidebar || null;
   if ("onResizeSidebar" in opts) onResizeSidebarFn = opts.onResizeSidebar || null;
+  if ("onSetDisplayMode" in opts) onSetDisplayModeFn = opts.onSetDisplayMode || null;
   if ("onUiSync" in opts) onUiSyncFn = opts.onUiSync || null;
 }
 
@@ -614,72 +615,62 @@ export async function refreshAiStatus() {
   return aiStatus;
 }
 
-export function buildNutritionContextSummary(curState = state, analysisOverride = null) {
-  if (!curState?.loaded) return "";
-  const lines = [];
-  const fileLabel = curState.currentFilePath ? String(curState.currentFilePath) : "(Unsaved record)";
-  const days = Math.max(1, Number(curState.days) || 1);
-  const recName = String(curState.recFile || "dge2000").replace(/\.rcd$/i, "").toUpperCase();
-  const energyUnit = curState.kcal ? "kcal" : "kJ";
+function isNonEmptySnapshotRow(r) {
+  return Boolean(
+    r &&
+      (r.kind !== "empty" ||
+        String(r.name || "").trim() ||
+        String(r.code || "").trim() ||
+        Number(r.grams) > 0 ||
+        String(r.portion || "").trim() ||
+        (r.gramsText != null && String(r.gramsText).trim()))
+  );
+}
 
-  lines.push(`File: ${fileLabel}`);
-  lines.push(`Days: ${days} | Standard: ${recName} | Energy unit: ${energyUnit}`);
-
-  const foodRows = (curState.rows || []).filter((r) => r && r.kind === "food" && String(r.code || "").trim());
-  if (foodRows.length) {
-    lines.push(`Foods (${foodRows.length} items):`);
-    const maxItems = 60;
-    for (let i = 0; i < Math.min(foodRows.length, maxItems); i++) {
-      const f = foodRows[i];
-      const meal = f.meal || "BREAKFAST";
-      const amt = f.gramsText && String(f.gramsText).trim()
-        ? String(f.gramsText).trim()
-        : formatNative(f.grams || 0, 1);
-      lines.push(`- [${meal}] ${String(f.name || f.code).trim()} (${amt} g)`);
-    }
-    if (foodRows.length > maxItems) {
-      lines.push(`- ... (${foodRows.length - maxItems} more items)`);
-    }
-  } else {
-    lines.push("Foods: (none)");
-  }
-
-  const analysis = analysisOverride || curState.workspaceResult?.analysis;
-  if (analysis) {
-    const mp = analysis.macroPct || {};
-    if (
-      Number.isFinite(mp.protein) ||
-      Number.isFinite(mp.fat) ||
-      Number.isFinite(mp.carb)
-    ) {
-      lines.push(
-        `Macro energy %: Protein ${Math.round(mp.protein || 0)}%, Fat ${Math.round(mp.fat || 0)}%, Carb ${Math.round(mp.carb || 0)}%` +
-          ((mp.alcohol || 0) > 0.05 ? `, Alcohol ${Math.round(mp.alcohol)}%` : "")
-      );
-    }
-    const rows = Array.isArray(analysis.rows) ? analysis.rows : [];
-    if (rows.length) {
-      lines.push("Daily Nutrient Summary:");
-      for (const r of rows) {
-        if (!r || !String(r.name || "").trim()) continue;
-        if (r.unavailable) {
-          lines.push(`- ${r.name}: -`);
-          continue;
-        }
-        const dec = Number.isInteger(r.decimals) ? r.decimals : 1;
-        const amtStr = formatNative(r.amount ?? 0, dec);
-        const unit = r.unit ? ` ${r.unit}` : "";
-        let recPart = "";
-        if (r.recommended != null && Number(r.recommended) > 0) {
-          const recStr = formatNative(r.recommended, dec);
-          const pctStr = r.pctOfRec != null ? `${Math.round(r.pctOfRec)}%` : "-";
-          recPart = ` / rec ${recStr}${unit} (${pctStr})`;
-        }
-        lines.push(`- ${r.name}: ${amtStr}${unit}${recPart}`);
-      }
+export function buildWorksheetSnapshot(curState = state) {
+  const allRows = Array.isArray(curState?.rows) ? curState.rows : [];
+  let lastIdx = -1;
+  for (let i = allRows.length - 1; i >= 0; i--) {
+    if (isNonEmptySnapshotRow(allRows[i])) {
+      lastIdx = i;
+      break;
     }
   }
-  return lines.join("\n");
+  const activeRow = Math.max(0, Number(curState?.activeCell?.row) || 0);
+  const limit = Math.max(lastIdx + 1, Math.min(allRows.length, activeRow + 1));
+  const rows = [];
+  for (let i = 0; i < limit; i++) {
+    const r = allRows[i];
+    if (!r) continue;
+    rows.push({
+      rowIndex: i,
+      kind: String(r.kind || "empty"),
+      code: String(r.code || ""),
+      name: String(r.name || ""),
+      grams: Number(r.grams) || 0,
+      gramsText: r.gramsText != null ? String(r.gramsText) : null,
+      portion: String(r.portion || ""),
+      meal: String(r.meal || "BREAKFAST"),
+      sumScope: r.sumScope ? String(r.sumScope) : null,
+    });
+  }
+  return {
+    loaded: Boolean(curState?.loaded),
+    currentFilePath: curState?.currentFilePath ? String(curState.currentFilePath) : null,
+    days: Math.max(1, Number(curState?.days) || 1),
+    recFile: String(curState?.recFile || ""),
+    recGroupIndex: Math.max(0, Number(curState?.recGroupIndex) || 0),
+    kcal: Boolean(curState?.kcal ?? true),
+    use123058: Boolean(curState?.use123058 ?? true),
+    targetEnergyKcal:
+      curState?.targetEnergyKcal != null && Number.isFinite(Number(curState.targetEnergyKcal))
+        ? Number(curState.targetEnergyKcal)
+        : null,
+    displayMode: String(curState?.displayMode || "TA"),
+    displayIndices: Array.isArray(curState?.displayIndices) ? [...curState.displayIndices] : [],
+    activeRow,
+    rows,
+  };
 }
 
 export function autoResizeChatInput(inp, maxHeight = AI_INPUT_MAX_HEIGHT) {
@@ -783,10 +774,6 @@ function ensureAiPaneElement() {
       </div>
       <div id="ai-chat-messages" class="ai-chat-messages"></div>
       <div class="ai-chat-composer">
-        <label class="ai-ctx-toggle">
-          <input type="checkbox" id="ai-include-ctx" checked />
-          <span>Sertakan ringkasan gizi saat ini</span>
-        </label>
         <div class="ai-composer-box">
           <textarea id="ai-chat-input" class="ai-chat-input" rows="1" placeholder="Tanyakan analisis gizi atau saran menu..."></textarea>
           <button type="button" id="ai-chat-send" class="ai-send-icon-btn" title="Kirim pesan (Enter)" aria-label="Kirim pesan">${ICONS.arrowUp}</button>
@@ -812,6 +799,268 @@ function renderAiSidebarHeaderAndBanner() {
   }
 }
 
+function renderToolLogsHtml(logs) {
+  if (!Array.isArray(logs) || !logs.length) return "";
+  const summaryLabel =
+    logs.length === 1
+      ? `🔍 ${escHtml(logs[0].label || logs[0].tool || "Aktivitas tool")}`
+      : `🔍 ${logs.length} aktivitas tool (${escHtml(logs[0].label || logs[0].tool || "")})`;
+  const items = logs
+    .map((lg) => {
+      const lbl = escHtml(lg?.label || lg?.tool || "");
+      const det = lg?.detail ? ` <span class="ai-tool-detail">— ${escHtml(lg.detail)}</span>` : "";
+      return `<li><strong>${lbl}</strong>${det}</li>`;
+    })
+    .join("");
+  return `<details class="ai-tool-activity"><summary class="ai-tool-summary">${summaryLabel}</summary><ul class="ai-tool-log-list">${items}</ul></details>`;
+}
+
+function formatPendingActionLines(act) {
+  if (!act || !act.type) return [];
+  if (act.type === "insert_foods") {
+    return (act.items || []).map((it) => {
+      const mealTag = it.mealHeading ? ` · <span class="ai-action-meal">${escHtml(it.mealHeading)}</span>` : "";
+      return `Tambah <strong>${escHtml(it.foodName)}</strong> (${escHtml(formatNative(it.amountG, 1))} g)${mealTag}`;
+    });
+  }
+  if (act.type === "update_amount") {
+    const rowNo = Number(act.rowIndex) + 1;
+    return [
+      `Ubah baris #${rowNo} <strong>${escHtml(act.foodName)}</strong>: ${escHtml(formatNative(act.oldAmountG, 1))} g → <strong>${escHtml(formatNative(act.newAmountG, 1))} g</strong>`,
+    ];
+  }
+  if (act.type === "delete_rows") {
+    const labels = Array.isArray(act.rowLabels) ? act.rowLabels : [];
+    return [`Hapus ${labels.length} baris: <strong>${labels.map((l) => escHtml(l)).join(", ")}</strong>`];
+  }
+  if (act.type === "trigger_autosum") {
+    const lbl = act.scope === "all" ? "Σ TOTAL (Semua Makanan)" : "Σ SUM (Blok Terakhir)";
+    return [`Tambah baris Auto SUM: <strong>${escHtml(lbl)}</strong>`];
+  }
+  if (act.type === "switch_display_mode") {
+    return [`Ganti mode tampilan tabel ke <strong>${escHtml(act.mode)}</strong>`];
+  }
+  return [escHtml(JSON.stringify(act))];
+}
+
+function renderActionCardHtml(m, msgIdx) {
+  if (!Array.isArray(m.pendingActions) || !m.pendingActions.length) return "";
+  const stKey = m.actionState === "applied" || m.actionState === "cancelled" ? m.actionState : "pending";
+  const stMeta =
+    stKey === "applied"
+      ? { cls: "is-applied", label: "✅ Diterapkan" }
+      : stKey === "cancelled"
+        ? { cls: "is-cancelled", label: "❌ Dibatalkan" }
+        : { cls: "is-pending", label: "Menunggu konfirmasi" };
+  const disabledAttr = stKey !== "pending" ? " disabled" : "";
+  const lines = m.pendingActions.flatMap(formatPendingActionLines);
+  const listHtml = lines.map((ln) => `<li>${ln}</li>`).join("");
+  const noteHtml = m.actionNote ? `<div class="ai-action-note">${escHtml(m.actionNote)}</div>` : "";
+  return `
+    <div class="ai-action-card is-${stKey}" data-msg-idx="${msgIdx}">
+      <div class="ai-action-card-hdr">
+        <span class="ai-action-card-title">Usulan Perubahan Worksheet</span>
+        <span class="ai-action-status ${stMeta.cls}">${stMeta.label}</span>
+      </div>
+      <ul class="ai-action-list">${listHtml}</ul>
+      ${noteHtml}
+      <div class="ai-action-btns">
+        <button type="button" class="ai-act-cancel" data-msg-idx="${msgIdx}" data-act="cancel"${disabledAttr}>Batal</button>
+        <button type="button" class="ai-act-apply btn-primary" data-msg-idx="${msgIdx}" data-act="apply"${disabledAttr}>Terapkan</button>
+      </div>
+    </div>
+  `;
+}
+
+function lastNonEmptyGridRowIdx(rows) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (isNonEmptySnapshotRow(rows[i])) return i;
+  }
+  return -1;
+}
+
+function findInsertionIndexForMeal(rows, mealHeading) {
+  const targetLow = mealHeading.trim().toLowerCase();
+  const hIdx = rows.findIndex((r) => r && r.kind === "heading" && String(r.name || "").trim().toLowerCase() === targetLow);
+  if (hIdx < 0) return -1;
+  let lastContent = hIdx;
+  for (let i = hIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r) continue;
+    if (r.kind === "heading") break;
+    if (r.kind === "autosum") break;
+    if (isNonEmptySnapshotRow(r)) lastContent = i;
+  }
+  return lastContent + 1;
+}
+
+function ensureSingleEmptyRowAfter(rows, idx, meal) {
+  if (idx < 0) return;
+  if (idx + 1 >= rows.length) {
+    rows.push(emptyRow(meal));
+    return;
+  }
+  const next = rows[idx + 1];
+  if (isNonEmptySnapshotRow(next) && next.kind !== "autosum") {
+    rows.splice(idx + 1, 0, emptyRow(meal));
+  }
+}
+
+export function applyPendingActions(actions) {
+  if (!state.loaded) {
+    throw new Error("Dataset NutriSurvey belum dimuat. Buka folder dataset atau plan terlebih dahulu.");
+  }
+  const list = Array.isArray(actions) ? actions : [];
+  if (!list.length) return false;
+
+  const rowActions = list.filter((a) => a && a.type !== "switch_display_mode");
+  const modeActions = list.filter((a) => a && a.type === "switch_display_mode");
+
+  if (rowActions.length) {
+    commitMutation((s) => {
+      // 1. Update amount on existing rows before any index shifts
+      for (const act of rowActions) {
+        if (act.type !== "update_amount") continue;
+        const r = s.rows[act.rowIndex];
+        if (!r || r.kind !== "food") {
+          throw new Error(`Baris #${Number(act.rowIndex) + 1} bukan baris makanan aktif.`);
+        }
+        const amt = Number(act.newAmountG);
+        if (!Number.isFinite(amt) || amt <= 0) {
+          throw new Error(`Gramasi baru untuk ${r.name} tidak valid.`);
+        }
+        r.grams = amt;
+        r.gramsText = null;
+        r.portion = "";
+      }
+
+      // 2. Delete selected rows in descending index order
+      const delSet = new Set();
+      for (const act of rowActions) {
+        if (act.type !== "delete_rows") continue;
+        for (const idx of act.rowIndices || []) {
+          if (Number.isInteger(idx) && idx >= 0 && idx < s.rows.length) delSet.add(idx);
+        }
+      }
+      const delSorted = Array.from(delSet).sort((a, b) => b - a);
+      for (const idx of delSorted) {
+        s.rows.splice(idx, 1);
+      }
+
+      // 3. Insert proposed food items (1 blank separator row after each meal_heading block, no double blanks)
+      for (const act of rowActions) {
+        if (act.type !== "insert_foods") continue;
+        for (const it of act.items || []) {
+          const amt = Number(it.amountG);
+          if (!Number.isFinite(amt) || amt <= 0) continue;
+          const foodRow = {
+            kind: "food",
+            code: String(it.code || ""),
+            name: String(it.foodName || ""),
+            grams: amt,
+            portion: "",
+            gramsText: null,
+            meal: "BREAKFAST",
+          };
+          const mh = it.mealHeading ? String(it.mealHeading).trim() : "";
+          if (mh) {
+            const secIdx = findInsertionIndexForMeal(s.rows, mh);
+            if (secIdx >= 0) {
+              foodRow.meal = s.rows[secIdx - 1]?.meal || mh;
+              s.rows.splice(secIdx, 0, foodRow);
+              ensureSingleEmptyRowAfter(s.rows, secIdx, foodRow.meal);
+            } else {
+              const lastIdx = lastNonEmptyGridRowIdx(s.rows);
+              let insertAt = 0;
+              if (lastIdx >= 0) {
+                const prevMeal = s.rows[lastIdx]?.meal || "BREAKFAST";
+                ensureSingleEmptyRowAfter(s.rows, lastIdx, prevMeal);
+                insertAt = lastIdx + 2;
+              }
+              const headingName = mh.toUpperCase();
+              const headingRow = {
+                kind: "heading",
+                code: "",
+                name: headingName,
+                grams: 0,
+                portion: "",
+                gramsText: null,
+                meal: headingName,
+              };
+              foodRow.meal = headingName;
+              s.rows.splice(insertAt, 0, headingRow, foodRow);
+              ensureSingleEmptyRowAfter(s.rows, insertAt + 1, headingName);
+            }
+          } else {
+            const tail = lastNonEmptyGridRowIdx(s.rows) + 1;
+            foodRow.meal = tail > 0 ? (s.rows[tail - 1]?.meal || "BREAKFAST") : "BREAKFAST";
+            s.rows.splice(tail, 0, foodRow);
+          }
+        }
+      }
+
+      // 4. Trigger Auto SUM row: keep 1 blank row above Σ TOTAL so last meal block stays ready for Σ SUM
+      for (const act of rowActions) {
+        if (act.type !== "trigger_autosum") continue;
+        const lastIdx = lastNonEmptyGridRowIdx(s.rows);
+        if (lastIdx < 0) {
+          throw new Error("Tidak ada baris bahan pangan di worksheet untuk Auto SUM.");
+        }
+        const scope = act.scope === "all" ? "all" : "block";
+        const meal = s.rows[lastIdx]?.meal || "BREAKFAST";
+        let sumIdx = lastIdx + 1;
+        if (scope === "all") {
+          ensureSingleEmptyRowAfter(s.rows, lastIdx, meal);
+          sumIdx = lastIdx + 2;
+        }
+        const sumRow = {
+          kind: "autosum",
+          sumScope: scope,
+          code: "",
+          name: scope === "all" ? "Σ TOTAL" : "Σ SUM",
+          grams: 0,
+          portion: "",
+          gramsText: null,
+          meal,
+        };
+        s.rows.splice(sumIdx, 0, sumRow, emptyRow(meal));
+        s.activeCell = { row: sumIdx + 1, col: s.activeCell?.col ?? 1 };
+        s.selectionRange = null;
+      }
+    });
+  }
+
+  if (modeActions.length) {
+    const lastMode = modeActions[modeActions.length - 1];
+    const targetMode = lastMode.internalMode || (lastMode.mode === "A%" ? "AN" : lastMode.mode);
+    onSetDisplayModeFn?.(targetMode);
+  }
+  return true;
+}
+
+export function handleActionCardDecision(msgIdx, decision) {
+  const m = chatMessages[msgIdx];
+  if (!m || m.actionState !== "pending" || !Array.isArray(m.pendingActions)) return false;
+  if (decision === "cancel") {
+    m.actionState = "cancelled";
+    m.actionNote = "";
+    renderAiMessages();
+    return true;
+  }
+  if (decision === "apply") {
+    try {
+      applyPendingActions(m.pendingActions);
+      m.actionState = "applied";
+      m.actionNote = "";
+    } catch (err) {
+      m.actionNote = String(err?.message || err || "Gagal menerapkan usulan.");
+    }
+    renderAiMessages();
+    return m.actionState === "applied";
+  }
+  return false;
+}
+
 function renderAiMessages() {
   const box = document.getElementById("ai-chat-messages");
   if (!box) return;
@@ -820,11 +1069,11 @@ function renderAiMessages() {
       <div class="ai-empty-state">
         <div class="ai-empty-icon">${ICONS.robot}</div>
         <div class="ai-empty-title">Asisten Gizi NutriSurvey-M1</div>
-        <div class="ai-empty-desc">Diskusikan kecukupan energi, makro/mikronutrien, atau ide substitusi bahan makanan berdasarkan catatan makan aktif.</div>
+        <div class="ai-empty-desc">Agen terintegrasi dapat memeriksa isi worksheet, menghitung analisis gizi, mencari bahan di database, dan mengusulkan pembaruan menu Anda.</div>
       </div>
     `;
   } else {
-    const parts = chatMessages.map((m) => {
+    const parts = chatMessages.map((m, idx) => {
       if (m.role === "user") {
         return `<div class="ai-msg ai-msg-user"><div class="ai-bubble">${escHtml(m.content).replace(/\r?\n/g, "<br/>")}</div></div>`;
       }
@@ -832,12 +1081,21 @@ function renderAiMessages() {
         return `<div class="ai-msg ai-msg-error"><div class="ai-bubble">${escHtml(m.content)}</div></div>`;
       }
       const modelTag = m.model ? `<div class="ai-msg-meta">${escHtml(shortModelName(m.model))}</div>` : "";
-      return `<div class="ai-msg ai-msg-assistant">${modelTag}<div class="ai-bubble">${formatAssistantHtml(m.content)}</div></div>`;
+      const logsHtml = renderToolLogsHtml(m.toolLogs);
+      const actionHtml = renderActionCardHtml(m, idx);
+      return `<div class="ai-msg ai-msg-assistant">${modelTag}<div class="ai-bubble">${logsHtml}${formatAssistantHtml(m.content)}${actionHtml}</div></div>`;
     });
     if (isSending) {
-      parts.push(`<div class="ai-msg ai-msg-assistant"><div class="ai-bubble ai-loading-bubble">Sedang menganalisis...</div></div>`);
+      parts.push(`<div class="ai-msg ai-msg-assistant"><div class="ai-bubble ai-loading-bubble">Sedang menganalisis & memanggil tools...</div></div>`);
     }
     box.innerHTML = parts.join("");
+    box.querySelectorAll?.("button[data-act]")?.forEach?.((btn) => {
+      btn.onclick = () => {
+        const msgIdx = Number(btn.dataset?.msgIdx ?? btn.attributes?.["data-msg-idx"]);
+        const act = btn.dataset?.act ?? btn.attributes?.["data-act"];
+        if (Number.isInteger(msgIdx) && act) handleActionCardDecision(msgIdx, act);
+      };
+    });
   }
   box.scrollTop = box.scrollHeight;
   syncComposerState();
@@ -855,29 +1113,6 @@ function syncComposerState() {
   if (clearBtn) clearBtn.disabled = isSending || chatMessages.length === 0;
 }
 
-async function resolveContextSummaryForSend() {
-  if (!includeContext || !state.loaded) return null;
-  let analysisOverride = null;
-  if (state.displayMode !== "TA" && invokeFn) {
-    try {
-      const wsTa = await invokeFn("compute_workspace", {
-        rows: state.rows,
-        activeRow: state.activeCell.row,
-        displayIndices: state.displayIndices,
-        recFile: state.recFile,
-        recGroupIndex: state.recGroupIndex,
-        kcal: state.kcal,
-        days: state.days,
-        use123058: state.use123058,
-        targetEnergyKcal: state.targetEnergyKcal,
-        displayMode: "TA",
-      });
-      if (wsTa?.analysis) analysisOverride = wsTa.analysis;
-    } catch {}
-  }
-  return buildNutritionContextSummary(state, analysisOverride);
-}
-
 async function handleSendChat() {
   if (isSending || !invokeFn) return;
   const inp = document.getElementById("ai-chat-input");
@@ -893,19 +1128,24 @@ async function handleSendChat() {
   renderAiMessages();
 
   try {
-    const nutritionSummary = await resolveContextSummaryForSend();
     const payloadMsgs = chatMessages
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({ role: m.role, content: m.content }));
+    const worksheetSnapshot = buildWorksheetSnapshot(state);
     const reply = await invokeFn("ai_chat_cmd", {
       messages: payloadMsgs,
-      includeContext,
-      nutritionSummary,
+      worksheetSnapshot,
     });
+    const pendingActions = Array.isArray(reply?.pendingActions) ? reply.pendingActions : [];
+    const toolLogs = Array.isArray(reply?.toolLogs) ? reply.toolLogs : [];
     chatMessages.push({
       role: "assistant",
-      content: String(reply?.content || ""),
+      content: String(reply?.replyText ?? reply?.content ?? ""),
       model: String(reply?.model || aiStatus.modelId || ""),
+      toolLogs,
+      pendingActions,
+      actionState: pendingActions.length ? "pending" : null,
+      actionNote: "",
     });
   } catch (err) {
     chatMessages.push({
@@ -931,11 +1171,6 @@ function wireAiPaneEvents(pane) {
     if (isSending) return;
     chatMessages.length = 0;
     renderAiMessages();
-  };
-  const ctxChk = pane.querySelector("#ai-include-ctx");
-  ctxChk.checked = includeContext;
-  ctxChk.onchange = () => {
-    includeContext = Boolean(ctxChk.checked);
   };
   const inp = pane.querySelector("#ai-chat-input");
   autoResizeChatInput(inp);

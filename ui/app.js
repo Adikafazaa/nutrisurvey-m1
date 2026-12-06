@@ -116,6 +116,13 @@ configureAutosave({
   onUiSync: () => updateHeaderUI(),
 });
 
+function setDisplayMode(mode) {
+  const prevMode = state.displayMode;
+  if (prevMode === mode && getCachedWorkspaceResult(mode, state.activeCell.row)) return;
+  state.displayMode = mode;
+  applyDisplayModeOrCursor(mode, { needGridRender: false, needFrozenSync: prevMode === "NC" || mode === "NC" });
+}
+
 configureAiChatbot({
   invoke,
   showModal,
@@ -133,6 +140,7 @@ configureAiChatbot({
       if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
     });
   },
+  onSetDisplayMode: setDisplayMode,
   onUiSync: () => updateHeaderUI(),
 });
 
@@ -781,12 +789,7 @@ setHeaderHandlers({
   toggleHistorySidebar,
   isHistorySidebarOpen,
   getAutosaveCount,
-  setDisplayMode: (mode) => {
-    const prevMode = state.displayMode;
-    if (prevMode === mode && getCachedWorkspaceResult(mode, state.activeCell.row)) return;
-    state.displayMode = mode;
-    applyDisplayModeOrCursor(mode, { needGridRender: false, needFrozenSync: prevMode === "NC" || mode === "NC" });
-  },
+  setDisplayMode,
   openHeadings: (row) => openHeadingsModal(row),
   openPortions: (row) => openPortionsModal(row),
   openEnergy: () => openEnergyModal(() => syncWorkspace()),

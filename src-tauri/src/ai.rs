@@ -15,6 +15,7 @@ const MAX_HISTORY_MESSAGES: usize = 20;
 const MAX_RESP_BYTES: usize = 4 * 1024 * 1024;
 const OPENROUTER_REFERER: &str = "https://github.com/Adikafazaa/nutrisurvey-m1";
 const OPENROUTER_TITLE: &str = "NutriSurvey-M1";
+const MAX_AGENT_ITERATIONS: usize = 5;
 
 static AI_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -54,11 +55,15 @@ pub struct AiChatMessage {
     pub content: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiChatReply {
-    pub content: String,
+    pub reply_text: String,
     pub model: String,
+    #[serde(default)]
+    pub tool_logs: Vec<crate::ai_tools::AiToolLog>,
+    #[serde(default)]
+    pub pending_actions: Vec<crate::ai_tools::AiPendingAction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -333,26 +338,17 @@ pub fn reset_config_in_dir(dir: &Path) -> Result<AiStatus, String> {
     Ok(status_from_stored(None))
 }
 
-pub fn build_openrouter_payload(
-    messages: &[AiChatMessage],
-    include_context: bool,
-    nutrition_summary: Option<&str>,
-    model_id: &str,
-) -> serde_json::Value {
-    let mut system_prompt = String::from(
-        "Anda adalah asisten AI nutrisi terintegrasi di aplikasi NutriSurvey-M1. \
+fn build_openrouter_messages(messages: &[AiChatMessage]) -> Vec<serde_json::Value> {
+    let system_prompt = String::from(
+        "Anda adalah asisten AI nutrisi terintegrasi di aplikasi NutriSurvey-M1 (agen NutriSurvey). \
          Jawab ringkas, terstruktur, dan jelas mengikuti bahasa pengguna (Bahasa Indonesia atau Inggris). \
          Panel tampilan mendukung format kaya: heading (#, ##, ###), tebal (**teks**), miring (*teks*), garis bawah (<u>teks</u> atau __teks__), coret (~~teks~~), pangkat atas/bawah (<sup>/<sub> atau ^/~), rumus LaTeX inline ($...$) dan blok ($$...$$), daftar angka (1.), daftar bulat (*), daftar strip (-), perataan (<div align=\"left|center|right|justify\">), serta tabel Markdown dengan perataan kolom (:--- kiri, :---: tengah, ---: kanan; gunakan ---: untuk kolom angka zat gizi). \
-         Jika ringkasan asupan gizi disertakan, gunakan angka aktual tersebut secara akurat dan jangan mengarang nilai zat gizi di luar data yang diberikan. \
+         Aturan penggunaan tools: \
+         1) Jika pengguna menanyakan isi menu/worksheet saat ini, kecukupan kalori/zat gizi, defisit, atau meminta modifikasi baris yang sudah ada, panggil get_worksheet_state dan/atau get_nutrition_analysis secara otomatis terlebih dahulu; jangan mengarang angka gizi atau row_index. \
+         2) Sebelum memanggil propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
+         3) Untuk setiap permintaan menambah makanan, mengubah gramasi, menghapus baris, menambahkan Auto SUM, atau mengganti mode tampilan, gunakan tool propose_* agar perubahan dipratinjau di kartu konfirmasi pengguna (tidak langsung mengubah worksheet tanpa klik Terapkan). \
          Sertakan pengingat singkat bahwa saran AI ini bersifat informatif dan tidak menggantikan konsultasi ahli gizi atau dokter.",
     );
-
-    if include_context {
-        if let Some(summary) = nutrition_summary.map(str::trim).filter(|s| !s.is_empty()) {
-            system_prompt.push_str("\n\nRingkasan data gizi worksheet pengguna saat ini:\n");
-            system_prompt.push_str(summary);
-        }
-    }
 
     let mut api_msgs = vec![serde_json::json!({
         "role": "system",
@@ -373,11 +369,36 @@ pub fn build_openrouter_payload(
             "content": msg.content.trim(),
         }));
     }
+    api_msgs
+}
 
-    serde_json::json!({
-        "model": model_id,
-        "messages": api_msgs,
-    })
+fn assemble_chat_payload(
+    model_id: &str,
+    api_msgs: &[serde_json::Value],
+    tools: &[serde_json::Value],
+) -> serde_json::Value {
+    if tools.is_empty() {
+        serde_json::json!({
+            "model": model_id,
+            "messages": api_msgs,
+        })
+    } else {
+        serde_json::json!({
+            "model": model_id,
+            "messages": api_msgs,
+            "tools": tools,
+            "tool_choice": "auto",
+        })
+    }
+}
+
+pub fn build_openrouter_payload(
+    messages: &[AiChatMessage],
+    model_id: &str,
+    tools: &[serde_json::Value],
+) -> serde_json::Value {
+    let api_msgs = build_openrouter_messages(messages);
+    assemble_chat_payload(model_id, &api_msgs, tools)
 }
 
 fn extract_array_text_parts(arr: &[serde_json::Value], keys: &[&str]) -> Option<String> {
@@ -895,24 +916,34 @@ async fn send_openrouter_raw(
     Ok((parsed, model))
 }
 
-async fn send_openrouter_request(
-    base_url: &str,
-    api_key: &str,
-    payload: &serde_json::Value,
-    timeout_secs: u64,
-) -> Result<(String, String), String> {
-    let (parsed, model) = send_openrouter_raw(base_url, api_key, payload, timeout_secs).await?;
-    let content = extract_reply_content(&parsed, true)
-        .ok_or_else(|| "Respons OpenRouter tidak berisi teks balasan yang valid.".to_string())?;
-    Ok((content, model))
+fn parse_tool_arguments(raw_args: Option<&serde_json::Value>) -> serde_json::Value {
+    match raw_args {
+        Some(serde_json::Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_str(t).unwrap_or_else(|_| serde_json::json!({}))
+            }
+        }
+        Some(v) if v.is_object() => v.clone(),
+        _ => serde_json::json!({}),
+    }
 }
 
-pub async fn chat_openrouter_in_dir(
+pub async fn chat_openrouter_in_dir<F>(
     dir: &Path,
     messages: Vec<AiChatMessage>,
-    include_context: bool,
-    nutrition_summary: Option<String>,
-) -> Result<AiChatReply, String> {
+    mut dispatch_tool: F,
+) -> Result<AiChatReply, String>
+where
+    F: FnMut(
+        &str,
+        &serde_json::Value,
+        &mut Vec<crate::ai_tools::AiToolLog>,
+        &mut Vec<crate::ai_tools::AiPendingAction>,
+    ) -> String,
+{
     let cfg = read_stored_config(dir)?.ok_or_else(|| {
         "Konfigurasi AI belum diatur. Klik ikon Settings (gerigi) untuk mengatur password dan OpenRouter API Key."
             .to_string()
@@ -935,19 +966,101 @@ pub async fn chat_openrouter_in_dir(
     } else {
         cfg.model_id.trim().to_string()
     };
-    let payload = build_openrouter_payload(
-        &messages,
-        include_context,
-        nutrition_summary.as_deref(),
-        &model_id,
-    );
 
-    let (content, resolved_model) =
-        send_openrouter_request(&cfg.base_url, &cfg.api_key, &payload, 60).await?;
+    let tools = crate::ai_tools::openrouter_tool_definitions();
+    let mut api_msgs = build_openrouter_messages(&messages);
+    let mut tool_logs = Vec::new();
+    let mut pending_actions = Vec::new();
+
+    for iter in 0..MAX_AGENT_ITERATIONS {
+        let payload = assemble_chat_payload(&model_id, &api_msgs, &tools);
+        let (parsed, resolved_model) =
+            send_openrouter_raw(&cfg.base_url, &cfg.api_key, &payload, 60).await?;
+
+        let assistant_msg = parsed
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"));
+        let raw_tool_calls = assistant_msg
+            .and_then(|m| m.get("tool_calls"))
+            .and_then(|tc| tc.as_array())
+            .filter(|arr| !arr.is_empty())
+            .cloned();
+
+        if let Some(tool_calls) = raw_tool_calls {
+            let assistant_content = assistant_msg
+                .and_then(|m| m.get("content"))
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            api_msgs.push(serde_json::json!({
+                "role": "assistant",
+                "content": assistant_content,
+                "tool_calls": tool_calls,
+            }));
+
+            for (idx, tc) in tool_calls.iter().enumerate() {
+                let call_id = tc
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("call_{iter}_{idx}"));
+                let func = tc.get("function");
+                let name = func
+                    .and_then(|f| f.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let args = parse_tool_arguments(func.and_then(|f| f.get("arguments")));
+                let result_json =
+                    dispatch_tool(name, &args, &mut tool_logs, &mut pending_actions);
+                api_msgs.push(serde_json::json!({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": result_json,
+                }));
+            }
+            continue;
+        }
+
+        let reply_text = extract_reply_content(&parsed, false)
+            .or_else(|| extract_reply_content(&parsed, true))
+            .or_else(|| {
+                (!pending_actions.is_empty()).then(|| {
+                    "Saya telah menyiapkan usulan perubahan worksheet di bawah ini. Silakan tinjau lalu klik Terapkan atau Batal."
+                        .to_string()
+                })
+            })
+            .ok_or_else(|| "Respons OpenRouter tidak berisi teks balasan yang valid.".to_string())?;
+
+        return Ok(AiChatReply {
+            reply_text,
+            model: resolved_model,
+            tool_logs,
+            pending_actions,
+        });
+    }
+
+    // Iteration limit reached while model still called tools: force final summary without tools
+    let final_payload = assemble_chat_payload(&model_id, &api_msgs, &[]);
+    let (final_parsed, resolved_model) =
+        send_openrouter_raw(&cfg.base_url, &cfg.api_key, &final_payload, 60).await?;
+    let reply_text = extract_reply_content(&final_parsed, false)
+        .or_else(|| extract_reply_content(&final_parsed, true))
+        .unwrap_or_else(|| {
+            if !pending_actions.is_empty() {
+                "Batas langkah agen (5 iterasi) tercapai. Usulan perubahan worksheet telah disiapkan di kartu konfirmasi di bawah ini.".to_string()
+            } else {
+                "Batas langkah investigasi agen (5 iterasi) tercapai. Silakan perjelas permintaan Anda agar analisis dapat dilanjutkan.".to_string()
+            }
+        });
 
     Ok(AiChatReply {
-        content,
+        reply_text,
         model: resolved_model,
+        tool_logs,
+        pending_actions,
     })
 }
 
@@ -1088,8 +1201,42 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn read_full_http_request(stream: &mut std::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        let mut expected_total: Option<usize> = None;
+        loop {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if expected_total.is_none() {
+                if let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let hdr_str = String::from_utf8_lossy(&buf[..hdr_end]);
+                    let content_len = hdr_str
+                        .lines()
+                        .find_map(|ln| {
+                            let (k, v) = ln.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(hdr_end + 4 + content_len);
+                }
+            }
+            if let Some(tot) = expected_total {
+                if buf.len() >= tot {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
     #[test]
-    fn openrouter_payload_respects_context_and_drops_client_system_roles() {
+    fn openrouter_payload_includes_tools_and_drops_client_system_roles() {
         let msgs = vec![
             AiChatMessage {
                 role: "system".to_string(),
@@ -1105,26 +1252,24 @@ mod tests {
             },
             AiChatMessage {
                 role: "user".to_string(),
-                content: "Cukup protein?".to_string(),
+                content: "Tambahkan apel 150g".to_string(),
             },
         ];
-        let payload_with =
-            build_openrouter_payload(&msgs, true, Some("Energy: 1800 kcal"), DEFAULT_MODEL_ID);
-        let arr = payload_with["messages"].as_array().unwrap();
+        let tools = crate::ai_tools::openrouter_tool_definitions();
+        let payload = build_openrouter_payload(&msgs, DEFAULT_MODEL_ID, &tools);
+        let arr = payload["messages"].as_array().unwrap();
         assert_eq!(arr.len(), 4);
         assert_eq!(arr[0]["role"], "system");
         assert!(arr[0]["content"]
             .as_str()
             .unwrap()
-            .contains("Energy: 1800 kcal"));
+            .contains("get_worksheet_state"));
         assert!(!arr[0]["content"].as_str().unwrap().contains("INJECTED"));
+        assert_eq!(payload["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(payload["tool_choice"], "auto");
 
-        let payload_without =
-            build_openrouter_payload(&msgs, false, Some("Energy: 1800 kcal"), DEFAULT_MODEL_ID);
-        assert!(!payload_without["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Energy: 1800 kcal"));
+        let payload_no_tools = build_openrouter_payload(&msgs, DEFAULT_MODEL_ID, &[]);
+        assert!(payload_no_tools.get("tools").is_none());
     }
 
     #[test]
@@ -1154,9 +1299,7 @@ mod tests {
         let srv = std::thread::spawn(move || {
             for idx in 0..2 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut req_buf = [0u8; 8192];
-                let n = stream.read(&mut req_buf).unwrap();
-                let req_text = String::from_utf8_lossy(&req_buf[..n]).to_string();
+                let req_text = read_full_http_request(&mut stream);
                 let req_lower = req_text.to_ascii_lowercase();
                 assert!(req_text.starts_with("POST /api/v1/chat/completions HTTP/1."));
                 assert!(req_lower.contains("authorization: bearer sk-test-local-key"));
@@ -1178,29 +1321,173 @@ mod tests {
             }
         });
 
-        let rt = tauri::async_runtime::block_on(async {
+        let _ = tauri::async_runtime::block_on(async {
             let reply = chat_openrouter_in_dir(
                 &dir,
                 vec![AiChatMessage {
                     role: "user".to_string(),
                     content: "Cek menu".to_string(),
                 }],
-                true,
-                Some("Energy: 1850 kcal".to_string()),
+                |_, _, _, _| "{}".to_string(),
             )
             .await
             .expect("200 OK reply");
             assert_eq!(reply.model, "deepseek/deepseek-v4.1-flash");
-            assert!(reply.content.contains("1850 kcal"));
+            assert!(reply.reply_text.contains("1850 kcal"));
+            assert!(reply.tool_logs.is_empty());
+            assert!(reply.pending_actions.is_empty());
 
             let err = test_connection_in_dir(&dir, "pass1234", None, None)
                 .await
                 .unwrap_err();
             assert!(err.contains("HTTP 401"), "unexpected error: {err}");
         });
-        let _ = rt;
         srv.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agentic_loop_executes_read_tools_stages_mutations_and_caps_iterations() {
+        use crate::ai_tools::{AiPendingAction, AiProposedFoodItem, AiToolLog};
+
+        // Case A: search_food_db -> propose_insert_foods -> final reply
+        let dir_a = temp_test_dir("agent_flow");
+        let listener_a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_a = format!("http://{}/api/v1", listener_a.local_addr().unwrap());
+        set_password_in_dir(&dir_a, None, "pass1234").unwrap();
+        save_config_in_dir(&dir_a, "pass1234", "sk-test-agent", DEFAULT_MODEL_ID, Some(&base_a)).unwrap();
+
+        let srv_a = std::thread::spawn(move || {
+            for step in 0..3 {
+                let (mut stream, _) = listener_a.accept().unwrap();
+                let req_text = read_full_http_request(&mut stream);
+                let body_start = req_text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(0);
+                let req_json: serde_json::Value =
+                    serde_json::from_str(&req_text[body_start..]).unwrap_or(serde_json::Value::Null);
+                let msgs = req_json["messages"].as_array().unwrap();
+                let json_body = match step {
+                    0 => {
+                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 8));
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_search","type":"function","function":{"name":"search_food_db","arguments":"{\"query\":\"apple\"}"}}]}}]}"#.to_string()
+                    }
+                    1 => {
+                        let last = msgs.last().unwrap();
+                        assert_eq!(last["role"], "tool");
+                        assert_eq!(last["tool_call_id"], "call_search");
+                        assert!(last["content"].as_str().unwrap().contains("Apple, fresh"));
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"","tool_calls":[{"id":"call_ins","type":"function","function":{"name":"propose_insert_foods","arguments":"{\"items\":[{\"food_name\":\"Apple, fresh\",\"amount_g\":150}]}"}}]}}]}"#.to_string()
+                    }
+                    _ => {
+                        let last = msgs.last().unwrap();
+                        assert_eq!(last["role"], "tool");
+                        assert!(last["content"].as_str().unwrap().contains("staged_for_user_confirmation"));
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"Usulan **Apple, fresh (150 g)** siap diterapkan."}}]}"#.to_string()
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        tauri::async_runtime::block_on(async {
+            let reply = chat_openrouter_in_dir(
+                &dir_a,
+                vec![AiChatMessage {
+                    role: "user".to_string(),
+                    content: "Tambahkan apel 150 g".to_string(),
+                }],
+                |name, args, logs, pending| match name {
+                    "search_food_db" => {
+                        assert_eq!(args["query"], "apple");
+                        logs.push(AiToolLog {
+                            tool: "search_food_db".to_string(),
+                            label: "Mencari \"apple\" di database (1 hasil)".to_string(),
+                            detail: "Apple, fresh".to_string(),
+                        });
+                        serde_json::json!({"status":"ok","foods":[{"code":"F101","name":"Apple, fresh"}]}).to_string()
+                    }
+                    "propose_insert_foods" => {
+                        pending.push(AiPendingAction::InsertFoods {
+                            items: vec![AiProposedFoodItem {
+                                code: "F101".to_string(),
+                                food_name: "Apple, fresh".to_string(),
+                                amount_g: 150.0,
+                                meal_heading: None,
+                            }],
+                        });
+                        serde_json::json!({"status":"staged_for_user_confirmation"}).to_string()
+                    }
+                    _ => serde_json::json!({"status":"error"}).to_string(),
+                },
+            )
+            .await
+            .expect("agent flow reply");
+            assert!(reply.reply_text.contains("Apple, fresh (150 g)"));
+            assert_eq!(reply.tool_logs.len(), 1);
+            assert_eq!(reply.pending_actions.len(), 1);
+        });
+        srv_a.join().unwrap();
+        let _ = fs::remove_dir_all(&dir_a);
+
+        // Case B: Max 5 iterations cap + final tool-less summary request (6th HTTP request)
+        let dir_b = temp_test_dir("agent_cap");
+        let listener_b = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_b = format!("http://{}/api/v1", listener_b.local_addr().unwrap());
+        set_password_in_dir(&dir_b, None, "pass1234").unwrap();
+        save_config_in_dir(&dir_b, "pass1234", "sk-test-cap", DEFAULT_MODEL_ID, Some(&base_b)).unwrap();
+
+        let srv_b = std::thread::spawn(move || {
+            for idx in 0..=MAX_AGENT_ITERATIONS {
+                let (mut stream, _) = listener_b.accept().unwrap();
+                let req_text = read_full_http_request(&mut stream);
+                let body_start = req_text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(0);
+                let req_json: serde_json::Value =
+                    serde_json::from_str(&req_text[body_start..]).unwrap_or(serde_json::Value::Null);
+                let json_body = if idx < MAX_AGENT_ITERATIONS {
+                    assert!(req_json.get("tools").is_some());
+                    format!(
+                        r#"{{"model":"deepseek/deepseek-v4.1-flash","choices":[{{"message":{{"content":null,"tool_calls":[{{"id":"loop_{idx}","type":"function","function":{{"name":"get_worksheet_state","arguments":"{{}}"}}}}]}}}}]}}"#
+                    )
+                } else {
+                    assert!(req_json.get("tools").is_none(), "final summary pass must strip tools");
+                    r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"Ringkasan akhir setelah batas iterasi."}}]}"#.to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        tauri::async_runtime::block_on(async {
+            let reply = chat_openrouter_in_dir(
+                &dir_b,
+                vec![AiChatMessage {
+                    role: "user".to_string(),
+                    content: "Cek terus".to_string(),
+                }],
+                |name, _, logs, _| {
+                    logs.push(AiToolLog {
+                        tool: name.to_string(),
+                        label: "Baca".to_string(),
+                        detail: "ok".to_string(),
+                    });
+                    "{}".to_string()
+                },
+            )
+            .await
+            .expect("capped agent reply");
+            assert_eq!(reply.tool_logs.len(), MAX_AGENT_ITERATIONS);
+            assert!(reply.reply_text.contains("Ringkasan akhir"));
+        });
+        srv_b.join().unwrap();
+        let _ = fs::remove_dir_all(&dir_b);
     }
 
     #[test]
@@ -1231,38 +1518,6 @@ mod tests {
         let base_url = format!("http://{addr}/api/v1");
         set_password_in_dir(&dir, None, "pass1234").unwrap();
         save_config_in_dir(&dir, "pass1234", "sk-test-reason", DEFAULT_MODEL_ID, Some(&base_url)).unwrap();
-
-        fn read_full_http_request(stream: &mut std::net::TcpStream) -> String {
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 2048];
-            let mut expected_total: Option<usize> = None;
-            loop {
-                let n = stream.read(&mut chunk).unwrap();
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if expected_total.is_none() {
-                    if let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let hdr_str = String::from_utf8_lossy(&buf[..hdr_end]);
-                        let content_len = hdr_str
-                            .lines()
-                            .find_map(|ln| {
-                                let (k, v) = ln.split_once(':')?;
-                                k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok())?
-                            })
-                            .unwrap_or(0);
-                        expected_total = Some(hdr_end + 4 + content_len);
-                    }
-                }
-                if let Some(tot) = expected_total {
-                    if buf.len() >= tot {
-                        break;
-                    }
-                }
-            }
-            String::from_utf8_lossy(&buf).into_owned()
-        }
 
         let srv = std::thread::spawn(move || {
             for idx in 0..2 {
