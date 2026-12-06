@@ -56,7 +56,8 @@ export function initHeaderUI() {
   window.addEventListener("keydown", (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey) return;
     if (document.getElementById("modal-root")?.childElementCount) return;
-    const k = e.key.toLowerCase();
+    const codeKey = /^Key([A-Z])$/.test(e.code || "") ? e.code.slice(3).toLowerCase() : "";
+    const k = codeKey || (e.key || "").toLowerCase();
     const trigger = document.querySelector(`.menu-trigger[data-mnemonic="${k}"]`);
     if (trigger) {
       e.preventDefault();
@@ -101,6 +102,8 @@ function buildMenuBar() {
 
 function getMenuItems(key) {
   const dis = !state.loaded;
+  const isMac = isMacPlatform();
+  const mod = isMac ? "Cmd" : "Ctrl";
   if (key === "file") {
     const recents = state.recentFiles.slice(0, 4).map((p, i) => ({
       label: `&${i + 1} ${p}`,
@@ -109,17 +112,16 @@ function getMenuItems(key) {
       fn: () => handlers.openRecent?.(p),
     }));
     return [
-      { label: "&New", sc: "Ctrl+N", disabled: dis, fn: () => handlers.newPlan?.() },
-      { label: "&Open...", sc: "Ctrl+O", disabled: dis, fn: () => handlers.openPlan?.() },
-      { label: "&Save", sc: "Ctrl+S", disabled: dis, fn: () => handlers.savePlan?.(false) },
+      { label: "&New", sc: `${mod}+N`, disabled: dis, fn: () => handlers.newPlan?.() },
+      { label: "&Open...", sc: `${mod}+O`, disabled: dis, fn: () => handlers.openPlan?.() },
+      { label: "&Save", sc: `${mod}+S`, disabled: dis, fn: () => handlers.savePlan?.(false) },
       { label: "S&ave as...", disabled: dis, fn: () => handlers.savePlan?.(true) },
       { sep: true },
-      { label: "&Exit", sc: "Alt+F4", fn: () => handlers.exitApp?.() },
+      { label: "&Exit", sc: isMac ? "Cmd+Q" : "Alt+F4", fn: () => handlers.exitApp?.() },
       ...(recents.length ? [{ sep: true }, ...recents] : []),
     ];
   }
   if (key === "view") {
-    const mod = isMacPlatform() ? "Cmd" : "Ctrl";
     const curPct = Math.round((Number.isFinite(state.uiZoom) ? state.uiZoom : 1.0) * 100);
     const presets = [80, 90, 100, 110, 125].map((pct) => ({
       label: `${pct}%`,
@@ -147,28 +149,28 @@ function getMenuItems(key) {
   }
   if (key === "edit") {
     return [
-      { label: "&Cut", sc: "Ctrl+X", disabled: dis, fn: cutSelectedRows },
-      { label: "C&opy", sc: "Ctrl+C", disabled: dis, fn: copySelectedRows },
-      { label: "&Paste", sc: "Ctrl+V", disabled: dis || !state.clipboardRows.length, fn: pasteAtActiveRow },
-      { label: "&Delete contents", sc: "Ctrl+Del", disabled: dis, fn: () => deleteSelectedContents() },
-      { label: "Insert &line", sc: "Ins", disabled: dis, fn: insertLineAtActiveRow },
+      { label: "&Cut", sc: `${mod}+X`, disabled: dis, fn: cutSelectedRows },
+      { label: "C&opy", sc: `${mod}+C`, disabled: dis, fn: copySelectedRows },
+      { label: "&Paste", sc: `${mod}+V`, disabled: dis || !state.clipboardRows.length, fn: pasteAtActiveRow },
+      { label: "&Delete contents", sc: isMac ? "Cmd+⌫" : "Ctrl+Del", disabled: dis, fn: () => deleteSelectedContents() },
+      { label: "Insert &line", sc: isMac ? "Cmd+I" : "Ins", disabled: dis, fn: insertLineAtActiveRow },
       { label: "Delete &empty lines", disabled: dis, fn: deleteEmptyLines },
       { sep: true },
-      { label: "&Headings...", sc: "Ctrl+U", disabled: dis, fn: () => handlers.openHeadings?.(state.activeCell.row) },
+      { label: "&Headings...", sc: `${mod}+U`, disabled: dis, fn: () => handlers.openHeadings?.(state.activeCell.row) },
       { label: "I&nformation for the food record", disabled: dis, fn: () => handlers.openRecordInfo?.() },
     ];
   }
   if (key === "calc") {
     return [
-      { label: "&Energy requirement...", sc: "Ctrl+E", disabled: dis, fn: () => handlers.openEnergy?.() },
-      { label: "&Printout of the current food record", sc: "Ctrl+P", disabled: dis, fn: () => handlers.openPrintout?.(false) },
+      { label: "&Energy requirement...", sc: `${mod}+E`, disabled: dis, fn: () => handlers.openEnergy?.() },
+      { label: "&Printout of the current food record", sc: `${mod}+P`, disabled: dis, fn: () => handlers.openPrintout?.(false) },
       { label: "Analysis of &several food records...", disabled: dis || !handlers.openMultiAnalysis, fn: () => handlers.openMultiAnalysis?.() },
-      { label: "Di&agram", sc: "Ctrl+G", disabled: dis, fn: () => handlers.openChart?.() },
-      { label: "Foods for &deficit supply", sc: "Ctrl+D", disabled: dis, fn: () => handlers.openDeficit?.() },
+      { label: "Di&agram", sc: `${mod}+G`, disabled: dis, fn: () => handlers.openChart?.() },
+      { label: "Foods for &deficit supply", sc: `${mod}+D`, disabled: dis, fn: () => handlers.openDeficit?.() },
       { label: "F&ood group distribution", disabled: dis, fn: () => handlers.openFoodGroups?.() },
       { label: "Sorting the food record for nutrient content", disabled: dis, fn: () => handlers.openSort?.() },
       { label: "Ad&justing the energy of the current food record", disabled: dis, fn: () => handlers.openAdjustEnergy?.() },
-      { label: "Auto S&UM", sc: isMacPlatform() ? "Option+=" : "Alt+=", disabled: dis, fn: () => handlers.insertAutoSum?.() },
+      { label: "Auto S&UM", sc: isMac ? "Option+=" : "Alt+=", disabled: dis, fn: () => handlers.insertAutoSum?.() },
       { label: "Sho&pping list...", disabled: dis || !handlers.openShoppingList, fn: () => handlers.openShoppingList?.() },
       {
         label: "F&ood Frequency",
@@ -184,7 +186,7 @@ function getMenuItems(key) {
   }
   if (key === "food") {
     return [
-      { label: "&Search foods for nutrients...", sc: "Ctrl+F", disabled: dis, fn: () => handlers.openFoodSearch?.() },
+      { label: "&Search foods for nutrients...", sc: `${mod}+F`, disabled: dis, fn: () => handlers.openFoodSearch?.() },
       { label: "&Modify food database...", disabled: dis || !handlers.openModifyFoodDb, fn: () => handlers.openModifyFoodDb?.() },
       { label: "&Include more foods from other databases...", disabled: dis || !handlers.openIncludeFoods, fn: () => handlers.openIncludeFoods?.() },
       { label: "Change &portion sizes...", disabled: dis || !handlers.openEditPortions, fn: () => handlers.openEditPortions?.() },

@@ -99,10 +99,6 @@ export function buildAutosaveInput() {
   };
 }
 
-export function getAutosaveSnapshots() {
-  return cachedSnapshots;
-}
-
 export function getAutosaveCount() {
   return cachedSnapshots.length;
 }

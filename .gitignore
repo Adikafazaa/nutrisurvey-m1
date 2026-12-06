@@ -13,3 +13,7 @@ Thumbs.db
 *.epl
 *.exe
 *.dll
+
+# Local agent memory & test RTF artifacts
+.commandcode/
+docs/testing/*.rtf

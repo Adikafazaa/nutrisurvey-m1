@@ -580,6 +580,13 @@ async function forceCloseWindow() {
       new Promise((resolve) => setTimeout(resolve, 1500)),
     ]);
   }
+  const invokeCore = window.__TAURI__?.core?.invoke;
+  if (typeof invokeCore === "function") {
+    try {
+      await invokeCore("confirm_app_exit_cmd");
+      return;
+    } catch {}
+  }
   const win = window.__TAURI__?.window?.getCurrentWindow?.();
   if (win?.destroy) {
     win.destroy().catch(() => window.close());
@@ -838,9 +845,12 @@ window.addEventListener("mousedown", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.altKey && e.key === "F4") {
+  if (
+    (e.altKey && e.key === "F4") ||
+    (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "q")
+  ) {
     e.preventDefault();
-    exitApp();
+    exitApp(true);
     return;
   }
   if (e.key === "F1" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
@@ -939,9 +949,12 @@ window.addEventListener("keydown", (e) => {
     if (state.loaded) deleteSelectedContents();
     return;
   }
-  if (e.key === "Insert") {
+  if (
+    e.key === "Insert" ||
+    (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "i")
+  ) {
     if (e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === "Insert" && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
     e.preventDefault();
     if (state.loaded) insertLineAtActiveRow();
     return;
@@ -989,6 +1002,18 @@ const gridScrollEl = document.getElementById("grid-scroll");
 gridScrollEl?.addEventListener("contextmenu", (e) => {
   enhanceGridContextMenu(e.clientX, e.clientY, (code) => openRecipeCompositionModal(code));
 });
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented) return;
+  const el = e.target instanceof Element ? e.target : e.target?.parentElement;
+  const editable = el?.closest?.("input, textarea, [contenteditable='true'], [contenteditable='']");
+  if (
+    editable &&
+    !(editable.tagName === "INPUT" && /^(checkbox|radio|button|submit|reset|range|color|file)$/i.test(editable.type))
+  ) {
+    return;
+  }
+  e.preventDefault();
+});
 gridScrollEl?.addEventListener("dblclick", (e) => {
   const td = e.target.closest?.("td[data-row]");
   if (!td) return;
@@ -1022,6 +1047,9 @@ window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
     return;
   }
   event.preventDefault();
+  exitApp(true);
+})?.catch?.(() => {});
+window.__TAURI__?.event?.listen?.("app-exit-requested", () => {
   exitApp(true);
 })?.catch?.(() => {});
 if (state.dataDir) {

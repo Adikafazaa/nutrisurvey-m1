@@ -1825,13 +1825,7 @@ pub fn simulate_weight_curve(inp: &WeightCurveInput) -> WeightCurveOutput {
 }
 
 pub fn resolve_deckung_path(dir: &Path) -> PathBuf {
-    let upper = dir.join("DECKUNG.DAT");
-    if upper.exists() {
-        upper
-    } else {
-        let lower = dir.join("deckung.dat");
-        if lower.exists() { lower } else { upper }
-    }
+    resolve_data_file(dir, "DECKUNG.DAT")
 }
 
 pub fn save_deckung(path: &Path, sections: &[(String, Vec<String>)]) -> Result<(), String> {
@@ -1863,12 +1857,12 @@ pub fn save_deckung(path: &Path, sections: &[(String, Vec<String>)]) -> Result<(
 }
 
 pub fn reset_sprache_from_org(dir: &Path) -> Result<(), String> {
-    let org = dir.join("sprache.org");
+    let org = resolve_data_file(dir, "sprache.org");
     if !org.exists() {
         return Err("Original file sprache.org could not be found!".into());
     }
     let bytes = fs::read(&org).map_err(|e| format!("Failed reading sprache.org: {e}"))?;
-    let dst = dir.join("sprache.dat");
+    let dst = resolve_data_file(dir, "sprache.dat");
     clear_readonly_attr(&dst);
     fs::write(&dst, &bytes).map_err(|e| format!("Failed restoring sprache.dat: {e}"))
 }
@@ -2386,6 +2380,20 @@ fn validate_rcd_filename(rec_file: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_fta_filename(file_name: &str) -> Result<(), String> {
+    let p = Path::new(file_name);
+    let ok = !file_name.is_empty()
+        && !file_name.contains(['/', '\\'])
+        && p.file_name().and_then(|s| s.to_str()) == Some(file_name)
+        && matches!(p.components().next(), Some(std::path::Component::Normal(_)))
+        && p.components().count() == 1
+        && file_name.to_ascii_lowercase().ends_with(".fta");
+    if !ok {
+        return Err(format!("Invalid .fta filename: {file_name}"));
+    }
+    Ok(())
+}
+
 pub fn save_rcd(path: &Path, groups: &[RecGroup]) -> Result<(), String> {
     let mut buf = Vec::with_capacity(groups.len() * RCD_RECORD_SIZE);
     for g in groups {
@@ -2752,8 +2760,8 @@ pub fn load_fta_items_with_flags(
     let deckung_codes: std::collections::HashSet<String> = parse_deckung(&resolve_deckung_path(data_dir))
         .map(|cats| cats.into_iter().flat_map(|(_, codes)| codes).collect())
         .unwrap_or_default();
-    let rezepte_codes = parse_rezepte_col1_codes(&data_dir.join("rezepte.dat"));
-    let intervie_codes = parse_intervie_codes(&data_dir.join("intervie.dat"));
+    let rezepte_codes = parse_rezepte_col1_codes(&resolve_data_file(data_dir, "rezepte.dat"));
+    let intervie_codes = parse_intervie_codes(&resolve_data_file(data_dir, "intervie.dat"));
 
     Ok(fta_foods
         .into_iter()
@@ -2856,7 +2864,7 @@ pub fn import_fta_records(
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.to_ascii_lowercase().starts_with("gesamter_bls"));
-    let rez_bls_path = data_dir.join("rezeptebls.dat");
+    let rez_bls_path = resolve_data_file(data_dir, "rezeptebls.dat");
 
     if is_gesamter_bls && rez_bls_path.exists() {
         let xy_codes: Vec<String> = imported_codes
@@ -2867,7 +2875,7 @@ pub fn import_fta_records(
             let rez_bls_raw = fs::read(&rez_bls_path)
                 .map_err(|e| format!("Failed reading rezeptebls.dat: {e}"))?;
             let rez_bls_text = decode_cp1252(&rez_bls_raw);
-            let rez_path = data_dir.join("rezepte.dat");
+            let rez_path = resolve_data_file(data_dir, "rezepte.dat");
             let mut rez_out = if rez_path.exists() {
                 let _ = fs::copy(&rez_path, rez_path.with_extension("bak"));
                 decode_cp1252(&fs::read(&rez_path).unwrap_or_default())
@@ -2911,7 +2919,7 @@ pub fn import_fta_records(
     }
 
     bls_foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
-    save_bls(&data_dir.join("bls.dat"), units, bls_foods)?;
+    save_bls(&resolve_data_file(data_dir, "bls.dat"), units, bls_foods)?;
     Ok((imported_count, recipes_updated))
 }
 
@@ -2934,10 +2942,12 @@ fn base64_encode(bytes: &[u8]) -> String {
 /// Searches <data_dir>/bilder/*.jpg matching code (TLM_bild__FormCreate) and returns (filename, data_url).
 pub fn find_food_picture_data_url(data_dir: &Path, code: &str) -> Result<Option<(String, String)>, String> {
     let c_up = code.trim().to_uppercase();
-    let bilder = data_dir.join("bilder");
-    if c_up.is_empty() || !bilder.is_dir() {
+    if c_up.is_empty() {
         return Ok(None);
     }
+    let Some(bilder) = resolve_data_dir(data_dir, "bilder") else {
+        return Ok(None);
+    };
     let rd = fs::read_dir(&bilder).map_err(|e| format!("Failed reading bilder folder: {e}"))?;
     let mut matches: Vec<(String, std::path::PathBuf)> = Vec::new();
     for ent in rd.flatten() {
@@ -3209,7 +3219,7 @@ pub fn build_recipe_workspace(
     foods: &[FoodRecord],
     recipes: &HashMap<String, RecipeEntry>,
 ) -> Result<RecipeWorkspaceData, String> {
-    let aus_map = parse_ausbeute(&data_dir.join("ausbeute.dat"))?;
+    let aus_map = parse_ausbeute(&resolve_data_file(data_dir, "ausbeute.dat"))?;
     let mut items = Vec::new();
     // Native TRezepte__FormCreate (0x50a590): '_' recipes first, then 'X'/'Y' recipes in bls.dat order
     for group in ['_', 'X', 'Y'] {
@@ -3386,8 +3396,8 @@ pub fn save_changed_recipe_to_disk(
         return Err(SP_101.to_string());
     }
 
-    let rez_path = data_dir.join("rezepte.dat");
-    let aus_path = data_dir.join("ausbeute.dat");
+    let rez_path = resolve_data_file(data_dir, "rezepte.dat");
+    let aus_path = resolve_data_file(data_dir, "ausbeute.dat");
     let orig_rez_bytes = if rez_path.exists() {
         Some(fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?)
     } else {
@@ -3506,7 +3516,7 @@ pub fn save_changed_recipe_to_disk(
         }
     }
 
-    if let Err(err) = save_bls(&data_dir.join("bls.dat"), units, &next_foods) {
+    if let Err(err) = save_bls(&resolve_data_file(data_dir, "bls.dat"), units, &next_foods) {
         match orig_rez_bytes {
             Some(prev) => {
                 clear_readonly_attr(&rez_path);
@@ -3550,12 +3560,12 @@ pub fn recalculate_all_recipes_to_disk(
     by_code: &HashMap<String, usize>,
     display_indices: &[usize],
 ) -> Result<RecalculateRecipesResult, String> {
-    let rez_path = data_dir.join("rezepte.dat");
+    let rez_path = resolve_data_file(data_dir, "rezepte.dat");
     if !rez_path.exists() {
         return Err("rezepte.dat not found in dataset folder.".to_string());
     }
     let recipes_map = parse_rezepte(&rez_path)?;
-    let aus_map = parse_ausbeute(&data_dir.join("ausbeute.dat"))?;
+    let aus_map = parse_ausbeute(&resolve_data_file(data_dir, "ausbeute.dat"))?;
 
     let mut codes: Vec<String> = recipes_map.keys().cloned().collect();
     codes.sort();
@@ -3612,20 +3622,20 @@ pub fn recalculate_all_recipes_to_disk(
         }
     }
 
-    save_bls(&data_dir.join("bls.dat"), units, &next_foods)?;
+    save_bls(&resolve_data_file(data_dir, "bls.dat"), units, &next_foods)?;
 
     let error_text = if errors.is_empty() {
         String::new()
     } else {
         format!("{}\r\n", errors.join("\r\n"))
     };
-    let rezfehler_path = data_dir.join("rezfehler.txt");
+    let rezfehler_path = resolve_data_file(data_dir, "rezfehler.txt");
     clear_readonly_attr(&rezfehler_path);
     fs::write(&rezfehler_path, encode_cp1252(&error_text))
         .map_err(|e| format!("Failed writing rezfehler.txt: {e}"))?;
 
     let mut vergleich_written = false;
-    let fta_path = data_dir.join("gesamter_bls.fta");
+    let fta_path = resolve_data_file(data_dir, "gesamter_bls.fta");
     if fta_path.exists() {
         if let Ok(fta_foods) = parse_bls(&fta_path, units) {
             let idx_order: Vec<usize> = if display_indices.is_empty() {
@@ -3662,7 +3672,7 @@ pub fn recalculate_all_recipes_to_disk(
                 }
                 vout.push_str("\r\n");
             }
-            let vpath = data_dir.join("vergleich.txt");
+            let vpath = resolve_data_file(data_dir, "vergleich.txt");
             clear_readonly_attr(&vpath);
             fs::write(&vpath, encode_cp1252(&vout))
                 .map_err(|e| format!("Failed writing vergleich.txt: {e}"))?;
@@ -3812,7 +3822,7 @@ pub fn save_record_as_recipe_to_disk(
     let code = generate_native_recipe_code(&truncated, &existing_codes)?;
     let nutrients = compute_direct_recipe_nutrients(&clean_ingredients, by_code, foods, total_grams);
 
-    let rez_path = data_dir.join("rezepte.dat");
+    let rez_path = resolve_data_file(data_dir, "rezepte.dat");
     let orig_rez_bytes = if rez_path.exists() {
         Some(fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?)
     } else {
@@ -3848,7 +3858,7 @@ pub fn save_record_as_recipe_to_disk(
     let mut next_foods = foods.clone();
     next_foods.push(rec_food.clone());
     next_foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
-    if let Err(err) = save_bls(&data_dir.join("bls.dat"), units, &next_foods) {
+    if let Err(err) = save_bls(&resolve_data_file(data_dir, "bls.dat"), units, &next_foods) {
         match orig_rez_bytes {
             Some(prev) => {
                 clear_readonly_attr(&rez_path);
@@ -4288,6 +4298,29 @@ fn find_ci_file(dir: &Path, target: &str) -> Option<PathBuf> {
     None
 }
 
+pub fn resolve_data_file(dir: &Path, target: &str) -> PathBuf {
+    find_ci_file(dir, target).unwrap_or_else(|| dir.join(target))
+}
+
+pub fn resolve_data_dir(dir: &Path, target: &str) -> Option<PathBuf> {
+    let direct = dir.join(target);
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(target))
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
 fn char_slice_range(s: &str, start_ch: usize, max_chars: Option<usize>) -> &str {
     let mut iter = s.char_indices();
     let start_byte = match iter.nth(start_ch) {
@@ -4596,13 +4629,13 @@ pub fn import_previous_version(
         let bls_path = src_bls.expect("checked Some");
         let raw_bls = fs::read(&bls_path).map_err(|e| format!("Failed reading bls.dat: {e}"))?;
         let up_bls = upgrade_bls_bytes(&raw_bls)?;
-        write_dat_with_backup(&dst_dir.join("bls.dat"), &up_bls, "bls.dat")?;
+        write_dat_with_backup(&resolve_data_file(dst_dir, "bls.dat"), &up_bls, "bls.dat")?;
         imported.push("bls.dat".to_string());
 
         if let Some(rez_path) = find_ci_file(src_dir, "rezepte.dat") {
             let raw_rez = fs::read(&rez_path).map_err(|e| format!("Failed reading rezepte.dat: {e}"))?;
             let up_rez = upgrade_rezepte_bytes(&raw_rez);
-            write_dat_with_backup(&dst_dir.join("rezepte.dat"), &up_rez, "rezepte.dat")?;
+            write_dat_with_backup(&resolve_data_file(dst_dir, "rezepte.dat"), &up_rez, "rezepte.dat")?;
             imported.push("rezepte.dat".to_string());
         }
     }
@@ -4650,7 +4683,7 @@ pub fn import_previous_version(
         if let Some(ffq_path) = find_ci_file(src_dir, "foodfreq.dat") {
             let raw_ffq = fs::read(&ffq_path).map_err(|e| format!("Failed reading foodfreq.dat: {e}"))?;
             let up_ffq = upgrade_foodfreq_bytes(&raw_ffq);
-            let dst_ffq = dst_dir.join("foodfreq.dat");
+            let dst_ffq = resolve_data_file(dst_dir, "foodfreq.dat");
             clear_readonly_attr(&dst_ffq);
             fs::write(&dst_ffq, &up_ffq).map_err(|e| format!("Failed writing foodfreq.dat: {e}"))?;
             imported.push("foodfreq.dat".to_string());
@@ -5030,6 +5063,7 @@ fn who2005_wh(who: &[WhoLmsRow], base: usize, h_min: f64, count: usize, h_cm: f6
     lms_z_and_pct_med(l, m, s, wt_kg, true)
 }
 
+#[allow(clippy::type_complexity)]
 const NCHS_WAZ_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (0.0, 6.0, 0.0, [2.4974, 0.4620560000000003, 0.048112500000000225, -0.004588900000000192], [3.26804, 1.0879500000000004, -0.06776569999999982, 0.0022656999999997782], [4.20915, 1.4591000000000005, -0.12421199999999999, 0.005466999999999815]),
     (6.0, 18.0, 6.0, [6.01058, 0.5438, -0.034488500000000144, 0.0009736000000001669], [7.84554, 0.5194499999999987, -0.026984000000000563, 0.0007380000000004235], [9.67299, 0.5589890000000004, -0.025806700000000404, 0.0006444999999999368]),
@@ -5039,6 +5073,7 @@ const NCHS_WAZ_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (156.0, 204.0, 156.0, [31.2284, 0.3487800000000014, 0.003952399999999301, -6.750000000010914e-05], [44.9515, 0.4620320000000054, 0.002666400000002511, -6.300000000199664e-05], [65.8807, 0.6079040000000072, 0.0003054000000020096, -3.780000000356646e-05]),
     (204.0, 216.0, 204.0, [49.6166, 0.2619859999999979, -0.005760600000002114, 3.340000000188562e-05], [66.3061, 0.28261000000001246, -0.0064043999999938706, 6.199999999267902e-05], [91.5854, 0.3760780000000139, -0.005135100000003945, -1.780000000195514e-05]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_WAZ_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (0.0, 6.0, 0.0, [2.30235, 0.5457150000000001, 0.013116099999999964, -0.0022140000000000124], [3.22751, 0.7688169999999998, -0.012413000000000007, -0.0008574999999998815], [3.91945, 1.1542600000000007, -0.06357329999999939, 0.0017657999999995215]),
     (6.0, 18.0, 6.0, [5.57059, 0.46399400000000046, -0.026736299999999602, 0.0007729999999996906], [7.20834, 0.5272559999999995, -0.02784709999999979, 0.0007521999999999807], [8.93781, 0.582091999999999, -0.0317886000000005, 0.0009303000000005687]),
@@ -5048,6 +5083,7 @@ const NCHS_WAZ_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (144.0, 192.0, 144.0, [28.2771, 0.27348500000000264, 0.0015166999999998154, -3.700000000073089e-05], [41.5319, 0.3848079999999925, 9.399999999715192e-05, -3.919999999624224e-05], [62.0215, 0.5357089999999983, -0.002746299999998314, -2.0600000000333314e-05]),
     (192.0, 216.0, 192.0, [40.8042, 0.16317300000000046, -0.003814800000000673, 3.1599999999798456e-05], [55.8876, 0.12310100000000428, -0.005546199999997725, 7.01999999973187e-05], [79.128, 0.12955800000000295, -0.005715199999997367, 6.4899999998147e-05]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_HAZ_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (0.0, 9.0, 0.0, [46.1824, 4.01257, -0.2554489999999987, 0.007899699999999399], [50.4849, 4.38154999999999, -0.3120880000000028, 0.010551400000004207], [54.7862, 4.752199999999999, -0.3688450000000003, 0.01320419999999937]),
     (9.0, 24.0, 9.0, [67.363, 1.3341000000000183, -0.042158299999996984, 0.0010157999999928318], [72.3318, 1.3279700000000005, -0.027198999999995976, 0.0004484999999974093], [77.3055, 1.3216300000000014, -0.012330399999996189, -0.00011370000000236284]),
@@ -5083,21 +5119,25 @@ const NCHS_HAZ_W_HI: &[(f32, f32, f32, [f64; 4])] = &[
     (156.0, 192.0, 156.0, [169.676, 0.36140100000001024, -0.008314100000006874, 6.490000000288394e-05]),
     (192.0, 216.0, 192.0, [174.939, 0.015084999999980179, -0.001305800000011459, 2.6900000013559595e-05]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_WHZ_STAND_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (55.0, 85.0, 55.0, [3.03896, 0.2760980000000002, -0.0022693000000000296, 2.0099999999967366e-05], [4.30208, 0.36466699999999985, -0.006294500000000092, 8.359999999996148e-05], [6.58206, 0.36397000000000085, -0.006098599999999621, 8.84999999996398e-05]),
     (85.0, 108.0, 85.0, [9.82301, 0.19428599999999996, -0.0004577999999995086, 5.379999999988172e-05], [11.8341, 0.21270200000000017, 0.0012290000000003687, 2.019999999980371e-05], [14.4026, 0.23707199999999862, 0.0018686999999992793, 2.690000000082904e-05]),
     (108.0, 137.001, 108.0, [14.7037, 0.25857300000000044, 0.00325289999999967, 1.690000000002338e-05], [17.6216, 0.3012219999999992, 0.0026197000000003356, 0.00012129999999999086], [21.1715, 0.36577199999999915, 0.0037269999999978154, 0.000332200000001374]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_WHZ_STAND_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (55.0, 80.0, 55.0, [2.88221, 0.31175700000000034, -0.003399899999999789, 3.3299999999828835e-05], [4.3126, 0.3714469999999997, -0.006331199999999981, 8.770000000006088e-05], [6.58687, 0.35263699999999876, -0.0034583000000001363, 2.9300000000453963e-05]),
     (80.0, 115.0, 80.0, [9.07104, 0.20414399999999885, -0.0009046000000001442, 4.6500000000430454e-05], [11.0122, 0.21933300000000125, 0.00024660000000054083, 3.1299999999253224e-05], [13.6997, 0.23472599999999932, -0.0012580999999993736, 8.900000000000574e-05]),
     (115.0, 145.001, 115.0, [17.1038, 0.3118930000000007, 0.00398309999999924, -2.7699999999815834e-05], [20.3336, 0.3516850000000004, 0.003534900000001784, 0.0001043999999990793], [24.1885, 0.47361999999999976, 0.008083700000000249, 0.00010329999999984334]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_WHZ_LEN_M: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (49.0, 72.0, 49.0, [2.50836, 0.06817679999999975, 0.012687099999999951, -0.00025939999999994673], [3.14986, 0.14859199999999947, 0.009476799999999841, -0.00020559999999976894], [4.09354, 0.18896300000000021, 0.008739099999999667, -0.0001933999999998992]),
     (72.0, 90.0, 72.0, [7.6316, 0.2400939999999999, -0.005212399999999562, 0.00014999999999979843], [9.07905, 0.2582229999999989, -0.004710199999999887, 0.0001330000000002348], [10.709, 0.2839629999999991, -0.004608700000000354, 0.00011320000000036856]),
     (90.0, 103.001, 90.0, [11.1393, 0.1982519999999992, 0.002887899999999277, -2.0699999999429508e-05], [12.9763, 0.21788500000000077, 0.0024692000000001713, 0.00010439999999967142], [14.9874, 0.22809299999999913, 0.001504800000001083, 0.0001334999999998606]),
 ];
+#[allow(clippy::type_complexity)]
 const NCHS_WHZ_LEN_W: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])] = &[
     (49.0, 72.0, 49.0, [2.60988, 0.06300369999999951, 0.011543099999999917, -0.00023159999999985045], [3.29545, 0.10365099999999994, 0.01196369999999991, -0.0002557999999999172], [3.93902, 0.20192600000000058, 0.0074638000000004645, -0.00017820000000042432]),
     (72.0, 90.0, 72.0, [7.3479, 0.22650299999999968, -0.004434500000000341, 0.0001374000000002873], [8.89598, 0.2480360000000005, -0.005686100000000138, 0.00018129999999979182], [10.3641, 0.26253000000000054, -0.0048288000000002995, 0.0001548000000000845]),
@@ -5126,6 +5166,7 @@ fn eval_nchs_z(lo: f64, med: f64, hi: f64, val: f64) -> Option<(f32, f32)> {
     Some((z as f32, ((val / med) * 100.0) as f32))
 }
 
+#[allow(clippy::type_complexity)]
 fn eval_nchs3(pieces: &[(f32, f32, f32, [f64; 4], [f64; 4], [f64; 4])], x: f32, val: f64) -> Option<(f32, f32)> {
     let p = pieces.iter().rfind(|p| x >= p.0 && x < p.1)?;
     let dx = (x - p.2) as f64;
@@ -5147,7 +5188,7 @@ pub fn compute_anthro_metrics(lms: &[LmsRow], sex: &str, age_days: f32, weight_k
     compute_anthro_metrics_with_opts(lms, None, sex, age_days, weight_kg, height_cm, false, None, false)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::manual_range_contains)]
 pub fn compute_anthro_metrics_with_opts(
     lms: &[LmsRow],
     who2005: Option<&[WhoLmsRow]>,
@@ -7804,6 +7845,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::excessive_precision)]
     fn x87_totals_accumulation_and_diet_footer_244e3_roundtrip() {
         // 1. Synthetic x87 FADD check: accumulating in f64 before FSTP f32 preserves exact LSB parity
         let f1 = make_test_food("T100001", "ItemA", &[(0, 418.4001)]);
@@ -7898,5 +7940,40 @@ mod tests {
         assert_eq!(lines[2], "\t\t");
         assert_eq!(lines[3], "\t\tLUNCH");
         assert_eq!(lines.len(), 8); // 5 interior lines (heading, food, blank, heading, food) + 3 default footer lines; trailing autosum stripped
+    }
+
+    #[test]
+    fn validate_fta_filename_and_case_insensitive_resolvers() {
+        assert!(validate_fta_filename("extra.fta").is_ok());
+        assert!(validate_fta_filename("GESAMTER_BLS.FTA").is_ok());
+        assert!(validate_fta_filename("").is_err());
+        assert!(validate_fta_filename("bls.dat").is_err());
+        assert!(validate_fta_filename("../x.fta").is_err());
+        assert!(validate_fta_filename("sub/x.fta").is_err());
+        assert!(validate_fta_filename("sub\\x.fta").is_err());
+
+        let base = std::env::temp_dir().join(format!("ns_m1_ci_resolver_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("BILDER")).unwrap();
+        fs::write(base.join("BLS.DAT"), b"test").unwrap();
+
+        let resolved_file = resolve_data_file(&base, "bls.dat");
+        assert!(resolved_file.is_file());
+        assert_eq!(fs::read(&resolved_file).unwrap(), b"test");
+        assert!(resolved_file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("BLS.DAT")));
+        assert_eq!(resolve_data_file(&base, "missing.dat"), base.join("missing.dat"));
+
+        let resolved_dir = resolve_data_dir(&base, "bilder").expect("bilder dir resolved");
+        assert!(resolved_dir.is_dir());
+        assert!(resolved_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("BILDER")));
+        assert_eq!(resolve_data_dir(&base, "missing_dir"), None);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

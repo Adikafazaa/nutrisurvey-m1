@@ -18,11 +18,11 @@ use crate::core::{
     parse_sprache, parse_sprache_extras, parse_sprache_main_groups, parse_winebis_defaults,
     prune_rezepte_against_foods,
     read_lm_info_entry, recalculate_all_recipes_to_disk, reset_rcd_from_org, reset_sprache_from_org,
-    resolve_deckung_path, rows_to_diet_items,
+    resolve_data_file, resolve_deckung_path, rows_to_diet_items,
     sanitize_display_indices, save_anthro_children, save_bls, save_changed_recipe_to_disk,
     save_deckung, save_rcd_file, save_record_as_recipe_to_disk, save_sprache_full,
     search_foods_advanced, search_foods_nutrients_native, simulate_weight_curve, unroll_recipe_items,
-    validate_external_url, write_lm_info_entry, AnthroChild,
+    validate_external_url, validate_fta_filename, write_lm_info_entry, AnthroChild,
     AnthroCurvePoint, AnthroResult, DietItem, EnergyInput, EnergyOutput, FfqPrintLine,
     FoodGroupDistRow, FoodGroupDistributionReport, FoodGroupTree, FoodRecord, FoodSearchHit, FtaLoadItem,
     GridRow, GridRowKind, ImportPrevOpts, InterviewNode, LmsRow, MacroPct, NativeNutrientSearchRow, NutrientCriterion, NutrientMeta,
@@ -33,8 +33,9 @@ use crate::core::{
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 struct AppState {
     data_dir: Option<PathBuf>,
@@ -184,29 +185,31 @@ fn collect_picture_codes(foods: &[FoodRecord]) -> Vec<String> {
 #[tauri::command]
 fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedDatasetInfo, String> {
     let path = PathBuf::from(&dir);
-    let (meta, units) = parse_sprache(&path.join("sprache.dat"))?;
-    let (headings, occupations, sports) = parse_sprache_extras(&path.join("sprache.dat")).unwrap_or_default();
+    let sprache_path = resolve_data_file(&path, "sprache.dat");
+    let gruppen_path = resolve_data_file(&path, "gruppen.dat");
+    let (meta, units) = parse_sprache(&sprache_path)?;
+    let (headings, occupations, sports) = parse_sprache_extras(&sprache_path).unwrap_or_default();
     let occupation_count = occupations.len();
     let mut activities = occupations;
     activities.extend(sports);
-    let foods = parse_bls(&path.join("bls.dat"), &units)?;
+    let foods = parse_bls(&resolve_data_file(&path, "bls.dat"), &units)?;
     let by_code: HashMap<String, usize> = foods
         .iter()
         .enumerate()
         .map(|(i, f)| (f.code.clone(), i))
         .collect();
-    let main_groups = parse_sprache_main_groups(&path.join("sprache.dat")).unwrap_or_default();
+    let main_groups = parse_sprache_main_groups(&sprache_path).unwrap_or_default();
     let groups = if !main_groups.is_empty() {
         main_groups
     } else {
-        parse_gruppen(&path.join("gruppen.dat")).unwrap_or_default()
+        parse_gruppen(&gruppen_path).unwrap_or_default()
     };
-    let gruppen_tree = parse_gruppen_tree(&path.join("gruppen.dat")).unwrap_or_default();
+    let gruppen_tree = parse_gruppen_tree(&gruppen_path).unwrap_or_default();
     let deckung = parse_deckung(&resolve_deckung_path(&path)).unwrap_or_default();
-    let recipes = parse_rezepte(&path.join("rezepte.dat")).unwrap_or_default();
-    let retention = parse_retention_schemes(&path.join("Naehrstoff_Erhaltung.dat")).unwrap_or_default();
-    let lms = parse_ant_new(&path.join("ant_new.dat")).unwrap_or_default();
-    let who2005 = parse_anthro_who2005(&path.join("anthro_who2005.dat")).unwrap_or_default();
+    let recipes = parse_rezepte(&resolve_data_file(&path, "rezepte.dat")).unwrap_or_default();
+    let retention = parse_retention_schemes(&resolve_data_file(&path, "Naehrstoff_Erhaltung.dat")).unwrap_or_default();
+    let lms = parse_ant_new(&resolve_data_file(&path, "ant_new.dat")).unwrap_or_default();
+    let who2005 = parse_anthro_who2005(&resolve_data_file(&path, "anthro_who2005.dat")).unwrap_or_default();
     let nutrient_stats = compute_nutrient_stats(&foods);
     let mut unit_pairs: Vec<(u8, String)> = units.iter().map(|(&k, v)| (k, v.clone())).collect();
     unit_pairs.sort_by_key(|x| x.0);
@@ -242,7 +245,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
         })
         .collect();
 
-    let wb_defaults = fs::read(path.join("winebis.ini"))
+    let wb_defaults = fs::read(resolve_data_file(&path, "winebis.ini"))
         .map(|wb| parse_winebis_defaults(&wb))
         .unwrap_or_default();
     let default_rec_file = wb_defaults
@@ -723,7 +726,7 @@ fn get_deficit_foods(
     let has_deckung = st
         .data_dir
         .as_ref()
-        .is_some_and(|d| d.join("DECKUNG.DAT").exists() || d.join("deckung.dat").exists())
+        .is_some_and(|d| resolve_deckung_path(d).is_file())
         || custom_deficit_map
             .as_ref()
             .is_some_and(|m| m.values().any(|v| !v.is_empty()));
@@ -931,7 +934,7 @@ fn get_all_foods_cmd(state: State<Mutex<AppState>>) -> Result<Vec<FoodRecord>, S
 fn save_bls_foods_cmd(foods: Vec<FoodRecord>, state: State<Mutex<AppState>>) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    save_bls(&dir.join("bls.dat"), &st.units, &foods)?;
+    save_bls(&resolve_data_file(&dir, "bls.dat"), &st.units, &foods)?;
     st.by_code = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
     st.foods = foods;
     Ok(())
@@ -1001,7 +1004,7 @@ fn save_food_portions_cmd(
     }
     let mut next_foods = st.foods.clone();
     let updated = apply_food_portion_updates(&mut next_foods, &st.by_code, &updates);
-    save_bls(&dir.join("bls.dat"), &st.units, &next_foods)?;
+    save_bls(&resolve_data_file(&dir, "bls.dat"), &st.units, &next_foods)?;
     st.foods = next_foods;
     Ok(updated)
 }
@@ -1011,8 +1014,8 @@ fn save_modified_foods_cmd(mut foods: Vec<FoodRecord>, state: State<Mutex<AppSta
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     foods.sort_by(|a, b| a.code.as_bytes().cmp(b.code.as_bytes()));
-    save_bls(&dir.join("bls.dat"), &st.units, &foods)?;
-    let rez_path = dir.join("rezepte.dat");
+    save_bls(&resolve_data_file(&dir, "bls.dat"), &st.units, &foods)?;
+    let rez_path = resolve_data_file(&dir, "rezepte.dat");
     if prune_rezepte_against_foods(&rez_path, &foods)? {
         st.recipes = parse_rezepte(&rez_path).unwrap_or_default();
     }
@@ -1025,21 +1028,21 @@ fn save_modified_foods_cmd(mut foods: Vec<FoodRecord>, state: State<Mutex<AppSta
 fn read_lm_info_cmd(code: String, state: State<Mutex<AppState>>) -> Result<String, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    read_lm_info_entry(&dir.join("lm_info.dat"), &code)
+    read_lm_info_entry(&resolve_data_file(&dir, "lm_info.dat"), &code)
 }
 
 #[tauri::command]
 fn write_lm_info_cmd(code: String, name: String, text: String, state: State<Mutex<AppState>>) -> Result<(), String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    write_lm_info_entry(&dir.join("lm_info.dat"), &code, &name, &text)
+    write_lm_info_entry(&resolve_data_file(&dir, "lm_info.dat"), &code, &name, &text)
 }
 
 #[tauri::command]
 fn is_food_used_in_recipes_cmd(code: String, state: State<Mutex<AppState>>) -> Result<bool, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    is_food_code_used_in_rezepte(&dir.join("rezepte.dat"), &code)
+    is_food_code_used_in_rezepte(&resolve_data_file(&dir, "rezepte.dat"), &code)
 }
 
 #[tauri::command]
@@ -1053,8 +1056,8 @@ fn find_food_picture_cmd(code: String, state: State<Mutex<AppState>>) -> Result<
 fn export_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> Result<String, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let target = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dir.join("lebensmittel.txt"));
-    export_foods_txt(&target, &st.foods, &st.meta, &st.units, Some(&dir.join("sprache.dat")))?;
+    let target = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| resolve_data_file(&dir, "lebensmittel.txt"));
+    export_foods_txt(&target, &st.foods, &st.meta, &st.units, Some(&resolve_data_file(&dir, "sprache.dat")))?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -1062,10 +1065,10 @@ fn export_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> 
 fn import_foods_txt_cmd(path: Option<String>, state: State<Mutex<AppState>>) -> Result<usize, String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let src = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| dir.join("lebensmittel.txt"));
+    let src = path.filter(|s| !s.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| resolve_data_file(&dir, "lebensmittel.txt"));
     let imported = import_foods_txt(&src, &st.units, Some(&st.meta))?;
     let count = imported.len();
-    save_bls(&dir.join("bls.dat"), &st.units, &imported)?;
+    save_bls(&resolve_data_file(&dir, "bls.dat"), &st.units, &imported)?;
     st.by_code = imported.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
     st.foods = imported;
     Ok(count)
@@ -1092,17 +1095,19 @@ fn list_fta_files_cmd(state: State<Mutex<AppState>>) -> Result<Vec<String>, Stri
 
 #[tauri::command]
 fn load_fta_foods_cmd(file_name: String, state: State<Mutex<AppState>>) -> Result<Vec<FoodRecord>, String> {
+    validate_fta_filename(&file_name)?;
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let path = dir.join(&file_name);
+    let path = resolve_data_file(&dir, &file_name);
     parse_bls(&path, &st.units).or_else(|_| import_foods_txt(&path, &st.units, None))
 }
 
 #[tauri::command]
 fn load_fta_with_flags_cmd(file_name: String, state: State<Mutex<AppState>>) -> Result<Vec<FtaLoadItem>, String> {
+    validate_fta_filename(&file_name)?;
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let path = dir.join(&file_name);
+    let path = resolve_data_file(&dir, &file_name);
     load_fta_items_with_flags(&dir, &path, &st.units, &st.foods)
 }
 
@@ -1112,13 +1117,14 @@ fn import_fta_foods_cmd(
     marked_indices: Vec<usize>,
     state: State<Mutex<AppState>>,
 ) -> Result<usize, String> {
+    validate_fta_filename(&file_name)?;
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let path = dir.join(&file_name);
+    let path = resolve_data_file(&dir, &file_name);
     let units = st.units.clone();
     let (count, recipes_updated) = import_fta_records(&dir, &path, &units, &mut st.foods, &marked_indices)?;
     if recipes_updated {
-        st.recipes = parse_rezepte(&dir.join("rezepte.dat")).unwrap_or_default();
+        st.recipes = parse_rezepte(&resolve_data_file(&dir, "rezepte.dat")).unwrap_or_default();
     }
     st.by_code = st.foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
     Ok(count)
@@ -1247,10 +1253,11 @@ fn save_descriptions_cmd(
 ) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    save_sprache_full(&dir.join("sprache.dat"), &meta, &headings, &occupations, &sports)?;
+    let spr_path = resolve_data_file(&dir, "sprache.dat");
+    save_sprache_full(&spr_path, &meta, &headings, &occupations, &sports)?;
     save_deckung(&resolve_deckung_path(&dir), &deckung)?;
-    let (re_meta, _) = parse_sprache(&dir.join("sprache.dat"))?;
-    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&dir.join("sprache.dat"))?;
+    let (re_meta, _) = parse_sprache(&spr_path)?;
+    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&spr_path)?;
     let occ_count = re_occ.len();
     let mut merged = re_occ;
     merged.extend(re_spr);
@@ -1268,8 +1275,9 @@ fn reset_sprache_cmd(state: State<Mutex<AppState>>) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
     reset_sprache_from_org(&dir)?;
-    let (re_meta, re_units) = parse_sprache(&dir.join("sprache.dat"))?;
-    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&dir.join("sprache.dat"))?;
+    let spr_path = resolve_data_file(&dir, "sprache.dat");
+    let (re_meta, re_units) = parse_sprache(&spr_path)?;
+    let (re_headings, re_occ, re_spr) = parse_sprache_extras(&spr_path)?;
     let occ_count = re_occ.len();
     let mut merged = re_occ;
     merged.extend(re_spr);
@@ -1528,6 +1536,7 @@ fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<A
     let mut raw_out: Vec<(String, String, String, f32)> = Vec::new();
     let mut idx_by_code: HashMap<String, usize> = HashMap::new();
     // Native TEinkauf clamps Factor to [0, 10000] (falling back to 1.0) and unrolls recipes _/X/Y
+    #[allow(clippy::manual_range_contains)]
     let mul = if factor.is_finite() && factor >= 0.0 && factor <= 10000.0 { factor } else { 1.0 };
     for p in &paths {
         let raw_items = parse_diet_epl(&PathBuf::from(p), &st.by_code, &st.foods)?;
@@ -1575,8 +1584,9 @@ fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<A
 fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    let (rows, footer_lines) = parse_diet_epl_grid_opts(&dir.join("foodfreq.dat"), &st.by_code, &st.foods, true)?;
-    let print_lines = parse_foodfreq_print_lines(&dir.join("foodfreq.dat"), &st.by_code, &st.foods)?;
+    let ffq_path = resolve_data_file(&dir, "foodfreq.dat");
+    let (rows, footer_lines) = parse_diet_epl_grid_opts(&ffq_path, &st.by_code, &st.foods, true)?;
+    let print_lines = parse_foodfreq_print_lines(&ffq_path, &st.by_code, &st.foods)?;
     Ok(LoadedGridPlan {
         rows,
         footer_lines,
@@ -1589,7 +1599,7 @@ fn load_foodfreq_cmd(state: State<Mutex<AppState>>) -> Result<LoadedGridPlan, St
 fn load_interview_cmd(state: State<Mutex<AppState>>) -> Result<Vec<InterviewNode>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    parse_interview(&dir.join("intervie.dat"), &st.by_code, &st.foods)
+    parse_interview(&resolve_data_file(&dir, "intervie.dat"), &st.by_code, &st.foods)
 }
 
 #[tauri::command]
@@ -1635,14 +1645,14 @@ fn import_previous_version_cmd(
 fn load_anthro_children_cmd(state: State<Mutex<AppState>>) -> Result<Vec<AnthroChild>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    parse_anthro_children(&dir.join("anthro_data.dat"))
+    parse_anthro_children(&resolve_data_file(&dir, "anthro_data.dat"))
 }
 
 #[tauri::command]
 fn save_anthro_children_cmd(children: Vec<AnthroChild>, state: State<Mutex<AppState>>) -> Result<(), String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
-    save_anthro_children(&dir.join("anthro_data.dat"), &children)
+    save_anthro_children(&resolve_data_file(&dir, "anthro_data.dat"), &children)
 }
 
 #[tauri::command]
@@ -1801,9 +1811,18 @@ fn clear_autosave_snapshots_cmd(app: tauri::AppHandle) -> Result<usize, String> 
     autosave::clear_snapshots_in_dir(&dir)
 }
 
+struct ExitGuard(AtomicBool);
+
+#[tauri::command]
+fn confirm_app_exit_cmd(app: tauri::AppHandle, guard: State<ExitGuard>) {
+    guard.0.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(ExitGuard(AtomicBool::new(false)))
         .manage(Mutex::new(AppState {
             data_dir: None,
             meta: Vec::new(),
@@ -1883,10 +1902,26 @@ fn main() {
             list_autosave_snapshots_cmd,
             load_autosave_snapshot_cmd,
             delete_autosave_snapshot_cmd,
-            clear_autosave_snapshots_cmd
+            clear_autosave_snapshots_cmd,
+            confirm_app_exit_cmd
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            let allowed = app_handle
+                .try_state::<ExitGuard>()
+                .map(|g| g.0.load(Ordering::SeqCst))
+                .unwrap_or(true);
+            if code.is_none() && !allowed {
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    api.prevent_exit();
+                    let _ = win.emit("app-exit-requested", ());
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]

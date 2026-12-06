@@ -1672,7 +1672,7 @@ export function openFoodSearchModal() {
         groups.forEach(([pfx, nm]) => {
           const div = document.createElement("div");
           div.className = `cn-item${selectedGroups.has(pfx) ? " selected" : ""}`;
-          div.innerHTML = `<span>(${pfx}) ${esc(nm)}</span>`;
+          div.innerHTML = `<span>(${esc(pfx)}) ${esc(nm)}</span>`;
           div.onclick = () => {
             if (selectedGroups.has(pfx)) selectedGroups.delete(pfx);
             else selectedGroups.add(pfx);
@@ -4516,5 +4516,10 @@ export function openHelpModal(mode = "contents", initialTopic = 0) {
 }
 
 export function esc(s) {
-  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
