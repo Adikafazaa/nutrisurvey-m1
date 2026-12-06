@@ -605,6 +605,7 @@ fn write_cp1252_and_open(
     default_name: &str,
     default_ext: &str,
     content: &str,
+    open_file: bool,
     state: &State<Mutex<AppState>>,
 ) -> Result<String, String> {
     let base_dir = {
@@ -627,28 +628,30 @@ fn write_cp1252_and_open(
         fs::write(&target, &bytes).map_err(|e| format!("Failed saving output: {e}"))?;
     }
     let out_str = target.to_string_lossy().to_string();
-    #[cfg(target_os = "windows")]
-    {
-        let mut launched = false;
-        if default_ext == "txt" {
-            if let Some(exe) = find_spreadsheet_exe() {
-                launched = std::process::Command::new(exe)
-                    .arg(&out_str)
-                    .spawn()
-                    .is_ok();
+    if open_file {
+        #[cfg(target_os = "windows")]
+        {
+            let mut launched = false;
+            if default_ext == "txt" {
+                if let Some(exe) = find_spreadsheet_exe() {
+                    launched = std::process::Command::new(exe)
+                        .arg(&out_str)
+                        .spawn()
+                        .is_ok();
+                }
+            }
+            if !launched {
+                let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
             }
         }
-        if !launched {
-            let _ = std::process::Command::new("explorer").arg(&out_str).spawn();
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(&out_str).spawn();
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(&out_str).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&out_str).spawn();
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&out_str).spawn();
+        }
     }
     Ok(out_str)
 }
@@ -659,16 +662,17 @@ fn write_and_open_rtf(
     content: String,
     state: State<Mutex<AppState>>,
 ) -> Result<String, String> {
-    write_cp1252_and_open(path, "noname.rtf", "rtf", &content, &state)
+    write_cp1252_and_open(path, "noname.rtf", "rtf", &content, true, &state)
 }
 
 #[tauri::command]
 fn write_and_open_tsv(
     path: Option<String>,
     content: String,
+    open_file: Option<bool>,
     state: State<Mutex<AppState>>,
 ) -> Result<String, String> {
-    write_cp1252_and_open(path, "excel.txt", "txt", &content, &state)
+    write_cp1252_and_open(path, "excel.txt", "txt", &content, open_file.unwrap_or(true), &state)
 }
 
 #[tauri::command]
@@ -1245,6 +1249,7 @@ struct MultiRecordItem {
 struct MultiAnalysisRecord {
     file_name: String,
     days: u32,
+    energy_consumption: Option<f32>,
     rows: Vec<NutrientSummaryRow>,
     macro_pct: MacroPct,
     missing_pcts: Vec<f32>,
@@ -1303,10 +1308,11 @@ fn run_multi_analysis_cmd(
         let prof = parse_epl_rec_and_profile(&footers);
         let eff_rg_idx = prof.rec_group_index.unwrap_or(rec_group_index);
         let rec_group = rec_list.and_then(|v| v.get(eff_rg_idx).or_else(|| v.get(rec_group_index)));
-        let (target_energy_kcal, profile) = if let Some(ref ei) = prof.energy_input {
+        let (target_energy_kcal, energy_consumption, profile) = if let Some(ref ei) = prof.energy_input {
             let eo = compute_energy_requirement(ei);
             // Native FUN_0048d6ec('B') uses Sum (kJ) of the record's actual profile, not BMI ideal weight.
             let tk = (eo.total_kj > 0.0).then_some(eo.total_kj / KCAL_FACTOR);
+            let ec = (eo.total_kj > 0.0).then_some(if kcal { eo.total_kj / KCAL_FACTOR } else { eo.total_kj });
             let pmeta = MultiRecordProfile {
                 name: prof.name.clone(),
                 age: ei.age,
@@ -1317,9 +1323,9 @@ fn run_multi_analysis_cmd(
                 activity_kj: eo.activity_kj,
                 total_kj: eo.total_kj,
             };
-            (tk, Some(pmeta))
+            (tk, ec, Some(pmeta))
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         let raw_diet = rows_to_diet_items(&grid_rows);
@@ -1403,6 +1409,7 @@ fn run_multi_analysis_cmd(
         out.push(MultiAnalysisRecord {
             file_name,
             days,
+            energy_consumption,
             rows: plan.rows,
             macro_pct: plan.macro_pct,
             missing_pcts,
@@ -1417,10 +1424,39 @@ fn run_multi_analysis_cmd(
     Ok(out)
 }
 
+fn native_quicksort_shopping(arr: &mut [(String, String, String, f32)], l: isize, r: isize) {
+    if l >= r {
+        return;
+    }
+    let pivot = arr[((l + r) / 2) as usize].3;
+    let mut i = l;
+    let mut j = r;
+    while i <= j {
+        while arr[i as usize].3 < pivot {
+            i += 1;
+        }
+        while pivot < arr[j as usize].3 {
+            j -= 1;
+        }
+        if i <= j {
+            arr.swap(i as usize, j as usize);
+            i += 1;
+            j -= 1;
+        }
+    }
+    if l < j {
+        native_quicksort_shopping(arr, l, j);
+    }
+    if i < r {
+        native_quicksort_shopping(arr, i, r);
+    }
+}
+
 #[tauri::command]
 fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<AppState>>) -> Result<Vec<DietItem>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
-    let mut sums: HashMap<String, (String, f32)> = HashMap::new();
+    let mut raw_out: Vec<(String, String, String, f32)> = Vec::new();
+    let mut idx_by_code: HashMap<String, usize> = HashMap::new();
     // Native TEinkauf clamps Factor to [0, 10000] (falling back to 1.0) and unrolls recipes _/X/Y
     let mul = if factor.is_finite() && factor >= 0.0 && factor <= 10000.0 { factor } else { 1.0 };
     for p in &paths {
@@ -1434,26 +1470,30 @@ fn build_shopping_list_cmd(paths: Vec<String>, factor: f32, state: State<Mutex<A
             let Some(&idx) = st.by_code.get(&it.code) else {
                 continue;
             };
-            let entry_name = st.foods[idx].name.clone();
-            let e = sums.entry(it.code).or_insert_with(|| (entry_name, 0.0));
-            // Q1=A: Accumulate raw f32 grams first; multiply by factor once at output
-            e.1 += it.grams;
+            let g = if it.grams.is_finite() { it.grams } else { 0.0 };
+            if let Some(&pos) = idx_by_code.get(&it.code) {
+                // Q1=A: Accumulate raw f32 grams first; multiply by factor once at output
+                raw_out[pos].3 += g;
+            } else {
+                let meal = it.code.chars().take(1).collect::<String>().to_ascii_uppercase();
+                let entry_name = st.foods[idx].name.clone();
+                idx_by_code.insert(it.code.clone(), raw_out.len());
+                raw_out.push((meal, it.code, entry_name, g));
+            }
         }
     }
-    let mut raw_out: Vec<(String, String, String, f32)> = sums
-        .into_iter()
-        .map(|(code, (name, raw_grams))| {
-            let meal = code.chars().take(1).collect::<String>().to_ascii_uppercase();
-            (meal, code, name, raw_grams)
-        })
-        .collect();
-    // Q1=A: Native FUN_0048c744 sorts ascending by raw f32 grams then outputs downto 1 (grams descending)
-    raw_out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.3.total_cmp(&a.3)).then_with(|| a.1.cmp(&b.1)));
+    // Q1=A: Native FUN_0048c744 runs Hoare quicksort ascending by raw f32 grams then outputs downto 1 per food group
+    if raw_out.len() > 1 {
+        let hi = (raw_out.len() - 1) as isize;
+        native_quicksort_shopping(&mut raw_out, 0, hi);
+    }
+    raw_out.reverse();
+    raw_out.sort_by(|a, b| a.0.cmp(&b.0));
     let out: Vec<DietItem> = raw_out
         .into_iter()
         .map(|(meal, code, name, raw_grams)| DietItem {
             meal,
-            grams: ((raw_grams as f64) * (mul as f64)).round_ties_even() as f32,
+            grams: ((raw_grams as f64) * (mul as f64)).round() as f32,
             code,
             name,
         })

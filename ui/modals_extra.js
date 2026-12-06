@@ -1,10 +1,11 @@
-import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, formatNative, parseNativeFloat, deleteEmptyLines } from "./state.js";
+import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, roundHalfAway, formatNative, parseNativeFloat, deleteEmptyLines } from "./state.js";
 import {
   showModal,
   closeModal,
   openMessageModal,
   openInputBoxModal,
   openFoodSelectModal,
+  openFoodPictureModal,
   openPortionsModal,
   openHelpModal,
   esc,
@@ -140,11 +141,13 @@ export function openMultiAnalysisModal() {
         }
         closeModal();
 
-        const firstRows = res[0]?.rows || [];
-        const nCount = Math.max(1, res.length);
+        const sortedRes = [...res].sort((a, b) =>
+          String(a.fileName || "").localeCompare(String(b.fileName || ""), "en", { sensitivity: "base" }));
+        const firstRows = sortedRes[0]?.rows || [];
+        const nCount = Math.max(1, sortedRes.length);
         const avgRows = firstRows.map((r, j) => {
-          const avgAmt = res.reduce((acc, rec) => acc + (rec.rows[j]?.amount || 0), 0) / nCount;
-          const validRecs = res.map((rec) => rec.rows[j]?.recommended).filter((x) => x != null && x > 0);
+          const avgAmt = sortedRes.reduce((acc, rec) => acc + (rec.rows[j]?.amount || 0), 0) / nCount;
+          const validRecs = sortedRes.map((rec) => rec.rows[j]?.recommended).filter((x) => x != null && x > 0);
           const avgRec = validRecs.length ? validRecs.reduce((a, b) => a + b, 0) / validRecs.length : r.recommended;
           return {
             ...r,
@@ -156,63 +159,94 @@ export function openMultiAnalysisModal() {
         const avgMacro = macroPctFromAmounts(
           avgRows,
           avgRows.map((r) => r.amount),
-          res.map((rec) => ({ macroPct: rec.macroPct, weight: Math.max(0, rec.rows?.find((x) => x.index === 0)?.amount || 0) })),
+          sortedRes.map((rec) => ({ macroPct: rec.macroPct, weight: Math.max(0, rec.rows?.find((x) => x.index === 0)?.amount || 0) })),
         );
 
         if (outMode === "diagram") {
-          openMultiDiagramModal(res, avgRows, avgMacro);
+          openMultiDiagramModal(sortedRes, avgRows, avgMacro);
           return;
         }
 
-        const macroCols = (amounts, mp) => firstRows.flatMap((r, j) => {
-          const v = formatNative(amounts[j] || 0, 1);
-          if (!MA_MACRO_INDICES.has(r.index)) return [v];
+        const fmtUnit = (u) => {
+          const s = String(u || "");
+          return s.length === 1 ? ` ${s}` : s;
+        };
+        const fmtExcelNum = (v, dec = 2, preserveNegZero = false) => {
+          const raw = Number(v);
+          const f = Math.fround(Number.isFinite(raw) ? raw : 0);
+          const s = formatNative(f, dec).replace(".", ",");
+          if (preserveNegZero && f < 0 && !s.startsWith("-")) return `-${s}`;
+          return s;
+        };
+        const macroColsExcel = (amounts, mp, dec = 2, padW = 0) => {
+          const macroSum = (mp?.protein || 0) + (mp?.fat || 0) + (mp?.carb || 0) + (mp?.alcohol || 0);
           const pctMap = { 2: mp?.protein || 0, 3: mp?.fat || 0, 4: mp?.carb || 0, 8: mp?.alcohol || 0 };
-          return [v, String(roundHalfEven(pctMap[r.index]))];
-        });
-        const nutMacroHdr = firstRows.flatMap((r) => (MA_MACRO_INDICES.has(r.index) ? [`${r.name} (${r.unit})`, "%"] : [`${r.name} (${r.unit})`]));
+          return firstRows.flatMap((r, j) => {
+            const rawVal = amounts[j] ?? 0;
+            const s = fmtExcelNum(rawVal, dec, dec === 2);
+            const v = padW > 0 ? s.padStart(padW, " ") : s;
+            if (!MA_MACRO_INDICES.has(r.index)) return [v];
+            if (macroSum <= 0.0001) return [v, ""];
+            return [v, String(roundHalfAway(pctMap[r.index]))];
+          });
+        };
+        const nutMacroHdr = firstRows.flatMap((r) =>
+          MA_MACRO_INDICES.has(r.index) ? [`${r.name} (${fmtUnit(r.unit)})`, "%"] : [`${r.name} (${fmtUnit(r.unit)})`]);
 
         if (outMode === "excel") {
-          // Native TManalys 4-part Excel TSV (result.txt + meals.txt + lm.txt + group.txt) -> excel.txt
-          const tsv = [
+          // Native TManalys 4 separate Excel TSV files: result.txt (opened), meals.txt, lm.txt, group.txt
+          const resultTsv = [
             "Tabulated evaluation of several food records",
-            ["Plan", "days", ...nutMacroHdr, "Name", "Age", "Height (cm)", "Weight (kg)", "Sex", "Basal (kJ)", "Additional (kJ)", "Sum (kJ)"].join("\t"),
+            ["Plan", "", "days", "Energy consumption", ...nutMacroHdr, "Name", "Age", "Height (cm)", "Weight (kg)", "Sex", "Basal (kJ)", "Additional (kJ)", "Sum (kJ)"].join("\t"),
           ];
-          for (const rec of res) {
+          for (const rec of sortedRes) {
+            const eCons = rec.energyConsumption ?? (rec.profile?.totalKj > 0 ? (state.kcal ? rec.profile.totalKj / 4.184 : rec.profile.totalKj) : null);
+            const eConsStr = eCons != null ? fmtExcelNum(eCons, 2, false) : "";
             const p = rec.profile;
             const pCols = p
-              ? [p.name, String(p.age), String(p.heightCm), String(p.weightKg), p.sex, formatNative(p.bmrKj, 0), formatNative(p.activityKj, 0), formatNative(p.totalKj, 0)]
+              ? [p.name, String(p.age), String(p.heightCm), String(p.weightKg), p.sex, formatNative(p.bmrKj, 0).padStart(6, " "), formatNative(p.activityKj, 0).padStart(6, " "), formatNative(p.totalKj, 0).padStart(6, " ")]
               : ["", "", "", "", "", "", "", ""];
-            tsv.push([rec.fileName, String(rec.days), ...macroCols(rec.rows.map((nr) => nr.amount), rec.macroPct), ...pCols].join("\t"));
+            resultTsv.push([rec.fileName, "", String(rec.days), eConsStr, ...macroColsExcel(rec.rows.map((nr) => nr.amount), rec.macroPct, 2, 0), ...pCols, ""].join("\t"));
             if (incMissing) {
-              const mCols = firstRows.flatMap((r, j) => (MA_MACRO_INDICES.has(r.index) ? [formatNative(rec.missingPcts?.[j] || 0, 1), ""] : [formatNative(rec.missingPcts?.[j] || 0, 1)]));
-              tsv.push([`${rec.fileName} (% not calculated)`, String(rec.days), ...mCols, "", "", "", "", "", "", "", ""].join("\t"));
+              const mCols = firstRows.flatMap((r, j) => {
+                const mStr = String(roundHalfAway(rec.missingPcts?.[j] || 0)).padStart(4, " ");
+                return MA_MACRO_INDICES.has(r.index) ? [mStr, ""] : [mStr];
+              });
+              resultTsv.push(["% not calculated", "", "", "", ...mCols, ""].join("\t"));
             }
           }
-          if (res.length > 1) {
-            tsv.push(["Mean", "-", ...macroCols(avgRows.map((nr) => nr.amount), avgMacro), "", "", "", "", "", "", "", ""].join("\t"));
-          }
+          await openGeneratedTsvPublic(resultTsv.join("\r\n"), "result.txt", true);
+
           if (incMealEval) {
-            tsv.push("", "Meal evaluation", ["Plan", "Meal", ...nutMacroHdr].join("\t"));
-            for (const rec of res) {
+            const mealTsv = ["Meal evaluation"];
+            for (const rec of sortedRes) {
               for (const m of rec.meals || []) {
-                tsv.push([rec.fileName, m.meal, ...macroCols(m.amounts || [], m.macroPct)].join("\t"));
+                mealTsv.push([rec.fileName, "", m.meal, "", ...macroColsExcel(m.amounts || [], m.macroPct, 2, 0), ""].join("\t"));
               }
+              mealTsv.push("");
             }
+            await openGeneratedTsvPublic(mealTsv.join("\r\n"), "meals.txt", false);
           }
+
           if (incExcelRec) {
-            tsv.push("", "Food records");
+            const fmtLmGrams = (g) => {
+              const n = Math.fround(Number(g) || 0);
+              if (Math.abs(n - Math.round(n)) < 1e-4) return String(Math.round(n));
+              if (Math.abs(n * 10 - Math.round(n * 10)) < 1e-4) return formatNative(n, 1);
+              return formatNative(n, 2).replace(".", ",").padStart(9, " ");
+            };
+            const lmTsv = [];
             if (detailed) {
-              tsv.push(["Plan", "Code", "Food", "Amount (g)", ...nutMacroHdr].join("\t"));
-              for (const rec of res) {
+              lmTsv.push(["", "", "", "g", ...nutMacroHdr, ""].join("\t"));
+              for (const rec of sortedRes) {
                 const list = incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw;
                 for (const it of list || []) {
-                  tsv.push([rec.fileName, it.code, it.name, formatNative(it.grams, 1), ...macroCols(it.amounts || [], it.macroPct)].join("\t"));
+                  lmTsv.push([rec.fileName, it.code, it.name, fmtLmGrams(it.grams), ...macroColsExcel(it.amounts || [], it.macroPct, 1, 7)].join("\t"));
                 }
               }
             } else {
               const agg = new Map();
-              for (const rec of res) {
+              for (const rec of sortedRes) {
                 for (const it of (incRecipeUnroll ? rec.itemsUnrolled : rec.itemsRaw) || []) {
                   const prev = agg.get(it.code) || {
                     name: it.name,
@@ -226,63 +260,71 @@ export function openMultiAnalysisModal() {
                   agg.set(it.code, prev);
                 }
               }
-              tsv.push(["Code", "Food", "Total Amount (g)", ...nutMacroHdr].join("\t"));
+              lmTsv.push(["", "", "g", ...nutMacroHdr, ""].join("\t"));
               for (const [c, v] of agg.entries()) {
                 const mp = macroPctFromAmounts(firstRows, v.amounts, v.parts);
-                tsv.push([c, v.name, formatNative(v.grams, 1), ...macroCols(v.amounts, mp)].join("\t"));
+                lmTsv.push([c, v.name, fmtLmGrams(v.grams), ...macroColsExcel(v.amounts, mp, 1, 7)].join("\t"));
               }
             }
+            await openGeneratedTsvPublic(lmTsv.join("\r\n"), "lm.txt", false);
           }
-          tsv.push("", "Distribution of the foods to the following food groups:", ["Plan", "Food group", "Amount (g)", ...firstRows.map((r) => `${r.name}%`)].join("\t"));
-          for (const rec of res) {
+
+          const GRP_LETTERS = ["B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "Q", "R", "S", "T", "U", "V", "W", "Z"];
+          const subCodes = GRP_LETTERS.flatMap((ch) => Array.from({ length: 10 }, (_, d) => `${ch}${d}`));
+          const groupTsv = [
+            "Distribution of the foods to the following food groups:",
+            ["Pläne", ...subCodes, ""].join("\t"),
+          ];
+          for (const rec of sortedRes) {
             const recDays = Math.max(1, rec.days || 1);
-            for (const g of rec.groupRows || []) {
-              tsv.push([rec.fileName, g.groupLabel, formatNative(g.totalGrams / recDays, 1), ...g.pctValues.map((p) => formatNative(p, 1))].join("\t"));
+            const sums = new Map();
+            for (const it of (rec.itemsUnrolled || rec.itemsRaw || [])) {
+              const sc = String(it.code || "").slice(0, 2).toUpperCase();
+              if (sc.length === 2) sums.set(sc, (sums.get(sc) || 0) + (Number(it.grams) || 0));
             }
+            groupTsv.push([rec.fileName, ...subCodes.map((sc) => String(roundHalfAway((sums.get(sc) || 0) / recDays)).padStart(4, " ")), ""].join("\t"));
           }
-          const missNotes = res.flatMap((rec) => (rec.missingFoods || []).map((mf) => [rec.fileName, mf]));
-          if (missNotes.length) {
-            tsv.push("", "Missing foods in food table", "Plan\tFood");
-            for (const [fn, mf] of missNotes) tsv.push(`${fn}\t${mf}`);
-          }
-          await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
+          await openGeneratedTsvPublic(groupTsv.join("\r\n"), "group.txt", false);
           return;
         }
 
-        // Native TManalys Text RTF Mode (only Food records optional + missing foods warning + Result table)
+        // Native TManalys Text RTF Mode (3 columns: Food, Amount, energy; alphabetical file order)
+        const eUnit = escRtf(firstRows[0]?.unit || "kcal");
+        const eName = escRtf(firstRows[0]?.name || "energy");
         const rtf = [
-          `${RTF_A4_PREAMBLE}\\f0\\fs24 ${RTF_RULE_EQ69}\\par \\b\\fs30\\qc Total analysis of several food records\\fs24\\b0\\par\\ql ${RTF_RULE_EQ69}\\par `,
+          `${RTF_A4_PREAMBLE}\\f0\\fs24${RTF_RULE_EQ69}\\par \\b\\fs30\\qc Total analysis of several food records\\fs24\\b0\\par\\ql \\ql ${RTF_RULE_EQ69}\\par `,
         ];
         if (incTextRec) {
-          const eUnit = escRtf(firstRows[0]?.unit || "kcal");
-          const eName = escRtf(firstRows[0]?.name || "energy");
-          for (const rec of res) {
-            rtf.push(`\\b ${escRtf(rec.fileName)} (${rec.days} day/s)\\b0\\par `);
-            rtf.push(`\\tqc\\tx4300\\tqc\\tx6000\\tqc\\tx7900 Food\\tab Amount\\tab ${eName} (${eUnit})\\tab P/F/C %\\par\\pard ${RTF_RULE_US78}\\par \\tql\\tx4300\\tqdec\\tx6000\\tqdec\\tx7900 `);
+          rtf.push(`\\tqc\\tx5670\\tqc\\tx7938 Food\\tab Amount\\tab ${eName} \\par\\pard ${RTF_RULE_US78}\\par \\tqdec\\tx5670\\tqdec\\tx7938 \\par`);
+          for (const rec of sortedRes) {
+            rtf.push(`\\b ${escRtf(rec.fileName)}\\b0\\par\\par `);
             let lastMeal = "";
             for (const it of rec.itemsRaw || []) {
               if (it.meal && it.meal !== lastMeal) {
+                if (lastMeal !== "") rtf.push("\\par ");
                 lastMeal = it.meal;
-                rtf.push(`\\par\\b ${escRtf(lastMeal)}\\b0\\par `);
+                rtf.push(`${escRtf(lastMeal)}\\par \\par `);
               }
+              const amt = Math.abs(it.grams - Math.round(it.grams)) < 1e-4 ? String(Math.round(it.grams)) : formatNative(it.grams, 1);
               if (it.missing) {
-                rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab -\\tab -\\par `);
+                rtf.push(`${escRtf(it.name)}\\tab  ${amt} g\\tab - \\par `);
               } else {
-                const mp = it.macroPct || {};
-                rtf.push(`${escRtf(it.name)}\\tab ${formatNative(it.grams, 1)} g\\tab ${formatNative(it.amounts?.[0] || 0, 1)} ${eUnit}\\tab ${roundHalfEven(mp.protein || 0)}/${roundHalfEven(mp.fat || 0)}/${roundHalfEven(mp.carb || 0)} %\\par `);
+                const eStr = formatNative(it.amounts?.[0] || 0, 1).replace(".", ",").padStart(7, " ");
+                rtf.push(`${escRtf(it.name)}\\tab  ${amt} g\\tab ${eStr} ${eUnit} \\par `);
               }
             }
-            rtf.push("\\par\\pard ");
+            rtf.push("\\par ");
           }
+          rtf.push("\\pard\\par ");
         } else {
-          rtf.push(`Number of food records: ${res.length} (${escRtf(res.map((r) => r.fileName).join(", "))})\\par\\par `);
+          rtf.push(`Number of food records: ${sortedRes.length} (${escRtf(sortedRes.map((r) => r.fileName).join(", "))})\\par\\par `);
         }
-        const missingWarnings = res.flatMap((rec) => (rec.missingFoods || []).map((mf) => `${escRtf(mf)} missing in ${escRtf(rec.fileName)}`));
+        const missingWarnings = sortedRes.flatMap((rec) => (rec.missingFoods || []).map((mf) => `${escRtf(mf)} missing in ${escRtf(rec.fileName)}`));
         if (missingWarnings.length) {
           for (const w of missingWarnings) rtf.push(`${w}\\par `);
           rtf.push("\\pard\\par ");
         }
-        rtf.push(buildNutrientResultRtf({ rows: avgRows, macroPct: avgMacro }, state.use123058));
+        rtf.push(buildNutrientResultRtf({ rows: avgRows, macroPct: avgMacro }, state.use123058, { comma: true }));
         rtf.push("}");
         await openRawRtf(rtf.join(""));
       }},
@@ -539,7 +581,7 @@ export function openShoppingListModal() {
           const excelTitle = factor === 1
             ? "Your shopping list"
             : `Your shopping list (Factor ${factorDisp}):`;
-          const tsv = [excelTitle, "", `Food records: ${fileNames}, `, ""];
+          const tsv = [excelTitle, "", `Food records:${fileNames}, `, ""];
           for (const grp of byGroup.values()) {
             if (!grp.items.length) continue;
             tsv.push(grp.label);
@@ -554,7 +596,7 @@ export function openShoppingListModal() {
           : `Your shopping list (Factor ${factorDisp}): `;
         const rtf = [
           `${RTF_A4_PREAMBLE}\\f0\\fs30\\b ${escRtf(rtfTitle)}\\b0\\fs24\\par\\par `,
-          `Food records: ${escRtf(fileNames)}\\par\\par `,
+          `Food records:${escRtf(fileNames)}\\par\\par `,
         ];
         for (const grp of byGroup.values()) {
           if (!grp.items.length) continue;
@@ -1794,25 +1836,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
 
       picBtn.onclick = async () => {
         const f = foods[selPos];
-        if (!f) return;
-        try {
-          const hit = await invoke("find_food_picture_cmd", { code: f.code });
-          if (hit) {
-            const [fname, dataUrl] = hit;
-            showModal({
-              title: `LM_bild — ${f.code}`,
-              width: "610px",
-              helpTopic: 15,
-              bodyHtml: `<div style="text-align:center"><img src="${dataUrl}" alt="${esc(fname)}" style="max-width:100%;max-height:420px;border-radius:4px" /></div>`,
-              buttons: [{ label: "OK", primary: true, onClick: closeModal }],
-            });
-            return;
-          }
-        } catch { /* fallback below */ }
-        openMessageModal({
-          title: "LM_bild",
-          message: `${f.code} — ${f.name}\n(No local image file matching ${f.code} found in ${state.dataDir}/bilder)`,
-        });
+        if (f) await openFoodPictureModal(f.code, f.name);
       };
 
       bd.querySelector("#lf-help").onclick = () => openHelpModal("contents", 15);
@@ -2859,10 +2883,12 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
     return formatNative(e, 1);
   };
 
+  let cleanupEsc = null;
   showModal({
     title: "Reading and changing of recipes",
     width: "890px",
     helpTopic: 18,
+    onClose: () => cleanupEsc?.(),
     bodyHtml: `
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Please select a recipe and change it in the right spreadsheets</div>
       <div class="dlg-split" style="align-items:flex-start">
@@ -3311,6 +3337,23 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         closeX.replaceWith(cloneX);
         cloneX.onclick = () => confirmSaveIfDirty(() => closeModal());
       }
+      const origBdClick = bd.onclick;
+      bd.onclick = (e) => {
+        if (e.target === bd) {
+          confirmSaveIfDirty(() => closeModal());
+          return;
+        }
+        origBdClick?.(e);
+      };
+      const onEscKey = (e) => {
+        if (e.key !== "Escape") return;
+        if (document.getElementById("modal-root")?.lastElementChild !== bd) return;
+        e.preventDefault();
+        e.stopPropagation();
+        confirmSaveIfDirty(() => closeModal());
+      };
+      window.addEventListener("keydown", onEscKey, true);
+      cleanupEsc = () => window.removeEventListener("keydown", onEscKey, true);
       bd.querySelector("#rz-save").onclick = () => saveCurrentRecipe(true);
 
       renderSchemes();
@@ -3881,10 +3924,17 @@ export async function openAnthroModal() {
     return;
   }
 
+  const normalizeChildDate = (s) => {
+    const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(String(s || "").trim());
+    if (!m) return String(s || "").trim();
+    const yrRaw = parseInt(m[3], 10);
+    const y = m[3].length <= 2 ? (yrRaw < 50 ? 2000 + yrRaw : 1900 + yrRaw) : yrRaw;
+    return `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${y}`;
+  };
   const fmtDate = (d) => {
     const dd = String(d.getDate()).padStart(2, "0");
     const mm = String(d.getMonth() + 1).padStart(2, "0");
-    return `${dd}.${mm}.${d.getFullYear()}`;
+    return `${dd}/${mm}/${d.getFullYear()}`;
   };
   const today = new Date();
   const dob4Y = new Date(today.getFullYear() - 4, today.getMonth(), today.getDate());
@@ -3898,10 +3948,10 @@ export async function openAnthroModal() {
   const cloneChild = (c) => ({
     name: c.name || "",
     sex: c.sex || "girl",
-    birthdate: c.birthdate || "",
+    birthdate: normalizeChildDate(c.birthdate || ""),
     info: c.info || "",
     visits: (c.visits || []).map((v) => ({
-      date: v.date || "",
+      date: normalizeChildDate(v.date || ""),
       weightKg: Number(v.weightKg) || 0,
       heightCm: Number(v.heightCm) || 0,
     })),
@@ -3985,7 +4035,7 @@ export async function openAnthroModal() {
       <div class="dlg-split" style="align-items:flex-start;gap:12px">
         <div class="dlg-col" style="flex:1 1 484px;min-width:260px">
           <div class="flex-row" style="justify-content:space-between">
-            <div class="field"><label>Date of Birth</label><input id="an-dob" type="text" placeholder="dd.mm.yyyy" style="width:110px" /></div>
+            <div class="field"><label>Date of Birth</label><input id="an-dob" type="text" placeholder="dd/mm/yyyy" style="width:110px" /></div>
             <div class="dlg-col" style="gap:4px">
               <label class="dlg-radio"><input type="radio" name="an-sex" value="girl" /> Girl</label>
               <label class="dlg-radio"><input type="radio" name="an-sex" value="boy" /> Boy</label>
@@ -4223,7 +4273,7 @@ export async function openAnthroModal() {
           const inps = tr.querySelectorAll("input");
           inps[0].oninput = () => { v.date = inps[0].value; markDirty(); };
           inps[0].onchange = () => {
-            v.date = inps[0].value.trim();
+            v.date = normalizeChildDate(inps[0].value);
             inps[0].value = v.date;
             markDirty();
             refreshComputedOnly();
@@ -4377,7 +4427,13 @@ export async function openAnthroModal() {
       };
 
       bd.querySelector("#an-dob").oninput = (e) => { activeChild().birthdate = e.target.value; markDirty(); };
-      bd.querySelector("#an-dob").onchange = (e) => { activeChild().birthdate = e.target.value.trim(); markDirty(); refreshComputedOnly(); };
+      bd.querySelector("#an-dob").onchange = (e) => {
+        const nd = normalizeChildDate(e.target.value);
+        activeChild().birthdate = nd;
+        e.target.value = nd;
+        markDirty();
+        refreshComputedOnly();
+      };
       const syncChildName = (refreshHeader = false) => {
         const fam = bd.querySelector("#an-family").value;
         const fst = bd.querySelector("#an-first").value;
@@ -4457,31 +4513,26 @@ export async function openAnthroModal() {
         const isBoy = ch.sex.toLowerCase().startsWith("b") || ch.sex === "m";
         const sexTxt = isBoy ? "Boy" : "Girl";
         const [fam, fst] = splitChildName(ch.name);
-        const dispName = joinChildName(fam, fst);
-        const validVis = (ch.visits || []).filter(hasVisitData).map((v) => ({ ...v }));
+        const validVis = (ch.visits || []).filter(hasVisitData).map((v) => ({ ...v, date: normalizeChildDate(v.date) }));
         sortVisitsByDate(validVis);
         const results = await Promise.all(validVis.map((v) => computeVisitMetrics(ch, v)));
-        let ageStr = "";
-        for (let k = results.length - 1; k >= 0; k--) {
-          if (results[k] && results[k].ageMonths >= 0) {
-            ageStr = `${f32RoundHalfEven(results[k].ageMonths / 12, 1)} years`;
-            break;
-          }
-        }
-        const fmtZPrint = (z) => (z != null && Math.abs(z) < 20.0 ? f32RoundHalfEven(z, 3) : "");
+        const fmtComma = (s) => String(s ?? "").replace(".", ",");
+        const fmtZPrint = (z) => (z != null && Math.abs(z) < 20.0 ? fmtComma(f32RoundHalfEven(z, 3)) : "");
+        const infoClean = (ch.info || "").replace(/\r?\n/g, " ").trim();
         const rtf = [
           `${RTF_A4_TUR_PREAMBLE}\\pard\\f0\\fs30\\b Individual anthropometric assessment\\b0\\fs24\\par \\par \\tql\\tx3000 `,
-          `Name: \\tab ${escRtf(dispName)}\\par `,
-          `Date of Birth: \\tab ${escRtf(ch.birthdate || "")}${ageStr ? ` (${escRtf(ageStr)})` : ""}\\par `,
-          `Additional Information: \\tab ${escRtf((ch.info || "").replace(/\r?\n/g, " "))}\\par `,
-          `Sex: \\tab ${sexTxt}\\par\\par\\pard `,
+          `First name: \\tab ${escRtf(fst)}\\par `,
+          `Family name: \\tab ${escRtf(fam)} \\par `,
+          `Date of Birth: \\tab ${escRtf(normalizeChildDate(ch.birthdate || ""))}\\par `,
+          ...(infoClean ? [`Additional Information: \\tab ${escRtf(infoClean)}\\par `] : []),
+          `${sexTxt}\\par\\par\\pard `,
           `\\f0\\fs26\\b Result:\\b0\\fs24\\par\\par `,
           `\\tqc\\tx2300\\tqc\\tx3700\\tqc\\tx4800\\tqc\\tx5800\\tqc\\tx6800\\tqc\\tx7800\\tqc\\tx8800 `,
-          `Exam. date\\tab Weight (kg)\\tab Height (cm)\\tab WAZ\\tab HAZ\\tab WHZ\\tab\\par `,
+          `Examination date\\tab Weight (kg)\\tab Length/ Height (cm)\\tab WAZ\\tab HAZ\\tab WHZ\\tab\\par `,
         ];
         validVis.forEach((v, idx) => {
           const r = results[idx];
-          rtf.push(`${escRtf(v.date)}\\tab ${escRtf(fmtGridNum(v.weightKg))}\\tab ${escRtf(fmtGridNum(v.heightCm))}\\tab ${escRtf(fmtZPrint(r?.waz))}\\tab ${escRtf(fmtZPrint(r?.haz))}\\tab ${escRtf(fmtZPrint(r?.whz))}\\tab\\par `);
+          rtf.push(`${escRtf(v.date)}\\tab ${escRtf(fmtComma(fmtGridNum(v.weightKg)))}\\tab ${escRtf(fmtComma(fmtGridNum(v.heightCm)))}\\tab ${escRtf(fmtZPrint(r?.waz))}\\tab ${escRtf(fmtZPrint(r?.haz))}\\tab ${escRtf(fmtZPrint(r?.whz))}\\tab\\par `);
         });
         rtf.push("\\par\\pard\\par }");
         await openRawRtf(rtf.join(""));

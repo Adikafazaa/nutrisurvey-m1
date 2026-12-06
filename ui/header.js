@@ -8,8 +8,9 @@ import {
   deleteSelectedContents,
   deleteEmptyLines,
   commitMutation,
-  roundHalfEven,
+  roundHalfAway,
   formatNative,
+  formatPanelNative,
 } from "./state.js";
 
 let handlers = {};
@@ -587,20 +588,27 @@ export function updateHeaderUI() {
   });
 }
 
-function activeMealHeading(rows, activeRow) {
-  const cur = rows?.[activeRow];
-  if (!cur || cur.kind !== "food" || !cur.code) return null;
-  let start = activeRow;
-  while (start > 0 && rows[start - 1]?.kind === "food" && rows[start - 1]?.code) {
-    start -= 1;
+function mealAnalysisTitle(rows, activeRow) {
+  if (!rows?.length || activeRow < 0 || activeRow >= rows.length) return "Meal analysis:";
+  const isFood = (r) => r?.kind === "food" && Boolean(r.code);
+  const col3NonEmpty = (r1) => (r1 === 0 ? true : isFood(rows[r1 - 1]));
+  const col2Text = (r1) => (r1 === 0 ? "Food" : (rows[r1 - 1]?.name || ""));
+
+  // Mirror Delphi TMain__Zwischenanalyse (0x55e25f..0x55e433): walk up through food rows to enclosing boundary
+  let bx = activeRow + 1; // 1-based StringGrid1 row (0 = header row)
+  while (bx > 1 && col3NonEmpty(bx)) {
+    bx -= 1;
   }
-  if (rows[start - 1]?.kind === "heading") {
-    return (rows[start - 1].name || "").trim() || null;
+  let title = "Meal analysis:";
+  if (bx > 1) {
+    if (!col3NonEmpty(bx - 1) && !col3NonEmpty(bx - 2)) {
+      title = `Meal analysis: ${col2Text(bx - 2)}${col2Text(bx - 1)}`.slice(0, 40);
+    }
+    if (!col3NonEmpty(bx - 1) && col3NonEmpty(bx - 2)) {
+      title = `Meal analysis: ${col2Text(bx - 1)}`.slice(0, 40);
+    }
   }
-  if (rows[start - 1]?.kind === "empty" && rows[start - 2]?.kind === "heading") {
-    return (rows[start - 2].name || "").trim() || null;
-  }
-  return null;
+  return title;
 }
 
 export function renderAnalysisPanel() {
@@ -611,12 +619,11 @@ export function renderAnalysisPanel() {
   }
   pane.classList.remove("hidden");
 
-  const mealHeading = state.displayMode === "MA" ? activeMealHeading(state.rows, state.activeCell.row) : null;
   const titles = {
     TA: "Total analysis:",
     AN: "% of recommendation:",
     FA: "Food analysis (per 100g):",
-    MA: mealHeading ? `Meal analysis: ${mealHeading}` : "Meal analysis:",
+    MA: state.displayMode === "MA" ? mealAnalysisTitle(state.rows, state.activeCell.row) : "Meal analysis:",
   };
   document.getElementById("analysis-mode-title").textContent = titles[state.displayMode] ?? "Total analysis:";
 
@@ -639,11 +646,13 @@ export function renderAnalysisPanel() {
       div.innerHTML = `<span>${escHtml(r.name)}</span><span>${escHtml(valTxt)}</span>`;
     } else {
       const extra = macroPctTag[r.index] != null
-        ? ` (${String(macroSum > 0.0001 ? roundHalfEven(macroPctTag[r.index]) : 0).padStart(2, " ")}%)`
+        ? (macroSum > 0.0001
+            ? ` (${roundHalfAway(Math.max(0, macroPctTag[r.index]))}%)`
+            : "( 0%)")
         : "";
-      const valHtml = state.displayMode === "FA" && r.unavailable
+      const valHtml = r.unavailable
         ? `   - ${escHtml(r.unit)}`
-        : `${formatNative(r.amount, 1)} ${escHtml(r.unit)}`;
+        : `${formatPanelNative(r.amount, 1, 5)} ${escHtml(r.unit)}`;
       div.innerHTML = `<span>${escHtml(r.name)}${extra}</span><span>${valHtml}</span>`;
     }
     listEl.appendChild(div);

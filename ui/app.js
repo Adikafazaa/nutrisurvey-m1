@@ -175,7 +175,7 @@ function promptMissingFoodContinue(line) {
       }
     };
     openMessageModal({
-      title: "Warning",
+      title: "Information",
       message: `${line} is not available in the food table!`,
       buttons: [
         { label: "OK", primary: true, onClick: () => done(true) },
@@ -339,7 +339,12 @@ async function savePlan(saveAs = false) {
     const sep = state.dataDir?.includes("\\") ? "\\" : "/";
     const fallbackPath = state.dataDir ? `${state.dataDir.replace(/[\\/]+$/, "")}${sep}noname.epl` : "noname.epl";
     const defaultPath = state.currentFilePath || fallbackPath;
-    path = await save({ filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }], defaultPath });
+    try {
+      path = await save({ filters: [{ name: "Plan", extensions: ["epl"] }], defaultPath });
+    } catch (err) {
+      openMessageModal({ title: "Save Error", message: String(err) });
+      return false;
+    }
     if (!path) return false;
   }
   const isFfq = isFoodFreqFile(path);
@@ -422,11 +427,15 @@ function newPlan() {
 function openPlan() {
   if (!state.loaded) return;
   confirmDiscardOrSaveAs(async () => {
-    const path = await open({
-      filters: [{ name: "NutriSurvey Plan", extensions: ["epl"] }],
-      defaultPath: state.currentFilePath || state.dataDir || undefined,
-    });
-    if (path) await openEplPath(path);
+    try {
+      const path = await open({
+        filters: [{ name: "Plan", extensions: ["epl"] }],
+        defaultPath: state.currentFilePath || state.dataDir || undefined,
+      });
+      if (path) await openEplPath(path);
+    } catch (err) {
+      openMessageModal({ title: "Open Error", message: String(err) });
+    }
   });
 }
 
@@ -446,7 +455,7 @@ function forceCloseWindow() {
   window.close();
 }
 
-function exitApp() {
+function exitApp(fromWindowClose = false) {
   if (!state.dirty) {
     forceCloseWindow();
     return;
@@ -454,8 +463,10 @@ function exitApp() {
   if (exitPromptOpen) return;
   exitPromptOpen = true;
   openMessageModal({
-    title: "Confirm",
-    message: "Do you want to save changes in the current food record?",
+    title: "Warning",
+    message: fromWindowClose
+      ? "Do you want to save the changes in the current food record?"
+      : "Do you want to save changes in the current food record?",
     hideCloseX: true,
     buttons: [
       {
@@ -785,7 +796,7 @@ window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
     return;
   }
   event.preventDefault();
-  exitApp();
+  exitApp(true);
 })?.catch?.(() => {});
 if (state.dataDir) {
   loadFolder(state.dataDir).catch(() => {});

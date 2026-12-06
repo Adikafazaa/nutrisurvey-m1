@@ -68,6 +68,8 @@ pub struct NutrientMeta {
 pub struct PortionOption {
     pub label: String,
     pub grams: f32,
+    #[serde(default)]
+    pub unit_code: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,7 +191,7 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
                     .get(&ucode)
                     .cloned()
                     .unwrap_or_else(|| format!("Portion {ucode}"));
-                portions.push(PortionOption { label, grams: g });
+                portions.push(PortionOption { label, grams: g, unit_code: Some(ucode) });
             }
         }
         let raw_waste = read_f32_le(rec, 0x47E);
@@ -351,33 +353,43 @@ pub fn calculate_totals(
     days: u32,
 ) -> Vec<f32> {
     let mut totals = vec![0.0_f32; NUM_NUTRIENTS];
+    let mut has_neg = vec![false; NUM_NUTRIENTS];
     for item in items {
         if let Some(&idx) = foods_by_code.get(&item.code) {
             let food = &foods[idx];
             for (k, &val) in food.nutrients.iter().enumerate() {
                 if val >= 0.0 {
-                    totals[k] += (val / 100.0) * item.grams;
+                    // Match Native x87 FPU sequence (FLD val -> FDIV 100 -> FMUL grams -> FADD totals[k] -> FSTP f32)
+                    // without truncating the per-item product to f32 before adding to the accumulator.
+                    totals[k] = (totals[k] as f64 + (val as f64 / 100.0) * (item.grams as f64)) as f32;
+                } else {
+                    has_neg[k] = true;
                 }
             }
         }
     }
-    if kcal {
-        totals[0] /= KCAL_FACTOR;
-    }
-    let d = days.max(1) as f32;
+    let d = days.max(1) as f64;
     if days > 1 {
         for v in &mut totals {
-            *v /= d;
+            *v = ((*v as f64) / d) as f32;
+        }
+    }
+    if kcal {
+        totals[0] = ((totals[0] as f64) / (KCAL_FACTOR as f64)) as f32;
+    }
+    for k in 0..NUM_NUTRIENTS {
+        if totals[k] == 0.0 && has_neg[k] {
+            totals[k] = -1.16955e-7;
         }
     }
     totals
 }
 
 pub fn macro_energy_pct(totals: &[f32]) -> MacroPct {
-    let e_prot = totals[2] * ATWATER_PROTEIN;
-    let e_fat = totals[3] * ATWATER_FAT;
-    let e_carb = totals[4] * ATWATER_CARB;
-    let e_alc = totals[8] * ATWATER_ALCOHOL;
+    let e_prot = totals[2].max(0.0) * ATWATER_PROTEIN;
+    let e_fat = totals[3].max(0.0) * ATWATER_FAT;
+    let e_carb = totals[4].max(0.0) * ATWATER_CARB;
+    let e_alc = totals[8].max(0.0) * ATWATER_ALCOHOL;
     let total = e_prot + e_fat + e_carb + e_alc;
     if total <= 0.0 {
         return MacroPct { protein: 0.0, fat: 0.0, carb: 0.0, alcohol: 0.0 };
@@ -480,12 +492,17 @@ fn build_plan_analysis(
         })
         .map(|(idx, m)| {
             let amount = totals[idx];
+            let unavailable = amount < 0.0;
             let rec = if rec_vals[idx] >= 0.0 {
                 Some(rec_vals[idx])
             } else {
                 None
             };
-            let pct_of_rec = rec.filter(|&r| r > 0.0).map(|r| (100.0 / r) * amount);
+            let pct_of_rec = if unavailable {
+                None
+            } else {
+                rec.filter(|&r| r > 0.0).map(|r| (100.0 / r) * amount)
+            };
             let unit = if idx == 0 && kcal {
                 "kcal".to_string()
             } else {
@@ -499,7 +516,7 @@ fn build_plan_analysis(
                 recommended: rec,
                 pct_of_rec,
                 decimals: 1,
-                unavailable: false,
+                unavailable,
             }
         })
         .collect();
@@ -924,13 +941,12 @@ pub fn compute_row_values(
                 };
             };
             let f = &foods[fidx];
-            let scale = r.grams / 100.0;
             let raw_e = f.nutrients[0];
             let energy = if raw_e >= 0.0 {
                 Some(if kcal {
-                    (raw_e / KCAL_FACTOR) * scale
+                    ((raw_e as f64 / 100.0) * (r.grams as f64) / (KCAL_FACTOR as f64)) as f32
                 } else {
-                    raw_e * scale
+                    ((raw_e as f64 / 100.0) * (r.grams as f64)) as f32
                 })
             } else {
                 None
@@ -942,9 +958,9 @@ pub fn compute_row_values(
                     if v < 0.0 {
                         None
                     } else if idx == 0 && kcal {
-                        Some((v / KCAL_FACTOR) * scale)
+                        Some(((v as f64 / 100.0) * (r.grams as f64) / (KCAL_FACTOR as f64)) as f32)
                     } else {
-                        Some(v * scale)
+                        Some(((v as f64 / 100.0) * (r.grams as f64)) as f32)
                     }
                 })
                 .collect();
@@ -971,9 +987,7 @@ pub fn analyze_meal(
         Vec::new()
     } else {
         let idx = active_row.min(rows.len() - 1);
-        if !is_food(&rows[idx]) {
-            Vec::new()
-        } else {
+        if is_food(&rows[idx]) {
             let mut start = idx;
             while start > 0 && is_food(&rows[start - 1]) {
                 start -= 1;
@@ -983,6 +997,16 @@ pub fn analyze_meal(
                 end += 1;
             }
             rows_to_diet_items(&rows[start..end])
+        } else if rows[idx].kind == GridRowKind::Empty && idx + 1 < rows.len() && is_food(&rows[idx + 1]) {
+            // Native TMain__Zwischenanalyse: Empty row immediately before a meal's food block analyzes that meal.
+            let start = idx + 1;
+            let mut end = idx + 2;
+            while end < rows.len() && is_food(&rows[end]) {
+                end += 1;
+            }
+            rows_to_diet_items(&rows[start..end])
+        } else {
+            Vec::new()
         }
     };
     // Native TMain__Zwischenanalyse sums the selected meal block without dividing by days.
@@ -1150,6 +1174,7 @@ pub struct FoodSearchHit {
     pub row_no: usize, // 1-based index in bls.dat
     pub code: String,
     pub name: String,
+    pub synonyms: String,
     pub energy_kcal: f32,
     pub protein_g: f32,
     pub fat_g: f32,
@@ -1158,6 +1183,7 @@ pub struct FoodSearchHit {
     pub default_portion_g: f32,
     pub portions: Vec<PortionOption>,
     pub kitchen_waste: f32,
+    pub has_picture: bool,
     pub sort_score: f32,
 }
 
@@ -1288,6 +1314,7 @@ pub fn search_foods_advanced(
             row_no,
             code: f.code.clone(),
             name: f.name.clone(),
+            synonyms: f.synonyms.clone(),
             energy_kcal: (f.nutrients[0].max(0.0)) / KCAL_FACTOR * scale,
             protein_g: f.nutrients[2].max(0.0) * scale,
             fat_g: f.nutrients[3].max(0.0) * scale,
@@ -1296,6 +1323,7 @@ pub fn search_foods_advanced(
             default_portion_g: f.default_portion_g,
             portions: f.portions.clone(),
             kitchen_waste: f.kitchen_waste,
+            has_picture: f.has_picture,
             sort_score: score,
         });
     }
@@ -1346,6 +1374,38 @@ fn food_val_100g(f: &FoodRecord, ni: usize, kcal: bool) -> Option<f32> {
     }
 }
 
+/// Native `FUN_0048c744` unstable Hoare quicksort ascending on `(f32, T)` using midpoint pivot.
+fn delphi_quicksort_asc<T>(slice: &mut [(f32, T)]) {
+    if slice.len() <= 1 {
+        return;
+    }
+    fn sort_range<T>(a: &mut [(f32, T)], lo: isize, hi: isize) {
+        let mut i = lo;
+        let mut j = hi;
+        let pivot = a[((lo + hi) / 2) as usize].0;
+        while i <= j {
+            while a[i as usize].0 < pivot {
+                i += 1;
+            }
+            while pivot < a[j as usize].0 {
+                j -= 1;
+            }
+            if i <= j {
+                a.swap(i as usize, j as usize);
+                i += 1;
+                j -= 1;
+            }
+        }
+        if lo < j {
+            sort_range(a, lo, j);
+        }
+        if i < hi {
+            sort_range(a, i, hi);
+        }
+    }
+    sort_range(slice, 0, (slice.len() - 1) as isize);
+}
+
 /// Searches foods following TSearch__Suche 1:1 native modes ('d', '=', 'e', 'm').
 pub fn search_foods_nutrients_native(
     foods: &[FoodRecord],
@@ -1361,7 +1421,7 @@ pub fn search_foods_nutrients_native(
         .filter(|s| !s.is_empty())
         .collect();
     let e_div = if kcal { KCAL_FACTOR as f64 } else { 1.0_f64 };
-    let mut rows: Vec<(f32, NativeNutrientSearchRow)> = Vec::new();
+    let mut rows: Vec<(f32, Option<NativeNutrientSearchRow>)> = Vec::new();
 
     for f in foods {
         if !caps.is_empty() {
@@ -1376,32 +1436,58 @@ pub fn search_foods_nutrients_native(
                 let Some(c) = criteria.first() else { break; };
                 if c.nutrient_index == 0 { break; }
                 let e_raw = f.nutrients.first().copied().unwrap_or(0.0);
-                if e_raw <= 0.0 { continue; }
-                let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { continue; };
-                let e_disp = (e_raw as f64) / e_div;
-                if e_disp <= 0.0 { continue; }
-                let density = ((1000.0_f64 / e_disp) * (v100 as f64)) as f32;
-                rows.push((density, NativeNutrientSearchRow {
-                    code: f.code.clone(),
-                    name: f.name.clone(),
-                    portion_g: f.default_portion_g,
-                    energy_100g,
-                    values: vec![density, v100],
-                }));
+                let v_raw = f.nutrients.get(c.nutrient_index).copied().unwrap_or(-1.0);
+                if e_raw > 0.0 {
+                    let e_disp = (e_raw as f64) / e_div;
+                    let density = if e_disp > 0.0 {
+                        ((1000.0_f64 / e_disp) * (v_raw as f64)) as f32
+                    } else {
+                        0.0
+                    };
+                    let key = if density.is_finite() { density } else { 0.0 };
+                    let row = if v_raw >= 0.0 && e_disp > 0.0 {
+                        Some(NativeNutrientSearchRow {
+                            code: f.code.clone(),
+                            name: f.name.clone(),
+                            portion_g: f.default_portion_g,
+                            energy_100g,
+                            values: vec![density, v_raw],
+                        })
+                    } else {
+                        None
+                    };
+                    rows.push((key, row));
+                } else {
+                    rows.push((0.0, None));
+                }
             }
             "=" => {
                 let Some(c) = criteria.first() else { break; };
-                let Some(v100) = food_val_100g(f, c.nutrient_index, kcal) else { continue; };
-                if v100 <= 0.0 || c.value < 0.0 { continue; }
-                let g_needed = (((c.value as f64) * 100.0_f64) / (v100 as f64)) as f32;
-                if !g_needed.is_finite() || g_needed >= 10000.0 { continue; }
-                rows.push((v100, NativeNutrientSearchRow {
-                    code: f.code.clone(),
-                    name: f.name.clone(),
-                    portion_g: f.default_portion_g,
-                    energy_100g,
-                    values: vec![g_needed],
-                }));
+                let raw = f.nutrients.get(c.nutrient_index).copied().unwrap_or(-1.0);
+                let key_val = if c.nutrient_index == 0 && kcal {
+                    ((raw as f64) / e_div) as f32
+                } else {
+                    raw
+                };
+                let key = if key_val.is_finite() { key_val } else { 0.0 };
+                let row = if raw > 0.0 && c.value >= 0.0 {
+                    let v100 = key_val;
+                    let g_needed = (((c.value as f64) * 100.0_f64) / (v100 as f64)) as f32;
+                    if g_needed.is_finite() && g_needed <= 10000.0 {
+                        Some(NativeNutrientSearchRow {
+                            code: f.code.clone(),
+                            name: f.name.clone(),
+                            portion_g: f.default_portion_g,
+                            energy_100g,
+                            values: vec![g_needed],
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                rows.push((key, row));
             }
             "e" => {
                 let Some(c) = criteria.first() else { break; };
@@ -1418,13 +1504,14 @@ pub fn search_foods_nutrients_native(
                     _ => false,
                 };
                 if !matched { continue; }
-                rows.push((val, NativeNutrientSearchRow {
+                let key = if val.is_finite() { val } else { 0.0 };
+                rows.push((key, Some(NativeNutrientSearchRow {
                     code: f.code.clone(),
                     name: f.name.clone(),
                     portion_g: f.default_portion_g,
                     energy_100g,
                     values: vec![val],
-                }));
+                })));
             }
             "m" => {
                 let active_crit: Vec<&NutrientCriterion> = criteria.iter().take(10).collect();
@@ -1448,13 +1535,13 @@ pub fn search_foods_nutrients_native(
                     vals.push(val);
                 }
                 if !ok { continue; }
-                rows.push((0.0, NativeNutrientSearchRow {
+                rows.push((0.0, Some(NativeNutrientSearchRow {
                     code: f.code.clone(),
                     name: f.name.clone(),
                     portion_g: f.default_portion_g,
                     energy_100g,
                     values: vals,
-                }));
+                })));
             }
             _ => break,
         }
@@ -1462,9 +1549,11 @@ pub fn search_foods_nutrients_native(
     }
 
     if matches!(mode, "d" | "=" | "e") {
-        rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        delphi_quicksort_asc(&mut rows);
+        rows.into_iter().rev().filter_map(|(_, r)| r).collect()
+    } else {
+        rows.into_iter().filter_map(|(_, r)| r).collect()
     }
-    rows.into_iter().map(|(_, r)| r).collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2409,7 +2498,10 @@ pub fn save_bls(path: &Path, units: &HashMap<u8, String>, foods: &[FoodRecord]) 
                 if !opt.grams.is_finite() || opt.grams <= 0.0 {
                     return None;
                 }
-                let uc = resolve_portion_unit_code(&rev_units, &opt.label)?;
+                let uc = opt
+                    .unit_code
+                    .filter(|&c| c > 0)
+                    .or_else(|| resolve_portion_unit_code(&rev_units, &opt.label))?;
                 Some((opt.grams, uc))
             })
             .take(8)
@@ -3799,13 +3891,16 @@ fn parse_sprache_raw_units(sprache_path: &Path) -> Vec<String> {
     (0..NUM_NUTRIENTS).map(|k| lines[k * 5 + 2].to_string()).collect()
 }
 
-/// Native `FUN_004891a4(12, 3, val)`: fixed 3-decimal banker's rounding padded left with spaces to min width 13.
+/// Native `FUN_004891a4(12, 3, val)` + `FUN_00489714`: fixed 3-decimal half-away-from-zero with `,` decimal separator,
+/// padded left with spaces to min width 13.
 fn format_native_12_3(val: f32) -> String {
     let clean = if val.is_finite() && val != 0.0 { val } else { 0.0 };
-    let mut s = format!("{clean:.3}");
-    if s == "-0.000" {
-        s = "0.000".to_string();
-    }
+    let scaled = ((clean as f64) * 1000.0).round();
+    let abs_milli = scaled.abs() as u64;
+    let int_part = abs_milli / 1000;
+    let frac_part = abs_milli % 1000;
+    let sign = if scaled < 0.0 && abs_milli > 0 { "-" } else { "" };
+    let s = format!("{sign}{int_part},{frac_part:03}");
     if s.len() <= 12 {
         format!("{s:>13}")
     } else {
@@ -3857,25 +3952,26 @@ pub fn export_foods_txt(
     out.push_str("\r\n");
 
     for f in foods {
-        out.push_str(&sanitize_tsv_cell(&f.code));
-        out.push('\t');
-        out.push_str(&sanitize_tsv_cell(&f.name));
-        out.push('\t');
-        out.push_str(&sanitize_tsv_cell(&f.synonyms));
-        out.push('\t');
+        let mut row_line = String::with_capacity(1024);
+        row_line.push_str(&sanitize_tsv_cell(&f.code));
+        row_line.push('\t');
+        row_line.push_str(&sanitize_tsv_cell(&f.name));
+        row_line.push('\t');
+        row_line.push_str(&sanitize_tsv_cell(&f.synonyms));
+        row_line.push('\t');
 
         for k in 0..NUM_NUTRIENTS {
             let v = f.nutrients.get(k).copied().unwrap_or(-1.16955e-7);
             if v.is_finite() && v >= 0.0 {
-                out.push_str(&format_native_12_3(v));
+                row_line.push_str(&format_native_12_3(v));
             }
-            out.push('\t');
+            row_line.push('\t');
         }
 
-        out.push_str(&format_native_12_3(if f.kitchen_waste.is_finite() { f.kitchen_waste } else { 0.0 }));
-        out.push('\t');
-        out.push_str(&format_native_12_3(if f.default_portion_g.is_finite() { f.default_portion_g } else { 0.0 }));
-        out.push('\t');
+        row_line.push_str(&format_native_12_3(if f.kitchen_waste.is_finite() { f.kitchen_waste } else { 0.0 }));
+        row_line.push('\t');
+        row_line.push_str(&format_native_12_3(if f.default_portion_g.is_finite() { f.default_portion_g } else { 0.0 }));
+        row_line.push('\t');
 
         let mut slot_pairs = [(0.0_f32, 0_u8); 8];
         for (idx, (grams, uc)) in f
@@ -3885,7 +3981,10 @@ pub fn export_foods_txt(
                 if !opt.grams.is_finite() || opt.grams <= 0.0 {
                     return None;
                 }
-                let uc = resolve_portion_unit_code(&rev_units, &opt.label)?;
+                let uc = opt
+                    .unit_code
+                    .filter(|&c| c > 0)
+                    .or_else(|| resolve_portion_unit_code(&rev_units, &opt.label))?;
                 Some((opt.grams, uc))
             })
             .take(8)
@@ -3894,11 +3993,13 @@ pub fn export_foods_txt(
             slot_pairs[idx] = (grams, uc);
         }
         for (pg, uc) in slot_pairs {
-            out.push_str(&format_native_12_3(pg));
-            out.push('\t');
-            out.push_str(&uc.to_string());
-            out.push('\t');
+            row_line.push_str(&format_native_12_3(pg));
+            row_line.push('\t');
+            row_line.push_str(&uc.to_string());
+            row_line.push('\t');
         }
+        // Native FUN_00489714 replaces every '.' in the concatenated export row with DecimalSeparator (',').
+        out.push_str(&row_line.replace('.', ","));
         out.push_str("\r\n");
     }
 
@@ -3991,7 +4092,7 @@ fn parse_foods_txt_row(line: &str, units: &HashMap<u8, String>) -> Option<FoodRe
                 .get(&ucode)
                 .cloned()
                 .unwrap_or_else(|| format!("Portion {ucode}"));
-            portions.push(PortionOption { label, grams: pg });
+            portions.push(PortionOption { label, grams: pg, unit_code: Some(ucode) });
         }
     }
 
@@ -6116,13 +6217,13 @@ mod tests {
         assert_eq!(fa0.rows[0].amount, 0.0);
         assert_eq!(ta0.macro_pct.protein, 0.0);
 
-        // 2. Missing nutrient sentinel (< 0) -> None in grid, ignored in totals
+        // 2. Missing nutrient sentinel (< 0) -> None in grid, propagates -1.16955e-7 sentinel when total == 0.0
         let food_missing = foods.iter().position(|f| f.nutrients[131] < 0.0).unwrap();
         let r_miss = vec![GridRow { kind: GridRowKind::Food, code: foods[food_missing].code.clone(), name: foods[food_missing].name.clone(), grams: 100.0, portion: String::new(), meal: "BREAKFAST".into() }];
         let rv_miss = compute_row_values(&r_miss, &[131], &by_code, &foods, true);
         assert_eq!(rv_miss[0].nutrients[0], None);
         let tot_miss = calculate_totals(&rows_to_diet_items(&r_miss), &by_code, &foods, true, 1);
-        assert_eq!(tot_miss[131], 0.0);
+        assert_eq!(tot_miss[131], -1.16955e-7);
 
         // 3. Comma decimal and alpha garbage in .epl
         let tmp_edge = std::env::temp_dir().join("ns_sc7_edge.epl");
@@ -6451,7 +6552,7 @@ mod tests {
                 synonyms: syn.into(),
                 nutrients: n,
                 default_portion_g: 100.0,
-                portions: vec![PortionOption { grams: 45.0, label: "g".into() }],
+                portions: vec![PortionOption { grams: 45.0, label: "g".into(), unit_code: None }],
                 kitchen_waste: waste,
                 has_picture: false,
             }
@@ -6527,13 +6628,14 @@ mod tests {
         units.insert(102_u8, "Piece little".to_string());
 
         let mut portions = vec![
-            PortionOption { label: "Bogus free text".into(), grams: 50.0 },
-            PortionOption { label: "Glass".into(), grams: 0.0 },
+            PortionOption { label: "Bogus free text".into(), grams: 50.0, unit_code: None },
+            PortionOption { label: "Glass".into(), grams: 0.0, unit_code: None },
         ];
         for i in 0..9 {
             portions.push(PortionOption {
                 label: if i % 2 == 0 { "Glass".into() } else { "Little wine glass".into() },
                 grams: (100 + i) as f32,
+                unit_code: None,
             });
         }
         let food = FoodRecord {
@@ -6759,7 +6861,7 @@ mod tests {
                 synonyms: "AltName".into(),
                 nutrients: nut_rec,
                 default_portion_g: 150.0,
-                portions: vec![PortionOption { label: "Glass".into(), grams: 200.0 }],
+                portions: vec![PortionOption { label: "Glass".into(), grams: 200.0, unit_code: None }],
                 kitchen_waste: 5.0,
                 has_picture: true,
             },
@@ -6889,8 +6991,8 @@ mod tests {
             nutrients: nuts,
             default_portion_g: 150.0,
             portions: vec![
-                PortionOption { label: "Cup".into(), grams: 240.0 },
-                PortionOption { label: "Portion 1".into(), grams: 125.0 },
+                PortionOption { label: "Cup".into(), grams: 240.0, unit_code: None },
+                PortionOption { label: "Portion 1".into(), grams: 125.0, unit_code: None },
             ],
             kitchen_waste: 12.5,
             has_picture: false,
@@ -6927,19 +7029,19 @@ mod tests {
         assert_eq!(row[0], "F100000");
         assert_eq!(row[1], "Apple fresh");
         assert_eq!(row[2], "Malus");
-        assert_eq!(row[3], "      498.500");
-        assert_eq!(row[4], "        0.062");
-        assert_eq!(row[5], "        0.188");
-        assert_eq!(row[6], "        0.000");
+        assert_eq!(row[3], "      498,500");
+        assert_eq!(row[4], "        0,063");
+        assert_eq!(row[5], "        0,188");
+        assert_eq!(row[6], "        0,000");
         assert_eq!(row[7], ""); // -1.16955e-7 sentinel omitted
-        assert_eq!(row[3 + NUM_NUTRIENTS], "       12.500");
-        assert_eq!(row[3 + NUM_NUTRIENTS + 1], "      150.000");
-        // Portion slot 0 & 1 populated, slots 2..7 padded with 0.000 \t 0
-        assert_eq!(row[3 + NUM_NUTRIENTS + 2], "      240.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS], "       12,500");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 1], "      150,000");
+        // Portion slot 0 & 1 populated, slots 2..7 padded with 0,000 \t 0
+        assert_eq!(row[3 + NUM_NUTRIENTS + 2], "      240,000");
         assert_eq!(row[3 + NUM_NUTRIENTS + 3], "2");
-        assert_eq!(row[3 + NUM_NUTRIENTS + 4], "      125.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 4], "      125,000");
         assert_eq!(row[3 + NUM_NUTRIENTS + 5], "1");
-        assert_eq!(row[3 + NUM_NUTRIENTS + 6], "        0.000");
+        assert_eq!(row[3 + NUM_NUTRIENTS + 6], "        0,000");
         assert_eq!(row[3 + NUM_NUTRIENTS + 7], "0");
         assert_eq!(row.len(), 3 + NUM_NUTRIENTS + 2 + 16 + 1); // trailing \t
 
@@ -6986,8 +7088,8 @@ mod tests {
             nutrients: nuts,
             default_portion_g: 200.0,
             portions: vec![
-                PortionOption { label: "Cup".into(), grams: 240.0 },
-                PortionOption { label: "Portion 9".into(), grams: 50.0 },
+                PortionOption { label: "Cup".into(), grams: 240.0, unit_code: None },
+                PortionOption { label: "Portion 9".into(), grams: 50.0, unit_code: None },
             ],
             kitchen_waste: 5.5,
             has_picture: false,
@@ -7011,7 +7113,8 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         let imp = &parsed[0];
         assert_eq!(imp.code, "M111311");
-        assert_eq!(imp.name, "Cow's milk liquid milk, min. 45% fat (dry matter)");
+        // Native FUN_00489714 replaces '.' with ',' in exported lebensmittel.txt rows
+        assert_eq!(imp.name, "Cow's milk liquid milk, min, 45% fat (dry matter)");
         assert_eq!(imp.synonyms, "Whole milk, fresh");
         assert!((imp.nutrients[0] - 498.5).abs() < 1e-4);
         assert!((imp.nutrients[1] - 84.25).abs() < 1e-4);
@@ -7043,7 +7146,7 @@ mod tests {
         assert!(dir.join("bls.bak").exists());
         let reloaded = parse_bls(&bls_path, &units).unwrap();
         assert_eq!(reloaded.len(), 1);
-        assert_eq!(reloaded[0].name, orig.name);
+        assert_eq!(reloaded[0].name, "Cow's milk liquid milk, min, 45% fat (dry matter)");
         assert_eq!(reloaded[0].synonyms, orig.synonyms);
         assert_eq!(reloaded[0].portions.len(), 2);
 
@@ -7574,17 +7677,19 @@ mod tests {
         assert!(!fa.rows[0].unavailable);
         assert_eq!(fa.rows[1].amount, 0.0);
         assert!(!fa.rows[1].unavailable);
-        assert_eq!(fa.rows[2].amount, 0.0);
+        assert_eq!(fa.rows[2].amount, -1.16955e-7);
         assert!(fa.rows[2].unavailable);
-        assert_eq!(fa.rows[3].amount, 0.0);
+        assert_eq!(fa.rows[3].amount, -1.16955e-7);
         assert!(fa.rows[3].unavailable);
 
         let fa_heading = analyze_single_food(&rows, 0, &by_code, &foods, &meta, None, &[0, 1, 2, 3], true, false, None);
         assert!(fa_heading.rows.iter().all(|r| r.amount == 0.0 && !r.unavailable));
 
         let ta = analyze_plan_with_indices(&rows_to_diet_items(&rows), &by_code, &foods, &meta, None, &[0, 1, 2, 3], true, 1, false, None);
-        assert!(ta.rows.iter().all(|r| !r.unavailable));
-        assert_eq!(ta.rows[2].amount, 0.0);
+        assert!(!ta.rows[0].unavailable && !ta.rows[1].unavailable);
+        assert!(ta.rows[2].unavailable && ta.rows[3].unavailable);
+        assert_eq!(ta.rows[2].amount, -1.16955e-7);
+        assert_eq!(ta.rows[2].pct_of_rec, None);
     }
 
     #[test]
@@ -7606,7 +7711,9 @@ mod tests {
         ];
 
         assert_eq!(analyze_meal(&rows, 0, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
-        assert_eq!(analyze_meal(&rows, 3, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
+        // Empty row immediately before a food block analyzes that enclosing meal block (TMain__Zwischenanalyse)
+        let before_f2 = analyze_meal(&rows, 3, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount;
+        assert!((before_f2 - 200.0).abs() < 1e-4);
         assert_eq!(analyze_meal(&rows, 5, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
         assert_eq!(analyze_meal(&rows, 6, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount, 0.0);
 
@@ -7617,5 +7724,150 @@ mod tests {
 
         let block2 = analyze_meal(&rows, 4, &by_code, &foods, &meta, None, &[0], true, 1, false, None).rows[0].amount;
         assert!((block2 - 200.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn portion_unit_code_93_94_and_tsearch_cutoff_10000_parity() {
+        let dir = std::env::temp_dir().join(format!("ns_m1_q135_parity_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut units = HashMap::new();
+        units.insert(93_u8, "Bar".to_string());
+        units.insert(94_u8, "Bar".to_string());
+
+        let food = FoodRecord {
+            code: "S900001".into(),
+            name: "Candy bar".into(),
+            synonyms: String::new(),
+            nutrients: vec![0.0; NUM_NUTRIENTS],
+            default_portion_g: 50.0,
+            portions: vec![
+                PortionOption { label: "Bar".into(), grams: 25.0, unit_code: Some(93) },
+                PortionOption { label: "Bar".into(), grams: 50.0, unit_code: Some(94) },
+            ],
+            kitchen_waste: 0.0,
+            has_picture: false,
+        };
+        let bls_path = dir.join("bls.dat");
+        save_bls(&bls_path, &units, &[food.clone()]).unwrap();
+        let reloaded = parse_bls(&bls_path, &units).unwrap();
+        assert_eq!(reloaded[0].portions[0].unit_code, Some(93));
+        assert_eq!(reloaded[0].portions[1].unit_code, Some(94));
+
+        let meta = make_test_meta_4();
+        let txt_path = dir.join("lebensmittel.txt");
+        export_foods_txt(&txt_path, &[food], &meta, &units, None).unwrap();
+        let imported = import_foods_txt(&txt_path, &units, None).unwrap();
+        assert_eq!(imported[0].portions[0].unit_code, Some(93));
+        assert_eq!(imported[0].portions[1].unit_code, Some(94));
+        let _ = fs::remove_dir_all(&dir);
+
+        // TSearch '=' includes exact g_needed == 10000.0 (e.g. 10g protein with 0.1g/100g)
+        let f_exact = make_test_food("P200000", "Wine", &[(0, 270.0), (2, 0.1)]);
+        let f_over = make_test_food("P200001", "TooLow", &[(0, 270.0), (2, 0.09)]);
+        let hits = search_foods_nutrients_native(
+            &[f_exact, f_over],
+            "=",
+            &[],
+            &[NutrientCriterion { nutrient_index: 2, op: "=".into(), value: 10.0 }],
+            false,
+            true,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].code, "P200000");
+        assert!((hits[0].values[0] - 10000.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn search_foods_advanced_populates_synonyms_and_has_picture() {
+        let mut f1 = make_test_food("F100", "Apple raw", &[(0, 217.6)]);
+        f1.synonyms = "Pomme; Apfel".into();
+        f1.has_picture = true;
+        let f2 = make_test_food("F200", "Apple juice", &[(0, 192.5)]);
+        let foods = vec![f1, f2];
+
+        let hits = search_foods_advanced(&foods, "Apple", &[], &[], false, true, 10.0, false, &[], "none", 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].synonyms, "Pomme; Apfel");
+        assert!(hits[0].has_picture);
+        assert_eq!(hits[1].synonyms, "");
+        assert!(!hits[1].has_picture);
+
+        let j0 = serde_json::to_value(&hits[0]).unwrap();
+        assert_eq!(j0["synonyms"], "Pomme; Apfel");
+        assert_eq!(j0["hasPicture"], true);
+        let j1 = serde_json::to_value(&hits[1]).unwrap();
+        assert_eq!(j1["synonyms"], "");
+        assert_eq!(j1["hasPicture"], false);
+    }
+
+    #[test]
+    fn x87_totals_accumulation_and_diet_footer_244e3_roundtrip() {
+        // 1. Synthetic x87 FADD check: accumulating in f64 before FSTP f32 preserves exact LSB parity
+        let f1 = make_test_food("T100001", "ItemA", &[(0, 418.4001)]);
+        let f2 = make_test_food("T100002", "ItemB", &[(0, 418.4001)]);
+        let foods_syn = vec![f1, f2];
+        let mut by_syn = HashMap::new();
+        by_syn.insert("T100001".to_string(), 0);
+        by_syn.insert("T100002".to_string(), 1);
+        let items_syn = vec![
+            DietItem { meal: "BREAKFAST".into(), grams: 100.0, code: "T100001".into(), name: "ItemA".into() },
+            DietItem { meal: "BREAKFAST".into(), grams: 100.0, code: "T100002".into(), name: "ItemB".into() },
+        ];
+        let tot_syn = calculate_totals(&items_syn, &by_syn, &foods_syn, false, 1);
+        assert_eq!(tot_syn[0], (418.4001_f32 as f64 + 418.4001_f32 as f64) as f32);
+
+        // 2. Synthetic L53/L54 ('2,44E3') footer round-trip + safe profile parse
+        let dir = std::env::temp_dir().join(format!("ns_m1_diet_244e3_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let l53 = "a 1 1170 6537w# 420 0[0] Sleeping#1020 2[2] Eating or sitting#   0 4[4] Light work#   0 8[8] Walking#   015[15] Cycling 15 km/h#   025[25] Swimming light#   035[35] Running 8 km/h#   045[45] Running 10 km/h#   060[60] Running 14 km/h#100## 0#  0#  0";
+        let l54 = "1\t4\t2003\t5\t4\t2005\t125000\t21100\tm\t2,44E3\t";
+        let epl_path = dir.join("diet_244e3.epl");
+        let body = format!("\t\tBREAKFAST\r\n\t\t\r\n100\tT100001\tItemA\t\r\n{l53}\r\n{l54}\r\n\r\n");
+        fs::write(&epl_path, encode_cp1252(&body)).unwrap();
+        let (rows_rt, footers_rt) = parse_diet_epl_grid(&epl_path, &by_syn, &foods_syn).unwrap();
+        assert_eq!(footers_rt.len(), 3);
+        assert_eq!(footers_rt[0], l53);
+        assert_eq!(footers_rt[1], l54);
+        assert_eq!(footers_rt[2], "");
+        assert_eq!(parse_epl_days(&footers_rt), 1);
+        let prof_rt = parse_epl_rec_and_profile(&footers_rt);
+        assert_eq!(prof_rt.rec_group_index, Some(0));
+        let ei = prof_rt.energy_input.expect("valid energy profile on L53");
+        assert_eq!((ei.age, ei.height_cm, ei.weight_kg, ei.sex.as_str()), (37, 170.0, 65.0, "w"));
+        let exported = export_diet_epl_grid(&rows_rt, &footers_rt);
+        let exp_lines: Vec<&str> = exported.lines().collect();
+        assert_eq!(exp_lines[exp_lines.len() - 3], l53);
+        assert_eq!(exp_lines[exp_lines.len() - 2], l54);
+        let _ = fs::remove_dir_all(&dir);
+
+        // 3. Real native fixtures (tktp_3days_case.epl & diet.epl) when available
+        let ndir = native_dir();
+        if !ndir.exists() { return; }
+        let (_meta, units) = parse_sprache(&ndir.join("sprache.dat")).unwrap();
+        let foods = parse_bls(&ndir.join("bls.dat"), &units).unwrap();
+        let by_code: HashMap<String, usize> = foods.iter().enumerate().map(|(i, f)| (f.code.clone(), i)).collect();
+
+        let tktp_path = ndir.join("tktp_3days_case.epl");
+        if tktp_path.exists() {
+            let (t_rows, t_foot) = parse_diet_epl_grid(&tktp_path, &by_code, &foods).unwrap();
+            let t_days = parse_epl_days(&t_foot);
+            assert_eq!(t_days, 3);
+            let t_tot = calculate_totals(&rows_to_diet_items(&t_rows), &by_code, &foods, true, t_days);
+            assert_eq!(t_tot[0], 2188.23486328125_f32);
+        }
+
+        let diet_path = ndir.join("diet.epl");
+        if diet_path.exists() {
+            let (d_rows, d_foot) = parse_diet_epl_grid(&diet_path, &by_code, &foods).unwrap();
+            assert_eq!(d_foot.get(0).map(String::as_str), Some(l53));
+            assert_eq!(d_foot.get(1).map(String::as_str), Some(l54));
+            let d_prof = parse_epl_rec_and_profile(&d_foot);
+            assert!(d_prof.energy_input.is_some());
+            let d_exp = export_diet_epl_grid(&d_rows, &d_foot);
+            assert!(d_exp.contains(l54));
+        }
     }
 }

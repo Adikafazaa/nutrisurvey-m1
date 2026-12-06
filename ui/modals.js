@@ -18,7 +18,7 @@ export function closeModal() {
   if (!isModalOpen()) document.getElementById("grid-scroll")?.focus();
 }
 
-export function showModal({ title, width = "640px", footerAlign = "end", hideCloseX = false, bodyHtml, buttons = [], onMount, onClose, helpTopic = null, helpModal = false }) {
+export function showModal({ title, width = "640px", minWidth = null, footerAlign = "end", hideCloseX = false, bodyHtml, buttons = [], onMount, onClose, helpTopic = null, helpModal = false }) {
   const root = document.getElementById("modal-root");
   const bd = document.createElement("div");
   bd.className = "modal-backdrop";
@@ -28,7 +28,7 @@ export function showModal({ title, width = "640px", footerAlign = "end", hideClo
   bd.style.zIndex = String(300 + root.childElementCount * 10);
   const fCls = footerAlign === "center" ? " modal-footer-center" : footerAlign === "between" ? " modal-footer-between" : "";
   bd.innerHTML = `
-    <div class="ns-modal" style="width:${width}">
+    <div class="ns-modal" style="width:${width}${minWidth ? `;min-width:${minWidth}` : ""}">
       <div class="modal-header">
         <span>${esc(title)}</span>
         ${hideCloseX ? "" : `<button type="button" class="icon-btn modal-close-x" title="Close">✕</button>`}
@@ -106,8 +106,8 @@ const fmtHalfUp = (v, dec = 1) => {
 export function f32RoundHalfEven(v, dec = 1) {
   if (v == null || Number.isNaN(Number(v))) return "";
   const scale = 10 ** dec;
-  const r = roundHalfEven(Math.fround(Number(v)) * scale) / scale;
-  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+  const r = roundHalfUp(Math.fround(Number(v)) * scale) / scale;
+  return (Object.is(r, -0) || Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
 }
 
 function formatStatPair(stats, ni) {
@@ -552,9 +552,12 @@ export async function openGeneratedRtfPublic(input, customPath, showPreview = tr
   return openRawRtf(rtfContent, customPath, showPreview);
 }
 
-export async function openGeneratedTsvPublic(tsvContent, customPath = "excel.txt") {
+export async function openGeneratedTsvPublic(tsvContent, customPath = "excel.txt", openFile = true) {
   try {
-    return await invoke("write_and_open_tsv", { path: customPath, content: tsvContent });
+    const args = openFile === false
+      ? { path: customPath, content: tsvContent, openFile: false }
+      : { path: customPath, content: tsvContent };
+    return await invoke("write_and_open_tsv", args);
   } catch (err) {
     openMessageModal({ title: "Excel / TSV Output Error", message: String(err) });
     return null;
@@ -566,6 +569,7 @@ export function openInputBoxModal({ title, prompt, value = "", type = "text", ma
   showModal({
     title,
     width: "310px",
+    minWidth: "260px",
     footerAlign: "center",
     bodyHtml: `
       <div class="field">
@@ -587,17 +591,38 @@ export function openInputBoxModal({ title, prompt, value = "", type = "text", ma
   });
 }
 
-export function openMessageModal({ title = "Information", message, buttons, hideCloseX = false, onClose }) {
+const MSG_TYPE_TITLES = {
+  warning: "Warning",
+  error: "Error",
+  information: "Information",
+  confirm: "Confirm",
+};
+
+export function openMessageModal({ title, type = null, message, buttons, hideCloseX, onClose }) {
+  const resolvedTitle = title ?? MSG_TYPE_TITLES[String(type ?? "").trim().toLowerCase()] ?? "Information";
+  const btnLabels = Array.isArray(buttons) ? buttons.map((b) => String(b?.label ?? "").trim().toLowerCase()) : [];
+  const autoHideCloseX = btnLabels.includes("yes") && btnLabels.includes("no") && !btnLabels.includes("cancel");
+  const resolvedHideCloseX = hideCloseX === undefined ? autoHideCloseX : Boolean(hideCloseX);
   const btns = (buttons || [{ label: "OK", primary: true }]).map((b) => ({
     label: b.label,
     primary: b.primary,
-    onClick: () => { closeModal(); b.onClick?.(); },
+    onClick: () => {
+      if (b.onClick) {
+        const top = document.getElementById("modal-root")?.lastElementChild;
+        if (top) top._onClose = null;
+        closeModal();
+        b.onClick();
+      } else {
+        closeModal();
+      }
+    },
   }));
   showModal({
-    title,
+    title: resolvedTitle,
     width: "350px",
+    minWidth: "280px",
     footerAlign: "center",
-    hideCloseX,
+    hideCloseX: resolvedHideCloseX,
     bodyHtml: `<div style="line-height:1.5;white-space:pre-line">${esc(message)}</div>`,
     buttons: btns,
     onMount: (bd) => bd.querySelector(".modal-footer .btn-primary, .modal-footer button")?.focus(),
@@ -626,9 +651,12 @@ export async function openRecipeCompositionModal(code) {
   document.querySelector(".inline-recipe-overlay")?.remove();
   const ov = document.createElement("div");
   ov.className = "inline-recipe-overlay";
+  const fmtGrams = (g) => String(Number(Number(g).toFixed(4)));
   const lines = [
-    `Recipe: ${rec.name} (${rec.yieldGrams.toFixed(0)} g)`,
-    ...rec.ingredients.map((i) => `${String(i.grams.toFixed(1)).padStart(6, " ")} g  ${i.name}`),
+    "Recipe",
+    rec.name ?? "",
+    "",
+    ...rec.ingredients.map((i) => `${fmtGrams(i.grams)} g ${i.name}`),
   ];
   ov.innerHTML = `
     <div class="inline-recipe-list">${esc(lines.join("\n"))}</div>
@@ -746,14 +774,21 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
           tb.innerHTML = `<tr><td colspan="${4 + colsMeta.length}" style="text-align:center;color:var(--muted)">No food found! Please try less letters, no capitals or different writing.</td></tr>`;
           return;
         }
-        picBtn.classList.toggle("hidden", !hits[selectedIdx]);
+        const curHit = hits[selectedIdx];
+        const hasStatePic = Boolean(curHit && (
+          state.pictureCodes instanceof Set
+            ? state.pictureCodes.has(curHit.code)
+            : Array.isArray(state.pictureCodes) && state.pictureCodes.includes(curHit.code)
+        ));
+        const curHasPic = Boolean(curHit && (curHit.hasPicture || hasStatePic));
+        picBtn.classList.toggle("hidden", !curHasPic);
         hits.forEach((h, i) => {
           const tr = document.createElement("tr");
           if (i === selectedIdx) tr.classList.add("selected");
           const valsHtml = (h.extraValues || [])
-            .map((v) => `<td class="num">${v != null ? formatNative(v, 1) : "—"}</td>`)
+            .map((v) => `<td class="num">${v != null && Number.isFinite(v) && v >= 0 ? formatNative(v, 1) : ""}</td>`)
             .join("");
-          tr.innerHTML = `<td><code>${h.code}</code></td><td class="num">${h.rowNo}</td><td>${esc(h.name)}</td><td></td>${valsHtml}`;
+          tr.innerHTML = `<td><code>${esc(h.code)}</code></td><td class="num">${h.rowNo}</td><td>${esc(h.name)}</td><td>${esc(h.synonyms || "")}</td>${valsHtml}`;
           tr.onclick = () => { selectedIdx = i; renderRows(); };
           tr.ondblclick = () => pickHit(h);
           tb.appendChild(tr);
@@ -787,9 +822,9 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
         fixBtn.textContent = fixedFoodCol ? "Unfix" : "Fix";
         updateStickyCols();
       };
-      picBtn.onclick = () => {
+      picBtn.onclick = async () => {
         const cur = hits[selectedIdx];
-        if (cur) openMessageModal({ title: "LM_bild", message: `${cur.code} — ${cur.name}\n(No local bitmap file found in ${state.dataDir})` });
+        if (cur) await openFoodPictureModal(cur.code, cur.name);
       };
       modalBox.tabIndex = -1;
       modalBox.onkeydown = (e) => {
@@ -965,12 +1000,12 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
 
       const buildGridRows = () => {
         const rows = opts.map((o) => {
-          const g = roundHalfEven(o.grams);
+          const g = roundHalfUp(Math.fround(o.grams));
           return { label: o.label, gramsText: String(g), grams: g };
         });
         if (wastePct > 0) {
           rows.push({ label: "", gramsText: "", grams: 0, isStatic: true }); // Native separator before Kitchen waste (*PTR_DAT_0057ee00 + 1)
-          rows.push({ label: "Kitchen waste", gramsText: Number(wastePct.toFixed(1)), grams: 0, isStatic: true });
+          rows.push({ label: "Kitchen waste", gramsText: String(roundHalfUp(Math.fround(wastePct))), grams: 0, isStatic: true });
         }
         while (rows.length < PORTION_GRID_ROWS) rows.push({ label: "", gramsText: "", grams: 0, isStatic: true });
         return rows;
@@ -1028,7 +1063,7 @@ export async function openPortionsModal(targetRow = state.activeCell.row, { hide
         }
         const div = freqDiv();
         const raw = factor * base;
-        const g = div > 1 ? roundHalfEven(raw / div) : raw;
+        const g = div > 1 ? roundHalfUp(Math.fround(raw / div)) : raw;
         if (!Number.isFinite(g) || g <= 0) {
           closeModal();
           return;
@@ -1228,6 +1263,7 @@ export function openFoodSearchModal() {
       { label: "Reset", left: true, tabindex: 9, onClick: async (bd) => {
         selectedGroups.clear();
         criteriaState.clear();
+        activeCritIdx = activeMeta[0]?.index ?? 0;
         bd.querySelector("#ts-trackbar").value = "0";
         bd.querySelector("#ts-tb-val").textContent = "0";
         bd.querySelector("#ts-portion").checked = false;
@@ -1387,7 +1423,7 @@ export function openFoodSearchModal() {
               <option value="=" ${st.op === "=" ? "selected" : ""}>=</option>
               ${densityOpt}
             </select></td>
-            <td class="num"><input class="ts-amt" type="number" step="0.1" value="${esc(st.amount)}" style="width:66px;text-align:right" /></td>`;
+            <td class="num"><input class="ts-amt" type="text" inputmode="decimal" value="${esc(st.amount)}" style="width:66px;text-align:right" /></td>`;
           const opSel = tr.querySelector(".ts-op");
           const amtInp = tr.querySelector(".ts-amt");
           const markActive = () => {
@@ -2161,6 +2197,7 @@ export function openChooseNutrientsModal(onApply) {
           const lbl = m.name;
           div.innerHTML = `<span>${esc(lbl)}</span>`;
           div.onpointerdown = (e) => {
+            aEl.focus({ preventScroll: true });
             const movedIndices = availSelected.has(idx)
               ? availOrder.filter((x) => availSelected.has(x))
               : [idx];
@@ -2188,6 +2225,7 @@ export function openChooseNutrientsModal(onApply) {
               availAnchorIdx = aIdx;
             }
             syncSelectionClasses();
+            aEl.focus({ preventScroll: true });
           };
           div.ondblclick = () => {
             const movedIndices = availSelected.has(idx)
@@ -2212,6 +2250,7 @@ export function openChooseNutrientsModal(onApply) {
           div.innerHTML = `<span>${esc(lbl)}</span>`;
           div.onpointerdown = (e) => {
             if (locked) return;
+            sEl.focus({ preventScroll: true });
             const movedPositions = selSelected.has(pos)
               ? [...selSelected].filter((p) => p > 0).sort((a, b) => a - b)
               : [pos];
@@ -2244,6 +2283,7 @@ export function openChooseNutrientsModal(onApply) {
               selAnchorPos = pos;
             }
             syncSelectionClasses();
+            sEl.focus({ preventScroll: true });
           };
           div.ondblclick = () => {
             if (locked) return;
@@ -2256,6 +2296,30 @@ export function openChooseNutrientsModal(onApply) {
         });
         aEl.scrollTop = Math.min(prevAvailScroll, Math.max(0, aEl.scrollHeight - aEl.clientHeight));
         sEl.scrollTop = Math.min(prevSelScroll, Math.max(0, sEl.scrollHeight - sEl.clientHeight));
+      };
+
+      aEl.onkeydown = (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (!availOrder.length) return;
+          const rawIdx = (availAnchorIdx != null && availAnchorIdx >= 0 && availAnchorIdx < availOrder.length)
+            ? availAnchorIdx
+            : availOrder.findIndex((id) => availSelected.has(id));
+          const nextPos = e.key === "ArrowDown"
+            ? Math.min(availOrder.length - 1, rawIdx + 1)
+            : (rawIdx < 0 ? 0 : Math.max(0, rawIdx - 1));
+          availAnchorIdx = nextPos;
+          availSelected = new Set([availOrder[nextPos]]);
+          syncSelectionClasses();
+          aEl.querySelector(`.cn-item[data-aidx="${nextPos}"]`)?.scrollIntoView({ block: "nearest" });
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const movedIndices = availOrder.filter((x) => availSelected.has(x));
+          if (movedIndices.length) {
+            transferAvailToSel(movedIndices, active.length);
+            aEl.focus();
+          }
+        }
       };
 
       sEl.onkeydown = (e) => {
@@ -2289,6 +2353,9 @@ export function openChooseNutrientsModal(onApply) {
 
       bd.querySelectorAll('input[name="cn-pr"]').forEach((r) => {
         r.onchange = () => {
+          if (activePresetIdx >= 0 && draftPresets[activePresetIdx]) {
+            draftPresets[activePresetIdx].indices = [...active];
+          }
           activePresetIdx = parseInt(r.value, 10);
           applyActivePreset(draftPresets[activePresetIdx]?.indices || DEFAULT_DISPLAY_INDICES);
         };
@@ -2353,6 +2420,7 @@ export function openChooseNutrientsModal(onApply) {
       bd.querySelector("#cn-cancel").onclick = closeModal;
       bd.querySelector("#cn-help").onclick = () => openHelpModal("contents", 21);
       render();
+      aEl.focus({ preventScroll: true });
     },
   });
 }
@@ -2707,26 +2775,25 @@ export function openEnergyModal(onApplyTarget) {
           `Height: \\tab ${ep.heightCm} cm\\par `,
           `Weight: \\tab ${ep.weightKg} kg\\par `,
           `Sex: \\tab ${sexLbl}\\par `,
-          `BMI: \\tab ${formatNative(res.bmi, 1)} (Optimum: ${roundHalfEven(res.bmiOptLow)} - ${roundHalfEven(res.bmiOptHigh)})\\par\\par `,
+          `BMI: \\tab ${formatNative(res.bmi, 1)} (Optimum: ${roundHalfUp(res.bmiOptLow)} - ${roundHalfUp(res.bmiOptHigh)})\\par\\par `,
           `\\f0\\fs26\\b Activity / Kind of work\\b0\\fs24 \\par\\par `,
         ];
         if (ep.palIndex <= 4) {
-          rtf.push(`Kind of work: \\tab ${palNamesArr[ep.palIndex]}\\par `);
-        } else {
-          const actLabels = ["[0] Sleeping", "[2] Eating or sitting", ...DEFAULT_OPT_ACTIVITIES.map(([r, l], j) => {
-            const ci = ep.activityChoices?.[j] ?? -1;
-            return ci >= 0 && state.activities[ci] ? `[${state.activities[ci][0]}] ${state.activities[ci][1]}` : `[${r}] ${l}`;
-          })];
-          for (let r = 0; r < 9; r++) {
-            const min = ep.activityMinutes[r] || 0;
-            if (min > 0) {
-              const kj = (min / 60.0) * (ep.activityRates[r] || 0) * ep.weightKg;
-              const disp = state.kcal ? kj / 4.184 : kj;
-              rtf.push(`${escRtf(actLabels[r])}\\tab ${min} min (${roundHalfEven(disp)} ${uLbl})\\par `);
-            }
+          rtf.push(`Kind of work: \\tab ${palNamesArr[ep.palIndex]}\\par\\par `);
+        }
+        const actLabels = ["[0] Sleeping", "[2] Eating or sitting", ...DEFAULT_OPT_ACTIVITIES.map(([r, l], j) => {
+          const ci = ep.activityChoices?.[j] ?? -1;
+          return ci >= 0 && state.activities[ci] ? `[${state.activities[ci][0]}] ${state.activities[ci][1]}` : `[${r}] ${l}`;
+        })];
+        for (let r = 0; r < 9; r++) {
+          const min = ep.activityMinutes[r] || 0;
+          if (min > 0) {
+            const kj = (min / 60.0) * (ep.activityRates[r] || 0) * ep.weightKg;
+            const disp = state.kcal ? kj / 4.184 : kj;
+            rtf.push(`${escRtf(actLabels[r])}\\tab ${min} min (${roundHalfUp(disp)} ${uLbl})\\par `);
           }
         }
-        const fVal = (k, j) => `${roundHalfEven(state.kcal ? k : j)} ${uLbl}`;
+        const fVal = (k, j) => `${roundHalfUp(state.kcal ? k : j)} ${uLbl}`;
         const normW = ep.heightCm - 100;
         const diffW = ep.weightKg - normW;
         const pctDiff = normW > 0 ? Math.round((Math.abs(diffW) * 100) / normW) : 0;
@@ -2739,7 +2806,7 @@ export function openEnergyModal(onApplyTarget) {
         rtf.push(`Sum (Total requirement): \\tab ${fVal(res.totalKcal, res.totalKj)}\\par `);
         rtf.push(`Recommended (Opt. BMI ${midBmiVal}, ${formatNative(res.idealWeightKg, 1)} kg): \\tab ${fVal(res.recommendedKcal, res.recommendedKj)}\\par\\par `);
         rtf.push(`\\f0\\fs26\\b Comment to your body weight and energy requirement\\b0\\fs24\\par\\par `);
-        rtf.push(`With ${ep.weightKg} kg you are ${pctDiff}${dirLbl} your normal weight of ${roundHalfEven(normW)} kg. `);
+        rtf.push(`With ${ep.weightKg} kg you are ${pctDiff}${dirLbl} your normal weight of ${roundHalfUp(normW)} kg. `);
         rtf.push(`Normal weight is calculated as height minus 100. A better indicator for overweight is the BMI (body mass index) which is ${formatNative(res.bmi, 1)}. `);
         rtf.push(`The BMI is calculated as weight/(height*height). The optimum BMI is age dependent and would be ${midBmiVal} (${formatNative(res.idealWeightKg, 1)} kg). `);
         rtf.push(`In general a value below 18.5 is regarded as underweight, a value above 25 as overweight and a value above 30 as obesity. More important for the assessment of overweight is the distribution of body fat. The negative effect of overweight is mainly due to fat depots at the belly. Elsewhere fat depots are not so important.\\par\\par `);
@@ -3676,6 +3743,7 @@ export async function openFoodGroupsModal() {
   }
   if (!report?.hasEnergy) return;
   const fmtDistPct = (p) => `${fmtHalfUp(p, 1).padStart(6, " ")} %`;
+  const fmtCommaHalfUp = (v, dec = 1) => fmtHalfUp(v, dec).replace(".", ",");
   const fmtUnit = (u) => {
     const s = String(u || "");
     return s.length === 1 ? ` ${s}` : s;
@@ -3683,7 +3751,7 @@ export async function openFoodGroupsModal() {
   const tsv = [
     "Distribution of the foods to the food groups",
     "",
-    ["", " Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || "")].join("\t"),
+    ["", " Amount", ...idxs.map((ni) => state.meta?.[ni]?.short_name || ""), ""].join("\t"),
     "",
   ];
   for (const grp of report.groups || []) {
@@ -3711,26 +3779,27 @@ export async function openFoodGroupsModal() {
     }
     for (const it of blk.items || []) {
       const amt = Math.abs(it.grams - Math.round(it.grams)) < 1e-4 ? String(Math.round(it.grams)) : fmtHalfUp(it.grams, 1);
-      tsv.push([it.name, amt, ...(it.values || []).map((v) => v == null ? "" : fmtHalfUp(v, 1))].join("\t"));
+      tsv.push([it.name, amt, ...(it.values || []).map((v) => v == null ? "" : fmtCommaHalfUp(v, 1))].join("\t"));
     }
     tsv.push("");
-    tsv.push(["Sum for this meal: ", "", ...(blk.sumValues || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
-    tsv.push(["", "", ...(blk.pctValues || []).map((p, i) => blk.hasPctDen?.[i] ? `${fmtHalfUp(p, 1)}%` : " 0%")].join("\t"));
+    tsv.push(["Sum for this meal: ", "", ...(blk.sumValues || []).map((v) => fmtCommaHalfUp(v, 1))].join("\t"));
+    tsv.push(["", "", ...(blk.pctValues || []).map((p, i) => blk.hasPctDen?.[i] ? `${fmtCommaHalfUp(p, 1)}%` : " 0%")].join("\t"));
     tsv.push("");
   }
   if (tsv[tsv.length - 1] !== "") tsv.push("");
   tsv.push("");
-  tsv.push(["Sum: ", "", ...(report.totalDaily || []).map((v) => fmtHalfUp(v, 1))].join("\t"));
+  tsv.push(["Sum: ", "", ...(report.totalDaily || []).map((v) => fmtCommaHalfUp(v, 1))].join("\t"));
+  tsv.push("", "");
   await openGeneratedTsvPublic(tsv.join("\r\n"), "excel.txt");
 }
 
 export async function openAdjustEnergyModal() {
   if (!state.loaded) return;
-  const cachedEnergyRow = (state.displayMode === "TA" || state.displayMode === "AN")
+  const cachedKjRow = !state.kcal && (state.displayMode === "TA" || state.displayMode === "AN")
     ? state.workspaceResult?.analysis?.rows?.find((r) => r.index === 0)
     : null;
-  let curE = cachedEnergyRow?.amount || 0;
-  if (!cachedEnergyRow) {
+  let curE = cachedKjRow?.amount || 0;
+  if (!cachedKjRow) {
     try {
       const taWs = await invoke("compute_workspace", {
         rows: state.rows,
@@ -3738,13 +3807,14 @@ export async function openAdjustEnergyModal() {
         displayIndices: [0],
         recFile: state.recFile,
         recGroupIndex: state.recGroupIndex,
-        kcal: state.kcal,
+        kcal: false,
         days: state.days,
         use123058: state.use123058,
         targetEnergyKcal: state.targetEnergyKcal,
         displayMode: "TA",
       });
-      curE = taWs?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+      const rawKj = taWs?.analysis?.rows?.find((r) => r.index === 0)?.amount || 0;
+      curE = state.kcal ? rawKj / 4.184 : rawKj;
     } catch (err) {
       openMessageModal({ title: "Adjusting of energy", message: String(err) });
       return;
@@ -3754,7 +3824,7 @@ export async function openAdjustEnergyModal() {
     openMessageModal({ title: "Adjusting of energy", message: "The current food record has no energy to scale." });
     return;
   }
-  const curDisp = Number(Math.fround(curE).toPrecision(5));
+  const curDisp = roundHalfUp(curE);
   openInputBoxModal({
     title: "Adjusting of energy",
     prompt: `Please enter the desired energy in ${unitEnergyLabel()} (current: ${curDisp}):`,
@@ -3770,7 +3840,7 @@ export async function openAdjustEnergyModal() {
       commitMutation((s) => {
         s.rows.forEach((r) => {
           if (r.kind === "food" && (Number(r.grams) || 0) !== 0) {
-            r.grams = roundHalfEven(r.grams * factor);
+            r.grams = roundHalfUp(Math.fround(r.grams * factor));
             r.gramsText = null;
             r.portion = "";
           }
@@ -3815,6 +3885,7 @@ export function openHelpModal(mode = "contents", initialTopic = 0) {
         </div>`,
       onMount: (bd) => {
         bd.querySelector("#ti-ok").onclick = closeModal;
+        bd.querySelector("#ti-ok")?.focus();
         bd.querySelector(".tintro-center")?.addEventListener("click", async (e) => {
           const link = e.target.closest?.("a[data-ext]");
           if (!link) return;

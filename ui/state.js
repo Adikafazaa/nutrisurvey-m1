@@ -1,6 +1,12 @@
 export const MIN_GRID_ROWS = 399;
 
-// Delphi FloatToStrF / Round uses Round-Half-to-Even (Banker's Rounding)
+export function roundHalfAway(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? -Math.floor(-n + 0.5) : Math.floor(n + 0.5);
+}
+
+// Legacy alias kept exported for untouched callers outside this task
 export function roundHalfEven(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
@@ -14,9 +20,22 @@ export function roundHalfEven(v) {
 
 export function formatNative(v, dec = 1) {
   if (v == null || Number.isNaN(Number(v))) return "";
+  const f = Math.fround(Number(v));
   const scale = 10 ** dec;
-  const r = roundHalfEven(Number(v) * scale) / scale;
-  return (Math.abs(r) < 1e-9 ? 0 : r).toFixed(dec);
+  const r = roundHalfAway(f * scale) / scale;
+  return (Object.is(r, -0) || Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
+}
+
+// Delphi ListBox1 uses FUN_00489234(5, 1, val): FloatToStrF(val, ffFixed, 5, 1),
+// which drops fractional digits to 0 when integer part reaches 5+ digits (|v| >= 10000) and pads .0.
+export function formatPanelNative(v, dec = 1, maxSigDigits = 5) {
+  if (v == null || Number.isNaN(Number(v))) return "";
+  const f = Math.fround(Number(v));
+  if (dec > 0 && maxSigDigits > 0 && Math.abs(f) >= 10 ** (maxSigDigits - 1)) {
+    const r = roundHalfAway(f);
+    return (Object.is(r, -0) || Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
+  }
+  return formatNative(f, dec);
 }
 
 export function parseNativeFloat(s) {

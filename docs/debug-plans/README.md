@@ -1,15 +1,15 @@
 # NutriSurvey Native vs M1 — Master Index & Tracker Perencanaan Debug (`docs/debug-plans/`)
 
-**Checkpoint Baseline M1:** `45c78b6ea216feff544fa3df4304dd049b74ef15` (branch `testing-improvement-UI`)  
+**Repositori & Baseline M1:** Branch `main` (`HEAD: 9c739ea`; baseline perencanaan awal `45c78b6ea216feff544fa3df4304dd049b74ef15`)  
 **Sumber Ground Truth Native:** `D:\KULIAH-2\SAYANGG\NUTRISURVEY-RE` (`notes/decompiled_app_all.c`, `notes/disasm_app_all.asm`, `notes/all_dfms.txt`, `20-idr/forms/*.dfm`, `20-idr/pe_resources/rt_strings.json`, `00-original/sprache.dat`)  
 **Codebase Aktual M1:** `D:\KULIAH-2\SAYANGG\nutrisurvey-m1` (`src-tauri/src/` & `ui/`)  
-**Dokumen Kalibrasi:** `C:\Users\Adika\orca\workspaces\nutrisurvey-m1\main\docs\pelengkap\NutriSurvey Native vs M1 - Daftar Fitur & Catatan Debug.docx`, [CONTOH_FITUR_TPORTIONEN.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/CONTOH_FITUR_TPORTIONEN.md), dan bukti UI fiktif `= 180 g.jpeg`.
+**Dokumen Kalibrasi:** `D:\KULIAH-2\SAYANGG\nutrisurvey-m1\docs\pelengkap\NutriSurvey Native vs M1 - Daftar Fitur & Catatan Debug.docx`, [CONTOH_FITUR_TPORTIONEN.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/CONTOH_FITUR_TPORTIONEN.md), dan bukti UI lama [= 180 g.jpeg](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/pelengkap/%3D%20180%20g.jpeg).
 
 ---
 
 ## 1. Aturan Batasan Mutlak (Strict Forensics Rules)
 
-1. **Strict Design-Only:** Fase perencanaan debug ini **TIDAK mengubah satu baris pun kode** di `src-tauri/` atau `ui/`, serta **TIDAK menjalankan compile, build binary, bundling, maupun `cargo test`**.
+1. **Strict Design-Only (Fase Audit & Perencanaan):** Saat mengaudit fitur `[PENDING]`, fase perencanaan debug ini **TIDAK mengubah satu baris pun kode** di `src-tauri/` atau `ui/`, serta **TIDAK menjalankan compile, build binary, bundling, maupun `cargo test`** sebelum persetujuan User.
 2. **Strict 1-Fitur = 1-File Decomposition:** Setiap fitur/sub-fitur aktif berdiri dalam 1 file `.md` tersendiri sesuai pohon direktori di bawah.
 3. **Anti-Improvisation & Zero-Creep Law:** Untuk seluruh fitur non-paten, tidak boleh ada pembelaan terhadap kontrol UI, panel pembacaan, atau rumus kalkulasi fiktif yang tidak ada di `nutrisurvey.exe`. Semua elemen tambahan M1 wajib ditandai **`[INVENTION / REMOVE]`** (pengecualian hanya untuk adaptasi tema dark-mode & kompatibilitas OS x86/ARM64).
 4. **Evidence-First:** Setiap klaim perilaku Native wajib menunjuk prosedur/offset pada `NUTRISURVEY-RE`, dan setiap kondisi M1 wajib menunjuk file & nomor baris aktual pada `nutrisurvey-m1`.
@@ -23,17 +23,49 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 
 | Kode | Nama Fitur | Alasan Penguncian | Target Kode yang Dikunci (Read-Only) |
 | :--- | :--- | :--- | :--- |
-| **`1.3.2`** | Printout of the current food record (`Ctrl+P`) | **Berbagi 100% handler identik** dgn `2.11 Report` (`TMain__GesamtanalyseganzClick` di native / `openPrintoutModal(false)` di `ui/header.js:117`, `ui/app.js:342,406`) | `openPrintoutModal(false)` di `ui/modals.js`, menu item `Ctrl+P` |
-| **`1.3.4`** | Diagram (`Ctrl+G`) | Dipatenkan (alur grafik utama `TGrafikForm`) | `openChartModal` & shortcut `Ctrl+G` |
-| **`2.11`** | Report (Icon Toolbar) | Dipatenkan oleh user (termasuk fitur tambahan `Copy` / output laporan) | `tb-print` & `openPrintoutModal(false)` |
-| **`2.12`** | Chart (Icon Toolbar) | Dipatenkan (alur grafik utama `TGrafikForm`) | `tb-chart` & `openChartModal` |
-| **`3.4`** | Display options — Print | Dipatenkan oleh user (termasuk pratinjau TNR, tab-stops `Copy Text`, & jalur `NC` -> `excel.txt`) | `btn-print-box` & `openPrintoutModal(true)` |
-| **`3.9`** | Display options — `NC` (Display of nutrient content) | Dipatenkan beserta seluruh keterkaitannya dgn Worksheet Main | Toggle `NC` di `ui/header.js`, handler di `ui/app.js`, kolom `NC` di `ui/grid.js` |
-| **`5.1.2`** | `<nama file / Untitled> - Editor` (`TMainForm` — RTF Viewer & Editor) | Membawahi `openRtfPreviewModal`, `renderRtfPreviewHtml`, `buildWordTabHtml`, dan tombol `Copy Text` milik fitur paten `Report` & `Print` | `openRtfPreviewModal` & helper RTF preview/copy di `ui/modals.js` |
-| **`5.2.9`** | Chart — Diagram perbandingan rekomendasi (`TGrafikForm`) | Dipatenkan oleh user | `openChartModal` di `ui/modals.js` |
+| **`1.3.2`** | Printout of the current food record (`Ctrl+P`) | **Berbagi 100% handler identik** dgn `2.11 Report` (`TMain__GesamtanalyseganzClick` di native / `openPrintoutModal(false)` di `ui/header.js:126`, `ui/app.js:583,742`) | `openPrintoutModal(false)` di `ui/modals.js#L3064`, menu item `Ctrl+P` |
+| **`1.3.4`** | Diagram (`Ctrl+G`) | Dipatenkan (alur grafik utama `TGrafikForm`) | `openChartModal` di `ui/modals.js#L3023` & shortcut `Ctrl+G` |
+| **`2.11`** | Report (Icon Toolbar) | Dipatenkan oleh user (termasuk fitur tambahan `Copy` / output laporan) | `tb-print` (`ui/header.js#L425`) & `openPrintoutModal(false)` |
+| **`2.12`** | Chart (Icon Toolbar) | Dipatenkan (alur grafik utama `TGrafikForm`) | `tb-chart` (`ui/header.js#L426`) & `openChartModal` |
+| **`3.4`** | Display options — Print | Dipatenkan oleh user (termasuk pratinjau TNR, tab-stops `Copy Text`, & jalur `NC` -> `excel.txt`) | `btn-print-box` (`ui/header.js#L490`) & `openPrintoutModal(true)` |
+| **`3.9`** | Display options — `NC` (Display of nutrient content) | Dipatenkan beserta seluruh keterkaitannya dgn Worksheet Main | Toggle `NC` di `ui/header.js#L495`, handler di `ui/app.js#L576`, kolom `NC` di `ui/grid.js` |
+| **`5.1.2`** | `<nama file / Untitled> - Editor` (`TMainForm` — RTF Viewer & Editor) | Membawahi `openRtfPreviewModal`, `renderRtfPreviewHtml`, `buildWordTabHtml`, dan tombol `Copy Text` milik fitur paten `Report` & `Print` | `openRtfPreviewModal` (`ui/modals.js#L489`) & helper RTF preview/copy di `ui/modals.js#L358-L554` |
+| **`5.2.9`** | Chart — Diagram perbandingan rekomendasi (`TGrafikForm`) | Dipatenkan oleh user | `openChartModal` di `ui/modals.js#L3023` |
 
 **Penguncian Parsial di dalam Entri Aktif `5.1.1`:**
-- Pada **`5.1.1 NutriSurvey for Windows (TMain)`**, komponen **Worksheet Main (Row, Column, & Cells)** di `ui/grid.js` dan stylesheet grid terkait di `ui/index.html` berstatus **`[FROZEN — DO NOT TOUCH]`**. Audit `5.1.1` hanya boleh mencakup rangka shell form non-grid, dan fitur lain (Edit/Headings/Portions) hanya boleh memanggil hook state/mutasi yang sudah ada (`commitMutation`, `syncWorkspace`) tanpa mengubah layout, z-index, cell clipping, scrolling, maupun mekanika dasar Row/Column/Cells.
+- Pada **`5.1.1 NutriSurvey (TMain — Title Rebranded)`**, komponen **Worksheet Main (Row, Column, & Cells)** di `ui/grid.js` dan struktur HTML shell/grid terkait di `ui/index.html` berstatus **`[FROZEN — DO NOT TOUCH]`**. Audit `5.1.1` hanya boleh mencakup rangka shell form non-grid, dan fitur lain (Edit/Headings/Portions/Context Menu) hanya boleh memanggil hook state/mutasi atau hook DOM eksternal (`commitMutation`, `syncWorkspace`, `enhanceGridContextMenu`) tanpa mengubah layout, z-index, cell clipping, scrolling, maupun mekanika dasar Row/Column/Cells.
+
+---
+
+## 2B. Daftar Penyesuaian Khusus Non-Native (`Intentional User Overrides & Adaptasi M1`)
+
+Daftar berikut merangkum seluruh perubahan/permintaan eksplisit User atau konsesi batas Zona Beku dari Tahap `01–09` yang **sengaja tidak sejalan 1:1 dengan Native** dan **wajib dipertahankan** selama audit Tahap `10`:
+
+1. **Rebranding Judul Aplikasi & Title Bar (`1.1.1`–`1.1.4`, `1.2.8`, `5.1.1`):** Judul jendela utama adalah **`"NutriSurvey"`** (kosong/setelah `New`) dan **`"NutriSurvey - <path>"`** (saat `.epl` terbuka/tersimpan) **tanpa** akhiran `"for Windows"` maupun tempelan komentar `footerLines[2]` (`ui/header.js#L558`, `ui/app.js#L390-L391`). Tag `<title>NutriSurvey M1</title>` di `ui/index.html#L6` tetap utuh (`[FROZEN]`).
+2. **Konten Khusus `Help > Info` / `5.1.3 About (TIntro)` (`1.6.2 [USER_OVERRIDE]`):** Memakai judul **`"Nutrisurvey for Nutritionist"`**, afiliasi 2 baris (*`SEAMEO-TROPMED RCCN-University of Indonesia,`* / *`National Institute of Technology, Ibn Khaldun University Bogor`*), baris kontak tambahan pribadi User (`E-Mail: adikafaza21@gmail.com` & `Internet: https://github.com/Adikafazaa`) + peluncur eksternal `open_external_url_cmd`, serta 3 baris atribusi **`"Non-Commercial Rust Rebuild"`** / **`"Reverse-engineered & rebuilt using Rust"`** / **`"With full respect for the original NutriSurvey author"`** (`ui/modals.js#L3791-L3835`).
+3. **Set Ikon SVG Monokrom & Tema Modern Dark/Light (`07` & `ui/styles.css`):** Set ikon SVG **`ICONS` M1** di `ui/icons.js` dipertahankan (`2.1–2.17` `Q2=A`), `.toolbar-row` memakai `flex-wrap: wrap` (`Q3=A1`), `#tb-cut`/`#tb-copy` tetap memakai baris aktif terakhir walau fokus berada di kontrol luar grid (`Q5=A`), `#tb-nutrients` tanpa prompt tambahan (`Q7=A`), `#tb-anthro` mempertahankan `requiresHandler` (`Q8=A`), serta tema gelap/terang (`--bg`, `--card`, `--accent`) dan gaya tabel sticky solid HEX (`#lf-htbl`, `#gb-htbl`, `#re-tbl`, `.be-tbl`).
+4. **Workaround Zona Terlarang & Kompatibilitas Platform Modern (`01`–`09`):**
+   - `1.6.1` / `5.3.4` (`ui/help_topics.js`): In-App HTML Help Viewer (26 topik verbatim `help.chm`, dibersihkan dari gaya inline terang agar kontras di tema gelap/terang) menggantikan binary Windows `.chm` (`hh.exe`).
+   - `1.5.1` / `5.2.19` (`Options`): `#op-diagram` (`Print with diagram`) & hidden `#op-rtf` (`"noname.rtf"`) dipertahankan demi integrasi `[FROZEN] Report` & `5.1.2`; path executable `winword.exe`/OpenOffice ditiadakan (`1B, 2A, 3B`).
+   - `1.5.5` / `5.2.23` (`FKonvert`): `CheckBox2` & `CheckBox3` lama disembunyikan (`1A`).
+   - `09` (`4.2`/`5.1.4`, `4.3`/`5.2.3`, `4.4`/`5.2.2`): `"Recipe composition"` tampil di semua baris pangan dengan *silent no-op* non-resep & validasi `_`/`X`/`Y`, difilter (`pictureCodes`, `availableGroupPrefixes`) dan dinavigasi keyboard lewat hook eksternal (`ui/header.js#L250-L390`, `ui/app.js#L760-L778`) di luar `ui/grid.js` (`disabled: !isFood` pada `"Portion sizes"` di `grid.js` dibiarkan sampai pasca-freeze).
+   - `08` (`3.1`–`3.8`): Atribut `title` & placeholder `DGE2000` di `ui/index.html#L21` dipertahankan (`[FROZEN]`); `DAYS_ARROW_MAX = 100` pada panah stepper + live `oninput` & clamp `onblur` (`3.3` `Q5=A1`).
+   - `1.3.5` (`Ctrl+D`): dukungan opsional `customDeficitMap` (`localStorage["nsm1_deficit_foods"]`, `ui/modals.js#L3615-L3632`) bila masih tersedia; Tab 4 `1.5.4` sendiri telah beralih membaca/menulis `DECKUNG.DAT` langsung (`parse_deckung`/`save_deckung`) dan menghapus key legacy tersebut.
+   - `1.3.3` (`Analysis of several food records`): menjaga tampilan visual `disabled` checkbox/radio antar-mode (`&Excel` vs `&Text`), menyertakan baris `Mean` pada `result.txt` saat > 1 file (`Q3=Opsi 1`), serta menampilkan peringatan saat `0` file dipilih (`Q5=Opsi 1`).
+   - `1.3.8` (`Adjusting the energy...`): menjaga dialog peringatan Anti Data-Loss saat energi aktual atau target `<= 0` (`Q2=Opsi A`).
+   - `1.3.9` (`Shopping list`): menambahkan riwayat persisten `.epl` di `localStorage["nsm1_shopping_history"]` dengan multi-select (0 terpilih saat awal, `Q4=Opsi B`).
+   - `1.5.1` (`Options`, `1B, 2A, 3B`): selain `#op-diagram`/`#op-rtf`, `Save and Close` menyimpan preferensi di `localStorage["nsm1_prefs"]` (tidak menulis balik ke `winebis.ini` instalasi) dan `Reset` hanya me-reset opsi dialog Options tanpa menghapus preset/kolom `F3` & `Recent Files`.
+5. **Perlindungan Anti Data-Loss Disetujui di Atas Native (`01`–`05`):**
+   - `1.1.3`/`1.1.4` (`5.3.1`): `defaultPath` `<dataDir>/noname.epl` lintas-OS & filter dialog OS `*.epl`.
+   - `1.1.6`: auto-prune *dead path* saat `Open Error` & normalisasi case/slash Windows.
+   - `1.2.1–1.2.5`, `1.2.7`: dukungan rentang seleksi multi-baris (`selectedRowRange()`).
+   - `1.2.6`: lindungi baris pangan `grams === 0` (`r && r.kind !== "empty"`).
+   - `1.3.12`: muat `foodfreq.dat` in-memory tanpa menimpa `noname.epl` di disk.
+   - `1.3.13` (`5.2.12`): konfirmasi `confirmDiscardOrSaveAs` sebelum `Transfer` ke grid utama.
+   - `1.4.4` (`5.2.17`): sisip porsi tepat di bawah `Standard portion:` makanan aktif (anti salah-kait).
+   - `1.4.6` (`5.2.18`): memanggil `confirmDiscardOrSaveAs(() => { doNewPlanReset(); ... })` segera saat menu diklik (`1B` — sesuai urutan `0x562300` Native yang memakai dialog konfirmasi `1.1.1` Anti Data-Loss alih-alih menunda reset sampai `Copy to main spreadsheet`).
+   - `1.4.2`/`1.4.3`/`1.4.5`/`1.4.8`/`1.5.3`–`1.5.6`: clear atribut `ReadOnly` & buat backup `.bak` sebelum menulis berkas `.dat`/`.rcd`.
+6. **Deferred Post-Freeze Backlog (`ui/grid.js` — lihat Bagian 5):** `Double-click kolom Food` (inline edit / select-all) dan `ContextMenu` / `Shift+F10` + tutup `cell-editor` saat klik kanan.
 
 ---
 
@@ -42,9 +74,9 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 - **Total Entri Master:** `110`
 - **`[FROZEN / PATENTED — DO NOT TOUCH]` (SKIP):** `8` (`1.3.2`, `1.3.4`, `2.11`, `2.12`, `3.4`, `3.9`, `5.1.2`, `5.2.9`)
 - **Total File `.md` Aktif:** `102`
-  - **`[DONE]`:** `71` (`1.1.1_new_ctrl_n.md`, `1.1.2_open_ctrl_o.md`, `1.1.3_save_ctrl_s.md`, `1.1.4_save_as.md`, `1.1.5_exit_alt_f4.md`, `1.1.6_recent_files.md`, `1.2.1_cut_ctrl_x.md`, `1.2.2_copy_ctrl_c.md`, `1.2.3_paste_ctrl_v.md`, `1.2.4_delete_contents_ctrl_del.md`, `1.2.5_insert_line_ins.md`, `1.2.6_delete_empty_lines.md`, `1.2.7_headings_ctrl_u.md`, `1.2.8_information_for_the_food_record.md`, `1.3.1_energy_requirement_ctrl_e.md`, `1.3.3_analysis_of_several_food_records.md`, `1.3.5_foods_for_deficit_supply_ctrl_d.md`, `1.3.6_food_group_distribution.md`, `1.3.7_sorting_food_record_for_nutrient_content.md`, `1.3.8_adjusting_energy_of_current_food_record.md`, `1.3.9_shopping_list.md`, `1.3.10_food_frequency_change_structure.md`, `1.3.11_food_frequency_print.md`, `1.3.12_food_frequency_enter_data.md`, `1.3.13_diet_history.md`, `1.3.14_hidden_items_calculations.md`, `1.4.1_search_foods_for_nutrients_ctrl_f.md`, `1.4.2_modify_food_database.md`, `1.4.3_include_more_foods_from_other_databases.md`, `1.4.4_change_portion_sizes.md`, `1.4.5_save_food_record_as_recipe.md`, `1.4.6_change_a_recipe.md`, `1.4.7_save_foods_in_a_file.md`, `1.4.8_import_foods_from_file.md`, `1.5.1_options.md`, `1.5.2_choose_nutrients_f3.md`, `1.5.3_read_and_change_recommendations.md`, `1.5.4_modification_of_nutrient_description_headings_groups.md`, `1.5.5_import_data_from_previous_version.md`, `1.5.6_individual_anthropometric_assessment.md`, `1.5.7_hidden_items_extras.md`, `1.6.1_contents_f1.md`, `1.6.2_info.md`, `1.6.3_hidden_items_help.md`, `2.1_new_food_record.md`, `2.2_open_food_record.md`, `2.3_save_food_record.md`, `2.4_cut_lines.md`, `2.5_copy_lines.md`, `2.6_insert_lines_paste.md`, `2.7_insert_empty_line.md`, `2.8_delete_content_of_line.md`, `2.9_headings.md`, `2.10_calculation_of_energy_requirement.md`, `2.13_food_search.md`, `2.14_nutrient_selection.md`, `2.15_anthropometry_child.md`, `2.16_help.md`, `2.17_hidden_toolbar_icons.md`, `3.1_dropdown_profil_rekomendasi_rcd.md`, `3.2_tombol_portion.md`, `3.3_spinbox_days.md`, `3.5_display_options_ta_total_analysis.md`, `3.6_display_options_a_percent_recommendation.md`, `3.7_display_options_fa_food_analysis.md`, `3.8_display_options_ma_meal_analysis.md`, `4.1_portion_sizes.md`, `4.2_recipe_composition.md`, `4.3_picture_for_food_recipe.md`, `4.4_24_grup_pangan_bls_resep.md`, `5.2.4_selection_of_portions_tportionen.md`)
+  - **`[DONE]`:** `91` (`01`–`09` penuh, `5.1` [`5.1.1`, `5.1.3`, `5.1.4`], `5.2` Core Workflow [`5.2.1`, `5.2.2`, `5.2.4`, `5.2.6` non-chart, `5.2.13`–`5.2.21`], `5.3` [`5.3.1`–`5.3.4`], dan `5.4`)
   - **`[IN_PROGRESS]`:** `0` (—)
-  - **`[PENDING]`:** `31` (dikerjakan satu per satu secara bertahap)
+  - **`[PENDING]`:** `11` (`5.2` hasil Triage: `3` Chart skip [`5.2.7`, `5.2.10`, `5.2.25`] + `8` utilitas opsional [`5.2.3`, `5.2.5`, `5.2.8`, `5.2.11`, `5.2.12`, `5.2.22`, `5.2.23`, `5.2.24`])
 
 ---
 
@@ -165,54 +197,54 @@ Berdasarkan instruksi user dan hasil Clarification Gate Fase 0, **8 entri fitur/
 ### 10. Modals & Overlays (`10-modals-and-overlays/`) [32 Aktif + 2 FROZEN]
 
 #### 10.1 Utama & Bersama (`5.1-utama-dan-bersama/`) [3 Aktif + 1 FROZEN]
-| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan & Target Kode / Penyesuaian Non-Native |
 | :--- | :--- | :--- | :--- | :--- |
-| `5.1.1` | NutriSurvey for Windows (`TMain`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.1_nutrisurvey_for_windows_tmain.md` | `[PENDING]` | **Worksheet Main (`Row/Column/Cells`) di dalam `5.1.1` = `[FROZEN — DO NOT TOUCH]`** |
-| `5.1.2` | `<nama file / Untitled> - Editor` (`TMainForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Membawahi `openRtfPreviewModal` & `Copy Text` fitur paten |
-| `5.1.3` | About (`TIntro`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.3_about_tintro.md` | `[PENDING]` | Rujuk silang: konten kustom *Intentional User Override* & 4 hyperlink eksternal modal `Help > Info` sudah `[DONE]` via `1.6.2`; audit terpisah menyusul |
-| `5.1.4` | Inline Overlay: Recipe composition (`TMain.ListBox2`) | `10-modals-and-overlays/5.1-utama-dan-bersama/5.1.4_inline_overlay_recipe_composition_listbox2.md` | `[PENDING]` | — |
+| `5.1.1` | NutriSurvey (`TMain` — Title Rebranded) | [5.1.1_nutrisurvey_for_windows_tmain.md](10-modals-and-overlays/5.1-utama-dan-bersama/5.1.1_nutrisurvey_for_windows_tmain.md) | `[DONE]` | Verified PASS 100% (`Q1,Q2` Opsi A: `"maximized": true` & `"title": "NutriSurvey"`, title `"Warning"` + `sp[59]`/`sp[108]` di `exitApp`; `ui/grid.js` & `ui/index.html` = **0 diff `[FROZEN]`**) |
+| `5.1.2` | `<nama file / Untitled> - Editor` (`TMainForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Membawahi `openRtfPreviewModal` (`ui/modals.js#L489`), `renderRtfPreviewHtml`, `buildWordTabHtml`, `openRawRtf`, & `Copy Text` (`ui/modals.js#L358-L554`). |
+| `5.1.3` | About (`TIntro`) | [5.1.3_about_tintro.md](10-modals-and-overlays/5.1-utama-dan-bersama/5.1.3_about_tintro.md) | `[DONE]` | Verified PASS 100% (`Q8` Opsi A: fokus awal `#ti-ok` [`Enter` tutup] di `ui/modals.js#L3843`; seluruh `[USER_OVERRIDE]` `1.6.2` tetap utuh). |
+| `5.1.4` | Inline Overlay: Recipe composition (`TMain.ListBox2`) | [5.1.4_inline_overlay_recipe_composition_listbox2.md](10-modals-and-overlays/5.1-utama-dan-bersama/5.1.4_inline_overlay_recipe_composition_listbox2.md) | `[DONE]` | Verified PASS 100% (`Q7` Opsi A: format 3 baris pembuka Native + `<gram> g <bahan>` & font `Courier New` bold `11px`; guard batch `09` utuh). |
 
 #### 10.2 25 Modal Aktif (`5.2-modal-aktif/`) [24 Aktif + 1 FROZEN]
-| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan & Target Kode / Penyesuaian Non-Native |
 | :--- | :--- | :--- | :--- | :--- |
-| `5.2.1` | Headings (`TUberschriften`) | `.../5.2-modal-aktif/5.2.1_headings_tuberschriften.md` | `[PENDING]` | — |
-| `5.2.2` | Food selection (`TLebensmittelwahl`) | `.../5.2-modal-aktif/5.2.2_food_selection_tlebensmittelwahl.md` | `[PENDING]` | — |
-| `5.2.3` | LM_bild / Picture (`TLM_bild`) | `.../5.2-modal-aktif/5.2.3_lm_bild_picture_tlm_bild.md` | `[PENDING]` | — |
-| `5.2.4` | Selection of portions (`TPortionen`) | [5.2.4_selection_of_portions_tportionen.md](file:///D:/KULIAH-2/SAYANGG/nutrisurvey-m1/docs/debug-plans/10-modals-and-overlays/5.2-modal-aktif/5.2.4_selection_of_portions_tportionen.md) | `[DONE]` | Pilot 2 lolos uji manual: koreksi `'w'` vs `'d'`, hapus `= 180 g` & creep factor/picture, guard `Kitchen waste` |
-| `5.2.5` | Portionsbilder (`TPortionSize`) | `.../5.2-modal-aktif/5.2.5_portionsbilder_tportionsize.md` | `[PENDING]` | — |
-| `5.2.6` | Energiebedarf und Anthropometrie (`TEnergy`) | `.../5.2-modal-aktif/5.2.6_energiebedarf_und_anthropometrie_tenergy.md` | `[PENDING]` | — |
-| `5.2.7` | Chart — Weight reduction / gain (`TGrafikFormG`) | `.../5.2-modal-aktif/5.2.7_chart_weight_reduction_gain_tgrafikformg.md` | `[PENDING]` | — |
-| `5.2.8` | Analysis of several food records (`TManalys`) | `.../5.2-modal-aktif/5.2.8_analysis_of_several_food_records_tmanalys.md` | `[PENDING]` | — |
-| `5.2.9` | Chart — Diagram rekomendasi (`TGrafikForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` |
-| `5.2.10` | Chart — Sorting nutrient content (`TGrafikFormN`) | `.../5.2-modal-aktif/5.2.10_chart_sorting_nutrient_content_tgrafikformn.md` | `[PENDING]` | — |
-| `5.2.11` | Shopping list (`TEinkauf`) | `.../5.2-modal-aktif/5.2.11_shopping_list_teinkauf.md` | `[PENDING]` | — |
-| `5.2.12` | Diet History (`TInterview`) | `.../5.2-modal-aktif/5.2.12_diet_history_tinterview.md` | `[PENDING]` | — |
-| `5.2.13` | Food search (`TSearch`) | `.../5.2-modal-aktif/5.2.13_food_search_tsearch.md` | `[PENDING]` | — |
-| `5.2.14` | Food (`TLebensmittel`) | `.../5.2-modal-aktif/5.2.14_food_tlebensmittel.md` | `[PENDING]` | — |
-| `5.2.15` | Food database selection (`TFoodselform`) | `.../5.2-modal-aktif/5.2.15_food_database_selection_tfoodselform.md` | `[PENDING]` | — |
-| `5.2.16` | Include more foods (`TGesamtBls`) | `.../5.2-modal-aktif/5.2.16_include_more_foods_tgesamtbls.md` | `[PENDING]` | — |
-| `5.2.17` | Portion sizes (`TPortionsgroessen`) | `.../5.2-modal-aktif/5.2.17_portion_sizes_tportionsgroessen.md` | `[PENDING]` | — |
-| `5.2.18` | Reading/changing recipes (`TRezepte`) | `.../5.2-modal-aktif/5.2.18_reading_changing_recipes_trezepte.md` | `[PENDING]` | — |
-| `5.2.19` | Options (`TOptionen`) | `.../5.2-modal-aktif/5.2.19_options_toptionen.md` | `[PENDING]` | — |
-| `5.2.20` | Nutrient selection (`TNaehrstoffwahl`) | `.../5.2-modal-aktif/5.2.20_nutrient_selection_tnaehrstoffwahl.md` | `[PENDING]` | — |
-| `5.2.21` | Reading/changing recommendations (`TEmpfehlungen`) | `.../5.2-modal-aktif/5.2.21_reading_changing_recommendations_tempfehlungen.md` | `[PENDING]` | — |
-| `5.2.22` | Nutrient desc, headings & groups (`TBeschreibungen`) | `.../5.2-modal-aktif/5.2.22_modification_nutrient_desc_headings_groups_tbeschreibungen.md` | `[PENDING]` | — |
-| `5.2.23` | FKonvert (`TFKonvert`) | `.../5.2-modal-aktif/5.2.23_fkonvert_tfkonvert.md` | `[PENDING]` | — |
-| `5.2.24` | Anthropometry (`Tanth_cf`) | `.../5.2-modal-aktif/5.2.24_anthropometry_tanth_cf.md` | `[PENDING]` | Rujuk silang: cakupan inti telah diaudit & disinkronkan via `1.5.6` (`[DONE]`); verifikasi audit terpisah tetap menyusul |
-| `5.2.25` | Chart — Anthropometry (`TGrafikanthro`) | `.../5.2-modal-aktif/5.2.25_chart_anthropometry_tgrafikanthro.md` | `[PENDING]` | Rujuk silang: sub-modal kurva `TGrafikanthro` telah diaudit & disinkronkan via `1.5.6` (`[DONE]`); verifikasi audit terpisah tetap menyusul |
+| `5.2.1` | Headings (`TUberschriften`) | [5.2.1_headings_tuberschriften.md](10-modals-and-overlays/5.2-modal-aktif/5.2.1_headings_tuberschriften.md) | `[DONE]` | Rujuk silang `1.2.7` `[DONE]` (`ui/modals.js#L1135-L1214`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.2` | Food selection (`TLebensmittelwahl`) | [5.2.2_food_selection_tlebensmittelwahl.md](10-modals-and-overlays/5.2-modal-aktif/5.2.2_food_selection_tlebensmittelwahl.md) | `[DONE]` | Verified PASS 100% (`Q2, Q3` Opsi A: `core.rs` `synonyms` & `has_picture`; `ui/modals.js`: kolom `Synonyms`, kosong `<0`, `#fs-pic` dinamis -> `openFoodPictureModal`, jaga `Sort` M1). |
+| `5.2.3` | LM_bild / Picture (`TLM_bild`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.3_lm_bild_picture_tlm_bild.md` | `[PENDING]` | Rujuk silang `4.3` `[DONE]`: `openFoodPictureModal` (`ui/modals.js#L664-L686`) & modal `find_food_picture_cmd` (`ui/modals_extra.js`); verifikasi layout `TLM_bild` (`589x406`) menyusul. |
+| `5.2.4` | Selection of portions (`TPortionen`) | [5.2.4_selection_of_portions_tportionen.md](10-modals-and-overlays/5.2-modal-aktif/5.2.4_selection_of_portions_tportionen.md) | `[DONE]` | Pilot 2 lolos uji manual (`ui/modals.js#L914-L1101`): koreksi `'w'` vs `'d'`, hapus `= 180 g` & creep factor/picture, guard `Kitchen waste`. |
+| `5.2.5` | Portionsbilder (`TPortionSize`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.5_portionsbilder_tportionsize.md` | `[PENDING]` | Target `openPortionPicturesModal` (`ui/modals.js#L863-L913`); dipanggil dari `5.2.4` (`#po-pics`) + `portionShapeSvg`. |
+| `5.2.6` | Energiebedarf und Anthropometrie (`TEnergy`) | [5.2.6_energiebedarf_und_anthropometrie_tenergy.md](10-modals-and-overlays/5.2-modal-aktif/5.2.6_energiebedarf_und_anthropometrie_tenergy.md) | `[DONE]` | Rujuk silang `1.3.1` `[DONE]` (`ui/modals.js#L2617-L2921`, `core.rs`): audit Kloter 2 `[ALREADY MATCH]` non-chart/non-print (`0` ubah kode; `5.2.7` & Print/Chart tetap terisolasi/`[FROZEN]`). |
+| `5.2.7` | Chart — Weight reduction / gain (`TGrafikFormG`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.7_chart_weight_reduction_gain_tgrafikformg.md` | `[PENDING]` | Rujuk silang `1.3.1` `[DONE]` (`openWeightDiagramModal`, `ui/modals.js#L2361-L2584`; terisolasi dari `5.2.9 [FROZEN]`). |
+| `5.2.8` | Analysis of several food records (`TManalys`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.8_analysis_of_several_food_records_tmanalys.md` | `[PENDING]` | Rujuk silang `1.3.3` `[DONE]` (`openMultiAnalysisModal`, `openMultiDiagramModal`, `ui/modals_extra.js#L70-L455`). |
+| `5.2.9` | Chart — Diagram rekomendasi (`TGrafikForm`) | — *(SKIP)* | `[FROZEN / PATENTED — DO NOT TOUCH]` | Paten Diagram `TGrafikForm` (`openChartModal`, `ui/modals.js#L3023-L3063`). |
+| `5.2.10` | Chart — Sorting nutrient content (`TGrafikFormN`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.10_chart_sorting_nutrient_content_tgrafikformn.md` | `[PENDING]` | Rujuk silang `1.3.7` `[DONE]` (`openSortModal`, `ui/modals.js#L1488-L1766`; terisolasi dari `5.2.9 [FROZEN]`). |
+| `5.2.11` | Shopping list (`TEinkauf`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.11_shopping_list_teinkauf.md` | `[PENDING]` | Rujuk silang `1.3.9` `[DONE]` (`openShoppingListModal`, `ui/modals_extra.js#L486-L638` + riwayat `localStorage` M1). |
+| `5.2.12` | Diet History (`TInterview`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.12_diet_history_tinterview.md` | `[PENDING]` | Rujuk silang `1.3.13` `[DONE]` (`openDietHistoryModal`, `ui/modals_extra.js#L719-L1144` + guard `confirmDiscardOrSaveAs`). |
+| `5.2.13` | Food search (`TSearch`) | [5.2.13_food_search_tsearch.md](10-modals-and-overlays/5.2-modal-aktif/5.2.13_food_search_tsearch.md) | `[DONE]` | Verified PASS 100% (`1.4.1` + `Q5` Opsi A: `openFoodSearchModal` `.ts-amt` `type="text" inputmode="decimal"` & reset `activeCritIdx`). |
+| `5.2.14` | Food (`TLebensmittel`) | [5.2.14_food_tlebensmittel.md](10-modals-and-overlays/5.2-modal-aktif/5.2.14_food_tlebensmittel.md) | `[DONE]` | Verified PASS 100% (`1.4.2` + `Q6` Opsi A: `#lf-pic` -> `openFoodPictureModal`). |
+| `5.2.15` | Food database selection (`TFoodselform`) | [5.2.15_food_database_selection_tfoodselform.md](10-modals-and-overlays/5.2-modal-aktif/5.2.15_food_database_selection_tfoodselform.md) | `[DONE]` | Rujuk silang `1.4.3` `[DONE]` (`ui/modals_extra.js#L1835-L1912`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.16` | Include more foods (`TGesamtBls`) | [5.2.16_include_more_foods_tgesamtbls.md](10-modals-and-overlays/5.2-modal-aktif/5.2.16_include_more_foods_tgesamtbls.md) | `[DONE]` | Rujuk silang `1.4.3` `[DONE]` (`ui/modals_extra.js#L1914-L2231` + `#gb-htbl`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.17` | Portion sizes (`TPortionsgroessen`) | [5.2.17_portion_sizes_tportionsgroessen.md](10-modals-and-overlays/5.2-modal-aktif/5.2.17_portion_sizes_tportionsgroessen.md) | `[DONE]` | Rujuk silang `1.4.4` `[DONE]` (`ui/modals_extra.js#L2234-L2773` + sisip aman `Standard portion:`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.18` | Reading/changing recipes (`TRezepte`) | [5.2.18_reading_changing_recipes_trezepte.md](10-modals-and-overlays/5.2-modal-aktif/5.2.18_reading_changing_recipes_trezepte.md) | `[DONE]` | Verified PASS 100% (`1.4.6` + `Q4` Opsi A: `openRecipesModal` `Escape` & backdrop `confirmSaveIfDirty` anti data-loss). |
+| `5.2.19` | Options (`TOptionen`) | [5.2.19_options_toptionen.md](10-modals-and-overlays/5.2-modal-aktif/5.2.19_options_toptionen.md) | `[DONE]` | Rujuk silang `1.5.1` `[DONE]` (`ui/modals.js#L1799-L1930`; non-native: `#op-diagram` aktif & `#op-rtf` `"noname.rtf"` utk `[FROZEN] Report`/`5.1.2`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.20` | Nutrient selection (`TNaehrstoffwahl`) | [5.2.20_nutrient_selection_tnaehrstoffwahl.md](10-modals-and-overlays/5.2-modal-aktif/5.2.20_nutrient_selection_tnaehrstoffwahl.md) | `[DONE]` | Verified PASS 100% (`1.5.2` + `Q5` Opsi A: persist `active` ke `draftPresets` saat ganti radio, `#cn-avail` `ArrowUp`/`ArrowDown`/`Enter`, & fokus `#cn-avail`/`#cn-sel`). |
+| `5.2.21` | Reading/changing recommendations (`TEmpfehlungen`) | [5.2.21_reading_changing_recommendations_tempfehlungen.md](10-modals-and-overlays/5.2-modal-aktif/5.2.21_reading_changing_recommendations_tempfehlungen.md) | `[DONE]` | Rujuk silang `1.5.3` `[DONE]` (`ui/modals.js#L3292-L3643` + `#re-tbl`): audit Kloter 2 `[ALREADY MATCH]`, `0` ubah kode (`0` Zona Terlarang). |
+| `5.2.22` | Nutrient desc, headings & groups (`TBeschreibungen`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.22_modification_nutrient_desc_headings_groups_tbeschreibungen.md` | `[PENDING]` | Rujuk silang `1.5.4` `[DONE]` (`openDescriptionsModal`, `ui/modals_extra.js#L3449-L3815` + `.be-tbl`). |
+| `5.2.23` | FKonvert (`TFKonvert`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.23_fkonvert_tfkonvert.md` | `[PENDING]` | Rujuk silang `1.5.5` `[DONE]` (`openImportPreviousModal`, `ui/modals_extra.js#L3816-L3874`; sembunyikan `CheckBox2`/`3`). |
+| `5.2.24` | Anthropometry (`Tanth_cf`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.24_anthropometry_tanth_cf.md` | `[PENDING]` | Rujuk silang `1.5.6` `[DONE]` (`openAnthroModal`, `ui/modals_extra.js#L3875-L4677`); verifikasi audit terpisah tetap menyusul. |
+| `5.2.25` | Chart — Anthropometry (`TGrafikanthro`) | `10-modals-and-overlays/5.2-modal-aktif/5.2.25_chart_anthropometry_tgrafikanthro.md` | `[PENDING]` | Rujuk silang `1.5.6` `[DONE]` (`openAnthroModal` sub-grafik, `ui/modals_extra.js`); verifikasi audit terpisah tetap menyusul. |
 
 #### 10.3 Dialog Sistem & Help (`5.3-dialog-sistem-dan-help/`) [4 Aktif]
-| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan & Target Kode / Penyesuaian Non-Native |
 | :--- | :--- | :--- | :--- | :--- |
-| `5.3.1` | `TOpenDialog` / `TSaveDialog` (`*.epl`) | `.../5.3-dialog-sistem-dan-help/5.3.1_topendialog_tsavedialog_epl.md` | `[PENDING]` | — |
-| `5.3.2` | `InputBox` Dialogs | `.../5.3-dialog-sistem-dan-help/5.3.2_inputbox_dialogs.md` | `[PENDING]` | — |
-| `5.3.3` | `MessageDlg` | `.../5.3-dialog-sistem-dan-help/5.3.3_messagedlg.md` | `[PENDING]` | — |
-| `5.3.4` | HTML Help Viewer (`help.chm`) | `.../5.3-dialog-sistem-dan-help/5.3.4_html_help_viewer_chm.md` | `[PENDING]` | Rujuk silang: cakupan inti viewer 26 topik verbatim `help.chm` sudah `[DONE]` via `1.6.1`; verifikasi audit terpisah tetap menyusul |
+| `5.3.1` | `TOpenDialog` / `TSaveDialog` (`*.epl`) | [5.3.1_topendialog_tsavedialog_epl.md](10-modals-and-overlays/5.3-dialog-sistem-dan-help/5.3.1_topendialog_tsavedialog_epl.md) | `[DONE]` | Verified PASS 100% (`Q3,Q4` Opsi A: filter `"Plan"` + `try/catch` `open`/`save`, uji auto-`.epl` Windows PASS, judul `"Information"` di `promptMissingFoodContinue`, fix `OK` + `onClose`). |
+| `5.3.2` | `InputBox` Dialogs | [5.3.2_inputbox_dialogs.md](10-modals-and-overlays/5.3-dialog-sistem-dan-help/5.3.2_inputbox_dialogs.md) | `[DONE]` | Verified PASS 100% (`Q6` Opsi A: lebar inline `310px`/`minWidth: 260px` di `openInputBoxModal` tanpa ubah `.ns-modal`). |
+| `5.3.3` | `MessageDlg` | [5.3.3_messagedlg.md](10-modals-and-overlays/5.3-dialog-sistem-dan-help/5.3.3_messagedlg.md) | `[DONE]` | Verified PASS 100% (`Q5,Q6` Opsi A: lebar inline `350px`/`minWidth: 280px`, `type`, auto-`hideCloseX` untuk `Yes`/`No` tanpa `Cancel`, guard `top._onClose` vs `b.onClick`). |
+| `5.3.4` | HTML Help Viewer (`help.chm`) | [5.3.4_html_help_viewer_chm.md](10-modals-and-overlays/5.3-dialog-sistem-dan-help/5.3.4_html_help_viewer_chm.md) | `[DONE]` | Verified PASS 100% (audit `[ALREADY MATCH]` via `1.6.1`, 0 diff kode). |
 
 #### 10.4 16 Form Hidden / Legacy (`5.4-hidden-dan-legacy/`) [1 Aktif]
-| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan |
+| Kode | Fitur / Sub-Fitur | File Plan | Status | Catatan & Target Kode / Penyesuaian Non-Native |
 | :--- | :--- | :--- | :--- | :--- |
-| `5.4` | 16 Form Hidden / Legacy | `.../5.4-hidden-dan-legacy/5.4_16_form_hidden_legacy.md` | `[PENDING]` | `Tausdruck`, `TClientform` *(baseline `1.5.7` nonaktif)*, `TDietauswahl`, `TDietautomatisch`, `Tdie_zuordnung`, `TAnthro_f` *(baseline `1.5.7` nonaktif)*, `Tdoublef`, `Tepif` *(baseline `1.5.7` nonaktif)*, `Teplaene_form`, `TFilter_Form`, `TGrafik_dbform`, `TLP_form`, `TMerge_Form`, `TSB_form`, `TSerienbrief`, `TSort_Form` |
+| `5.4` | 16 Form Hidden / Legacy | [5.4_16_form_hidden_legacy.md](10-modals-and-overlays/5.4-hidden-dan-legacy/5.4_16_form_hidden_legacy.md) | `[DONE]` | Penutupan formal 16 form hidden/legacy (`0` ubah kode, `0` Zona Terlarang): konsolidasi `1.3.14` (`Tausdruck`, `TDietauswahl`, `TDietautomatisch`, `Tdie_zuordnung`, `TLP_form`), `1.5.7` (`TClientform`, `TAnthro_f`, `Tepif`), & 8 DFM anak/orphan (`Tdoublef`, `Teplaene_form`, `TFilter_Form`, `TGrafik_dbform`, `TMerge_Form`, `TSB_form`, `TSerienbrief`, `TSort_Form`) + rujuk `1.6.3` & `2.17`. |
 
 
 ---
