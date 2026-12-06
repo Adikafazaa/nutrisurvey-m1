@@ -650,7 +650,19 @@ fn write_cp1252_and_open(
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("open").arg(&out_str).spawn();
+            let launched = if default_ext.eq_ignore_ascii_case("rtf") {
+                std::process::Command::new("open")
+                    .args(["-a", "Microsoft Word", &out_str])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            } else {
+                false
+            };
+            if !launched {
+                let _ = std::process::Command::new("open").arg(&out_str).spawn();
+            }
         }
         #[cfg(target_os = "linux")]
         {
@@ -683,6 +695,65 @@ fn write_and_open_tsv(
 fn save_cp1252_file(path: String, content: String) -> Result<String, String> {
     fs::write(&path, encode_cp1252(&content)).map_err(|e| format!("Failed saving file: {e}"))?;
     Ok(path)
+}
+
+#[tauri::command]
+fn copy_rtf_to_clipboard(rtf: String, plain: String) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        const JXA_SCRIPT: &str = "\
+ObjC.import('AppKit');\n\
+ObjC.import('Foundation');\n\
+var stdinData = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;\n\
+var raw = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(stdinData, $.NSUTF8StringEncoding));\n\
+var payload = JSON.parse(raw);\n\
+var pb = $.NSPasteboard.generalPasteboard;\n\
+pb.clearContents;\n\
+var item = $.NSPasteboardItem.alloc.init;\n\
+var rtfData = $(payload.rtf).dataUsingEncoding($.NSUTF8StringEncoding);\n\
+item.setDataForType(rtfData, $.NSPasteboardTypeRTF);\n\
+item.setStringForType($(payload.plain), $.NSPasteboardTypeString);\n\
+var ok = pb.writeObjects($([item]));\n\
+if (!ok) { throw new Error('NSPasteboard writeObjects failed'); }\n";
+
+        let payload = serde_json::json!({ "rtf": rtf, "plain": plain }).to_string();
+        let mut child = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", JXA_SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed launching osascript: {e}"))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(payload.as_bytes())
+                .map_err(|e| format!("Failed writing clipboard payload: {e}"))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Failed waiting for osascript: {e}"))?;
+
+        if output.status.success() {
+            Ok(true)
+        } else {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(if err.is_empty() {
+                format!("osascript exited with {}", output.status)
+            } else {
+                err
+            })
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (rtf, plain);
+        Ok(false)
+    }
 }
 
 #[tauri::command]
@@ -1976,6 +2047,7 @@ fn main() {
             write_and_open_rtf,
             write_and_open_tsv,
             save_cp1252_file,
+            copy_rtf_to_clipboard,
             list_template_dots,
             compute_workspace,
             compute_energy_req,
@@ -2283,5 +2355,38 @@ mod context_menu_tests {
             "expected > 2000 foods in bundled bls.dat, got {}",
             foods.len()
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn copy_rtf_to_clipboard_returns_false_on_non_macos() {
+        let res = copy_rtf_to_clipboard("{\\rtf1 hi}".to_string(), "hi".to_string());
+        assert_eq!(res, Ok(false));
+    }
+
+    #[test]
+    fn autosum_all_scope_row_deserializes_as_empty_and_keeps_epl_parity() {
+        let json_rows = serde_json::json!([
+            { "kind": "heading", "code": "", "name": "BREAKFAST", "grams": 0.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "food", "code": "F1", "name": "Apple", "grams": 100.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "autosum", "code": "", "name": "Σ SUM", "sumScope": "block", "grams": 0.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "heading", "code": "", "name": "DINNER", "grams": 0.0, "portion": "", "meal": "DINNER" },
+            { "kind": "food", "code": "F2", "name": "Rice", "grams": 150.0, "portion": "", "meal": "DINNER" },
+            { "kind": "autosum", "code": "", "name": "Σ TOTAL", "sumScope": "all", "grams": 0.0, "portion": "", "meal": "DINNER" }
+        ]);
+        let rows: Vec<GridRow> = serde_json::from_value(json_rows).expect("deserialize rows with autosum");
+        assert_eq!(rows[2].kind, GridRowKind::Empty);
+        assert_eq!(rows[5].kind, GridRowKind::Empty);
+
+        let diet_items = rows_to_diet_items(&rows);
+        assert_eq!(diet_items.len(), 2);
+
+        let exported = export_diet_epl_grid(&rows, &[]);
+        assert!(!exported.contains("SUM"));
+        assert!(!exported.contains("TOTAL"));
+        let lines: Vec<&str> = exported.lines().collect();
+        assert_eq!(lines[0], "\t\tBREAKFAST");
+        assert_eq!(lines[2], "\t\t");
+        assert_eq!(lines[3], "\t\tDINNER");
     }
 }

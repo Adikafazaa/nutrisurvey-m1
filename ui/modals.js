@@ -147,6 +147,13 @@ export function attachModalSearchBar(bd, opts = {}) {
       }
       return;
     }
+    if (opts.onKeyDown) {
+      opts.onKeyDown(e);
+      if (e.defaultPrevented) {
+        e.stopPropagation();
+        return;
+      }
+    }
     e.stopPropagation();
   };
 
@@ -751,7 +758,16 @@ export function openRtfPreviewModal({ title = "Editor", rtfContent, outPath = ""
       </div>
       <div id="rtf-prev-txt" class="modal-scroll" style="width:100%;height:420px;overflow:auto;font-family:'Times New Roman',Georgia,serif;font-size:13px;line-height:1.45;background:var(--surface);color:var(--text);border:1px solid var(--border);padding:10px 14px;border-radius:5px;user-select:text">${previewHtml}</div>`,
     buttons: [
-      { label: "Copy Text", onClick: () => {
+      { label: "Copy Text", onClick: async () => {
+        const isMacPlatform = /Mac|iPhone|iPad/i.test(
+          typeof navigator !== "undefined" ? (navigator.platform || navigator.userAgent || "") : ""
+        );
+        if (isMacPlatform) {
+          try {
+            const ok = await invoke("copy_rtf_to_clipboard", { rtf: rtfContent, plain });
+            if (ok) return;
+          } catch {}
+        }
         if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
           navigator.clipboard.write([new ClipboardItem({
             "text/plain": new Blob([plain], { type: "text/plain" }),
@@ -964,13 +980,66 @@ export async function openFoodPictureModal(code, name) {
   });
 }
 
+export function filterFoodHits(list, query) {
+  const tokens = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return list;
+  return list.filter((h) => {
+    const code = String(h.code || "").toLowerCase();
+    const name = String(h.name || "").toLowerCase();
+    const syn = String(h.synonyms || "").toLowerCase();
+    const rowNo = String(h.rowNo ?? "");
+    return tokens.every((tok) => code.includes(tok) || name.includes(tok) || syn.includes(tok) || rowNo === tok);
+  });
+}
+
+export function mapFoodRecordsToHits(records, { groupPrefix = "", displayIndices = [], kcal = true } = {}) {
+  if (!Array.isArray(records)) return [];
+  const pfx = String(groupPrefix || "").trim().toUpperCase();
+  const kcalF32 = Math.fround(4.184);
+  const out = [];
+  for (let idx = 0; idx < records.length; idx++) {
+    const f = records[idx];
+    if (!f) continue;
+    const code = String(f.code || "");
+    if (pfx && !code.toUpperCase().startsWith(pfx)) continue;
+    const nuts = Array.isArray(f.nutrients) ? f.nutrients : [];
+    const rawE = Number(nuts[0] ?? 0);
+    const energyKcal = rawE > 0 ? Math.fround(Math.fround(rawE) / kcalF32) : 0;
+    const extraValues = displayIndices.map((ni) => {
+      const raw = Number(nuts[ni] ?? -1);
+      if (!Number.isFinite(raw) || raw < 0) return null;
+      return ni === 0 && kcal ? Math.fround(Math.fround(raw) / kcalF32) : Math.fround(raw);
+    });
+    out.push({
+      rowNo: idx + 1,
+      code,
+      name: String(f.name || ""),
+      synonyms: String(f.synonyms || ""),
+      energyKcal,
+      proteinG: Math.max(0, Number(nuts[2] ?? 0)),
+      fatG: Math.max(0, Number(nuts[3] ?? 0)),
+      carbG: Math.max(0, Number(nuts[4] ?? 0)),
+      extraValues,
+      defaultPortionG: Number(f.default_portion_g ?? f.defaultPortionG ?? 0),
+      portions: Array.isArray(f.portions) ? f.portions : [],
+      kitchenWaste: Number(f.kitchen_waste ?? f.kitchenWaste ?? 0),
+      hasPicture: Boolean(f.has_picture ?? f.hasPicture),
+      sortScore: 0,
+    });
+  }
+  return out;
+}
+
 // 1. TLebensmittelwahl (Food selection — 745x520 native toolbar: Fix + Sort + dynamic Picture)
 export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "", targetRow = state.activeCell.row, preloadedHits = null, onPickFood = null, preSnap = null } = {}) {
   let fixedFoodCol = false;
   let sortCol = "none";
   let queryText = initialQuery;
-  let hits = Array.isArray(preloadedHits) ? preloadedHits : [];
+  let allHits = Array.isArray(preloadedHits) ? [...preloadedHits] : [];
+  let hits = allHits;
+  let baseLoadedUnfiltered = !Array.isArray(preloadedHits);
   let selectedIdx = 0;
+  let reqSeq = 0;
   const colsMeta = state.displayIndices
     .map((ni) => state.meta[ni])
     .filter((m) => m && m.name.trim());
@@ -1164,28 +1233,105 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
         });
       }, { passive: true });
 
-      const refresh = async () => {
-        hits = await invoke("search_foods_advanced_cmd", {
-          query: queryText,
-          groupPrefixes: groupPrefix ? [groupPrefix] : [],
-          criteria: [],
-          useNormalPortion: false,
-          kcal: state.kcal,
-          displayIndices: colsMeta.map((m) => m.index),
-          sortMode: sortCol,
-          limit: 1500,
-        });
+      const handleListNavKey = (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (hits.length) selectRow(selectedIdx + 1, true);
+          return true;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (hits.length) selectRow(selectedIdx - 1, true);
+          return true;
+        }
+        if (e.key === "PageDown") {
+          e.preventDefault();
+          if (hits.length) selectRow(selectedIdx + 10, true);
+          return true;
+        }
+        if (e.key === "PageUp") {
+          e.preventDefault();
+          if (hits.length) selectRow(selectedIdx - 10, true);
+          return true;
+        }
+        if (e.key === "Enter" && hits[selectedIdx]) {
+          e.preventDefault();
+          pickHit(hits[selectedIdx]);
+          return true;
+        }
+        return false;
+      };
+
+      const sortAllHitsInPlace = () => {
+        if (sortCol === "name") {
+          allHits.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+        } else if (sortCol === "energy") {
+          allHits.sort((a, b) => (b.energyKcal ?? 0) - (a.energyKcal ?? 0));
+        } else {
+          allHits.sort((a, b) => (a.rowNo ?? 0) - (b.rowNo ?? 0));
+        }
+      };
+
+      const applyFilterOnly = () => {
+        hits = filterFoodHits(allHits, queryText);
         selectedIdx = 0;
         wrap.scrollTop = 0;
         renderedStart = -1;
         renderedEnd = -1;
         renderVirtualWindow(true);
+        searchBar.setCount(hits.length, allHits.length);
       };
+
+      const loadFullBase = async () => {
+        const seq = ++reqSeq;
+        let mapped;
+        try {
+          const allRecords = await invoke("get_all_foods_cmd");
+          mapped = mapFoodRecordsToHits(allRecords, {
+            groupPrefix,
+            displayIndices: colsMeta.map((m) => m.index),
+            kcal: state.kcal,
+          });
+        } catch {
+          mapped = await invoke("search_foods_advanced_cmd", {
+            query: "",
+            groupPrefixes: groupPrefix ? [groupPrefix] : [],
+            criteria: [],
+            useNormalPortion: false,
+            kcal: state.kcal,
+            displayIndices: colsMeta.map((m) => m.index),
+            sortMode: sortCol,
+            limit: 2000,
+          });
+        }
+        if (seq !== reqSeq || !bd.isConnected) return false;
+        allHits = Array.isArray(mapped) ? mapped : [];
+        baseLoadedUnfiltered = true;
+        return true;
+      };
+
+      const searchBar = attachModalSearchBar(bd, {
+        placeholder: "Cari nama makanan, kode BLS, atau sinonim...",
+        debounceMs: 35,
+        onKeyDown: (e) => { handleListNavKey(e); },
+        onSearch: async (q) => {
+          queryText = q;
+          const initNorm = String(initialQuery || "").trim().toLowerCase();
+          const qNorm = String(q || "").trim().toLowerCase();
+          if (!baseLoadedUnfiltered && (!initNorm || !qNorm.includes(initNorm))) {
+            const ok = await loadFullBase();
+            if (!ok) return;
+            sortAllHitsInPlace();
+          }
+          applyFilterOnly();
+        },
+      });
 
       sortBtn.onclick = () => {
         sortCol = sortCol === "none" ? "name" : sortCol === "name" ? "energy" : "none";
         sortBtn.textContent = sortCol === "none" ? "Sort" : `Sort (${sortCol})`;
-        refresh();
+        sortAllHitsInPlace();
+        applyFilterOnly();
       };
       fixBtn.onclick = () => {
         fixedFoodCol = !fixedFoodCol;
@@ -1200,10 +1346,9 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
       };
       modalBox.tabIndex = -1;
       modalBox.onkeydown = (e) => {
-        if (e.key === "ArrowDown") { e.preventDefault(); if (hits.length) selectRow(selectedIdx + 1, true); }
-        else if (e.key === "ArrowUp") { e.preventDefault(); if (hits.length) selectRow(selectedIdx - 1, true); }
-        else if (e.key === "Enter" && hits[selectedIdx]) { e.preventDefault(); pickHit(hits[selectedIdx]); }
-        else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.target === searchBar.input) return;
+        if (handleListNavKey(e)) return;
+        if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
           const ch = e.key.toLowerCase();
           const nxt = hits.findIndex((h, idx) => idx > selectedIdx && h.name.toLowerCase().startsWith(ch));
@@ -1211,9 +1356,24 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
           if (wrapIdx >= 0) selectRow(wrapIdx, true);
         }
       };
-      if (preloadedHits) renderVirtualWindow(true);
-      else await refresh();
-      modalBox.focus();
+      searchBar.input.focus();
+      if (preloadedHits) {
+        if (initialQuery) {
+          searchBar.setQuery(initialQuery, false);
+          searchBar.input.select();
+        }
+        renderVirtualWindow(true);
+        searchBar.setCount(hits.length, allHits.length);
+      } else {
+        const ok = await loadFullBase();
+        if (ok) {
+          sortAllHitsInPlace();
+          applyFilterOnly();
+          if (bd.isConnected && document.activeElement !== fixBtn && document.activeElement !== sortBtn) {
+            searchBar.input.focus();
+          }
+        }
+      }
     },
   });
 

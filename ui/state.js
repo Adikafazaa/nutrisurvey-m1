@@ -633,13 +633,48 @@ export function cutSelectedRows() {
   });
 }
 
+function escapeHtmlCell(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function tsvToHtmlTable(tsv) {
+  if (typeof tsv !== "string" || !tsv || (!tsv.includes("\t") && !tsv.includes("\n"))) {
+    return null;
+  }
+  const rows = tsv.split(/\r?\n/);
+  const trs = rows.map((line) => {
+    const cells = line.split("\t");
+    const tds = cells.map((cell) => {
+      const trimmed = cell.trim();
+      const isNum = /^[+-]?\d+(?:[.,]\d+)?(?:\s*%|\s*g)?$/.test(trimmed);
+      return `<td style="border:1px solid #cccccc;padding:2px 6px;text-align:${isNum ? "right" : "left"}">${escapeHtmlCell(cell)}</td>`;
+    }).join("");
+    return `<tr>${tds}</tr>`;
+  }).join("");
+  return `<table style="border-collapse:collapse;font-family:'Times New Roman',Georgia,serif;font-size:10pt"><tbody>${trs}</tbody></table>`;
+}
+
 export function copySelectedRows() {
   if (!state.loaded) return;
   const { r0, r1, c0, c1 } = getNormalizedRange();
   state.clipboardRows = state.rows.slice(r0, r1 + 1).map((r) => ({ ...r }));
   if (tsvBuilder) {
     const tsv = tsvBuilder({ r0, r1, c0, c1 });
-    if (tsv) navigator.clipboard?.writeText(tsv).catch(() => {});
+    if (tsv) {
+      const html = tsvToHtmlTable(tsv);
+      if (html && navigator.clipboard?.write && typeof ClipboardItem !== "undefined" && typeof Blob !== "undefined") {
+        navigator.clipboard.write([new ClipboardItem({
+          "text/plain": new Blob([tsv], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        })]).catch(() => navigator.clipboard?.writeText(tsv).catch(() => {}));
+      } else {
+        navigator.clipboard?.writeText(tsv).catch(() => {});
+      }
+    }
   }
   notify(false);
 }

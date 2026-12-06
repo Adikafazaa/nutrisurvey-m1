@@ -183,6 +183,7 @@ function getMenuItems(key) {
       { label: "Sorting the food record for nutrient content", disabled: dis, fn: () => handlers.openSort?.() },
       { label: "Ad&justing the energy of the current food record", disabled: dis, fn: () => handlers.openAdjustEnergy?.() },
       { label: "Auto S&UM", sc: isMac ? "Option+=" : "Alt+=", disabled: dis, fn: () => handlers.insertAutoSum?.() },
+      { label: "Auto SUM (&All Meals)", sc: isMac ? "Option+Shift+=" : "Alt+Shift+=", disabled: dis, fn: () => handlers.insertAutoSumAll?.() },
       { label: "Sho&pping list...", disabled: dis || !handlers.openShoppingList, fn: () => handlers.openShoppingList?.() },
       {
         label: "F&ood Frequency",
@@ -494,7 +495,7 @@ function buildToolbar() {
         { id: "tb-energy", icon: "energy", title: "Calculation of energy requirement", fn: () => handlers.openEnergy?.() },
         { id: "tb-print", icon: "print", title: "Report", fn: () => handlers.openPrintout?.(false) },
         { id: "tb-chart", icon: "chart", title: "Chart", fn: () => handlers.openChart?.() },
-        { id: "tb-autosum", icon: "autosum", title: isMac ? "Auto SUM (Option+=)" : "Auto SUM (Alt+=)", fn: () => handlers.insertAutoSum?.() },
+        { id: "tb-autosum", icon: "autosum", title: isMac ? "Auto SUM (Option+=) · Klik lagi setelah subtotal untuk Total Semua" : "Auto SUM (Alt+=) · Klik lagi setelah subtotal untuk Total Semua", fn: () => handlers.insertAutoSum?.() },
       ],
     },
     {

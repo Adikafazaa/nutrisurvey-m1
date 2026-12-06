@@ -723,9 +723,9 @@ setGridActions({
   },
 });
 
-function triggerAutoSum() {
+function triggerAutoSum(mode = "auto") {
   if (!state.loaded) return;
-  const res = insertAutoSumRow();
+  const res = insertAutoSumRow(mode);
   if (!res?.ok && res?.error) {
     openMessageModal({ title: "Auto SUM", message: res.error });
   }
@@ -768,7 +768,8 @@ setHeaderHandlers({
   openFoodGroups: openFoodGroupsModal,
   openSort: openSortModal,
   openAdjustEnergy: openAdjustEnergyModal,
-  insertAutoSum: triggerAutoSum,
+  insertAutoSum: () => triggerAutoSum("auto"),
+  insertAutoSumAll: () => triggerAutoSum("all"),
   openShoppingList: openShoppingListModal,
   openFfqStructure: () => {
     if (!state.loaded) return;
@@ -989,7 +990,7 @@ window.addEventListener("keydown", (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "Equal" || e.code === "NumpadEqual" || e.key === "=" || e.key === "≠")) {
     if (e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
     e.preventDefault();
-    if (state.loaded) triggerAutoSum();
+    if (state.loaded) triggerAutoSum(e.shiftKey ? "all" : "auto");
     return;
   }
 

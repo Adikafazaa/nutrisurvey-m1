@@ -87,6 +87,26 @@ function findAutoSumBlockRange(rows, targetRow) {
   return { startRow, endRow: targetRow - 1, foodCount };
 }
 
+function findAutoSumAllMealsIndices(rows, targetRow) {
+  const indices = [];
+  for (let i = 0; i < targetRow; i++) {
+    const r = rows[i];
+    if (r && r.kind === "food") indices.push(i);
+  }
+  return indices;
+}
+
+function getAutoSumFoodIndices(rows, targetRow, scope = "block") {
+  if (scope === "all") return findAutoSumAllMealsIndices(rows, targetRow);
+  const { startRow, endRow } = findAutoSumBlockRange(rows, targetRow);
+  const indices = [];
+  for (let i = startRow; i <= endRow; i++) {
+    const r = rows[i];
+    if (r && r.kind === "food") indices.push(i);
+  }
+  return indices;
+}
+
 function countDisplayedDecimals(text) {
   const s = String(text ?? "").trim().replace(",", ".");
   if (!s || s === "-") return 0;
@@ -137,7 +157,9 @@ function formatScaledInt(scaled, decimals = 1, trimTrailingZeros = false) {
 }
 
 function computeAutoSumRow(rows, gridValues, ri, cols = null) {
-  const { startRow, endRow, foodCount } = findAutoSumBlockRange(rows, ri);
+  const scope = rows[ri]?.sumScope === "all" ? "all" : "block";
+  const foodIndices = getAutoSumFoodIndices(rows, ri, scope);
+  const foodCount = foodIndices.length;
   const activeCols = cols || getColumns();
   const nutCols = activeCols.filter((c) => c.nutPos != null);
   const nutLen = state.displayIndices?.length || 0;
@@ -145,10 +167,8 @@ function computeAutoSumRow(rows, gridValues, ri, cols = null) {
 
   let amountDec = 0;
   const amountTexts = [];
-  for (let i = startRow; i <= endRow; i++) {
-    const r = rows[i];
-    if (!r || r.kind !== "food") continue;
-    const dispAmt = formatAmountDisplay(r);
+  for (const i of foodIndices) {
+    const dispAmt = formatAmountDisplay(rows[i]);
     amountDec = Math.max(amountDec, countDisplayedDecimals(dispAmt));
     amountTexts.push(dispAmt);
   }
@@ -165,9 +185,7 @@ function computeAutoSumRow(rows, gridValues, ri, cols = null) {
     const dec = c.decimals ?? 1;
     let scaledSum = 0;
     let hasAny = false;
-    for (let i = startRow; i <= endRow; i++) {
-      const r = rows[i];
-      if (!r || r.kind !== "food") continue;
+    for (const i of foodIndices) {
       const v = gridValues?.[i]?.nutrients?.[pos];
       const cellText = v != null ? formatNum(v, dec) : "";
       const scaled = parseExactScaledInt(cellText, dec);
@@ -186,7 +204,7 @@ function computeAutoSumRow(rows, gridValues, ri, cols = null) {
   };
 }
 
-export function insertAutoSumRow() {
+export function insertAutoSumRow(mode = "auto") {
   if (!state.loaded) return { ok: false };
   if (editing) commitActiveEdit(false);
   const curRow = Math.max(0, Math.min(state.activeCell.row, state.rows.length - 1));
@@ -202,10 +220,26 @@ export function insertAutoSumRow() {
     };
   }
   const block = findAutoSumBlockRange(state.rows, targetRow);
-  if (block.foodCount === 0) {
+  const allIndices = findAutoSumAllMealsIndices(state.rows, targetRow);
+  let scope = "block";
+  if (mode === "all") {
+    if (!allIndices.length) {
+      return { ok: false, error: "Tidak ada baris bahan pangan di atas untuk dijumlahkan." };
+    }
+    scope = "all";
+  } else if (mode === "block") {
+    if (block.foodCount === 0) {
+      return { ok: false, error: "Tidak ada baris bahan pangan di blok atas untuk dijumlahkan." };
+    }
+    scope = "block";
+  } else if (block.foodCount > 0) {
+    scope = "block";
+  } else if (allIndices.length > 0) {
+    scope = "all";
+  } else {
     return {
       ok: false,
-      error: "Tidak ada baris bahan pangan di blok atas untuk dijumlahkan.",
+      error: "Tidak ada baris bahan pangan di atas untuk dijumlahkan.",
     };
   }
   const cols = getColumns();
@@ -215,8 +249,9 @@ export function insertAutoSumRow() {
     const meal = s.rows[targetRow]?.meal || prevMeal || "BREAKFAST";
     s.rows[targetRow] = {
       kind: "autosum",
+      sumScope: scope,
       code: "",
-      name: "Σ SUM",
+      name: scope === "all" ? "Σ TOTAL" : "Σ SUM",
       grams: 0,
       portion: "",
       gramsText: null,
@@ -227,14 +262,14 @@ export function insertAutoSumRow() {
     if (foodCol >= 1) s.activeCell = { row: targetRow, col: foodCol };
     s.selectionRange = null;
   }, { minRows: Math.max(MIN_GRID_ROWS, targetRow + 2) });
-  return { ok: true, targetRow };
+  return { ok: true, targetRow, scope };
 }
 
 function getCellText(r, ri, rv, c, autoSumCache = null) {
   if (r.kind === "autosum") {
     const sum = autoSumCache || computeAutoSumRow(state.rows, state.workspaceResult?.gridValues || [], ri);
     if (c.key === "idx") return String(ri + 1);
-    if (c.key === "food") return r.name || "Σ SUM";
+    if (c.key === "food") return r.name || (r.sumScope === "all" ? "Σ TOTAL" : "Σ SUM");
     if (c.key === "amount") return sum.amountText;
     if (c.nutPos != null) return sum.nutrientTexts[c.nutPos] ?? "";
     return "";
@@ -251,27 +286,31 @@ function getCellText(r, ri, rv, c, autoSumCache = null) {
   return "";
 }
 
+function refreshSingleAutoSumRow(j, rowJ, tbody, cols, vals) {
+  const trAuto = tbody?.children[j];
+  if (!trAuto) return;
+  const sum = computeAutoSumRow(state.rows, vals, j, cols);
+  cols.forEach((c, ci) => {
+    if (c.key !== "amount" && c.nutPos == null) return;
+    const td = trAuto.children[ci];
+    if (!td) return;
+    const text = getCellText(rowJ, j, vals[j], c, sum);
+    td.textContent = text;
+    if (text) td.title = text;
+    else td.removeAttribute?.("title");
+  });
+}
+
 function refreshEnclosingAutoSumInPlace(ri, tbody, cols, vals) {
+  let inBlock = true;
   for (let j = ri + 1; j < state.rows.length; j++) {
     const rowJ = state.rows[j];
     if (!rowJ) break;
     if (rowJ.kind === "food") continue;
-    if (rowJ.kind === "autosum") {
-      const trAuto = tbody?.children[j];
-      if (trAuto) {
-        const sum = computeAutoSumRow(state.rows, vals, j, cols);
-        cols.forEach((c, ci) => {
-          if (c.key !== "amount" && c.nutPos == null) return;
-          const td = trAuto.children[ci];
-          if (!td) return;
-          const text = getCellText(rowJ, j, vals[j], c, sum);
-          td.textContent = text;
-          if (text) td.title = text;
-          else td.removeAttribute?.("title");
-        });
-      }
+    if (rowJ.kind === "autosum" && (rowJ.sumScope === "all" || inBlock)) {
+      refreshSingleAutoSumRow(j, rowJ, tbody, cols, vals);
     }
-    break;
+    inBlock = false;
   }
 }
 
