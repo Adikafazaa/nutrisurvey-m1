@@ -576,6 +576,7 @@ pub fn analyze_plan(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GridRowKind {
+    #[serde(alias = "autosum")]
     Empty,
     Heading,
     Food,
@@ -7869,5 +7870,33 @@ mod tests {
             let d_exp = export_diet_epl_grid(&d_rows, &d_foot);
             assert!(d_exp.contains(l54));
         }
+    }
+
+    #[test]
+    fn autosum_row_deserializes_as_empty_no_double_count_and_epl_parity() {
+        let json_rows = serde_json::json!([
+            { "kind": "heading", "code": "", "name": "BREAKFAST", "grams": 0.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "food", "code": "F1", "name": "Apple", "grams": 100.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "autosum", "code": "", "name": "Σ SUM", "grams": 100.0, "portion": "", "meal": "BREAKFAST" },
+            { "kind": "heading", "code": "", "name": "LUNCH", "grams": 0.0, "portion": "", "meal": "LUNCH" },
+            { "kind": "food", "code": "F2", "name": "Bread", "grams": 50.0, "portion": "", "meal": "LUNCH" },
+            { "kind": "autosum", "code": "", "name": "Σ SUM", "grams": 50.0, "portion": "", "meal": "LUNCH" }
+        ]);
+        let rows: Vec<GridRow> = serde_json::from_value(json_rows).expect("deserialize rows with autosum");
+        assert_eq!(rows[2].kind, GridRowKind::Empty);
+        assert_eq!(rows[5].kind, GridRowKind::Empty);
+
+        let diet_items = rows_to_diet_items(&rows);
+        assert_eq!(diet_items.len(), 2);
+        assert_eq!(diet_items[0].code, "F1");
+        assert_eq!(diet_items[1].code, "F2");
+
+        let exported = export_diet_epl_grid(&rows, &[]);
+        assert!(!exported.contains("SUM"));
+        let lines: Vec<&str> = exported.lines().collect();
+        assert_eq!(lines[0], "\t\tBREAKFAST");
+        assert_eq!(lines[2], "\t\t");
+        assert_eq!(lines[3], "\t\tLUNCH");
+        assert_eq!(lines.len(), 8); // 5 interior lines (heading, food, blank, heading, food) + 3 default footer lines; trailing autosum stripped
     }
 }

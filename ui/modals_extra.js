@@ -1,7 +1,9 @@
-import { state, FOOD_GROUPS, padRows, commitMutation, roundHalfEven, roundHalfAway, formatNative, parseNativeFloat, deleteEmptyLines } from "./state.js";
+import { state, FOOD_GROUPS, padRows, commitMutation, clearHistory, roundHalfEven, roundHalfAway, formatNative, parseNativeFloat, deleteEmptyLines } from "./state.js";
 import {
   showModal,
   closeModal,
+  attachModalUndoScope,
+  attachModalSearchBar,
   openMessageModal,
   openInputBoxModal,
   openFoodSelectModal,
@@ -706,6 +708,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
       col: state.showCodeCol ? 3 : 2, // Amount column (Native L155530-531)
     };
     state.dirty = false;
+    clearHistory();
     onLoadedPlan?.(); // triggers populateRecGroups() + syncWorkspace() via app.js callback
     openMessageModal({
       title: "Information",
@@ -749,6 +752,7 @@ export async function openFfqModal(mode, onLoadedPlan) {
   state.rows = padRows(loaded.rows || []);
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
   state.dirty = false;
+  clearHistory();
   onLoadedPlan?.();
   openMessageModal({
     title: "Information",
@@ -1140,6 +1144,7 @@ export async function openDietHistoryModal(onTransferPlan) {
           state.selectionRange = null;
           state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
           state.dirty = false;
+          clearHistory();
           closeModal();
           onTransferPlan?.();
         });
@@ -1222,6 +1227,12 @@ export async function openModifyFoodDbModal(onDbChanged) {
   cols[0].width = W_CODE;
   cols[1].width = W_FOOD;
   const TOTAL_W = cols.reduce((s, c) => s + c.width, 0);
+  const PIN_COUNT = 2;
+  const COL_OVERSCAN = 3;
+  const colLeft = new Array(cols.length + 1);
+  colLeft[0] = 0;
+  for (let ci = 0; ci < cols.length; ci++) colLeft[ci + 1] = colLeft[ci] + cols[ci].width;
+  const PIN_W = colLeft[PIN_COUNT];
   const SENTINEL_EMPTY = -1.16955e-7;
   let selPos = 0;
   let selCol = 1;
@@ -1237,6 +1248,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
   let memoLoadSeq = 0;
   let editingCell = null; // { row, col } in horizontal view
   let lastSpanKey = "";
+  let lastColSpanKey = "";
 
   const formatCell = (f, c) => {
     if (!f) return "";
@@ -1343,7 +1355,86 @@ export async function openModifyFoodDbModal(onDbChanged) {
       const picBtn = bd.querySelector("#lf-pic");
       const fixBtn = bd.querySelector("#lf-fix");
 
-      const colGroupHtml = `<colgroup>${cols.map((c) => `<col style="width:${c.width}px"/>`).join("")}</colgroup>`;
+      let renderedRStart = -1;
+      let renderedREnd = -1;
+      let renderedCStart = PIN_COUNT;
+      let renderedCEnd = PIN_COUNT;
+      let scrollRafPending = false;
+
+      let selPosBeforeSearch = null;
+      let searchQuery = "";
+      let visFoodIndices = foods.map((_, i) => i);
+      const rebuildVisibleFoods = () => {
+        const q = searchQuery.toLowerCase();
+        if (!q) {
+          visFoodIndices = foods.map((_, i) => i);
+        } else {
+          visFoodIndices = [];
+          for (let i = 0; i < foods.length; i++) {
+            const f = foods[i];
+            if (
+              (f.code || "").toLowerCase().includes(q) ||
+              (f.name || "").toLowerCase().includes(q) ||
+              (f.synonyms || "").toLowerCase().includes(q)
+            ) {
+              visFoodIndices.push(i);
+            }
+          }
+        }
+      };
+
+      const cloneFood = (f) => ({
+        ...f,
+        nutrients: [...(f.nutrients || [])],
+        portions: (f.portions || []).map((p) => ({ ...p })),
+      });
+      const applyFoodOp = (op, isUndo) => {
+        editingCell = null;
+        const prevSel = selPos;
+        if (op.type === "row") {
+          if (foods[op.idx]) foods[op.idx] = cloneFood(isUndo ? op.before : op.after);
+          selPos = op.idx;
+          if (op.col != null) selCol = op.col;
+        } else if (op.type === "insert") {
+          if (isUndo) foods.splice(op.idx, 1);
+          else foods.splice(op.idx, 0, cloneFood(op.item));
+          selPos = Math.max(0, Math.min(op.idx, foods.length - 1));
+        } else if (op.type === "delete") {
+          if (isUndo) {
+            foods.splice(op.idx, 0, cloneFood(op.item));
+            selPos = op.idx;
+          } else {
+            foods.splice(op.idx, 1);
+            selPos = Math.max(0, Math.min(op.idx, foods.length - 1));
+          }
+        }
+        if (selPos !== prevSel || op.type !== "row") {
+          memoDirty = false;
+          loadMemoForRow(selPos);
+        }
+        rebuildVisibleFoods();
+        ensureRowVisible(selPos);
+        render(true);
+      };
+      const undoScope = attachModalUndoScope(bd, {
+        applyUndo: (op) => applyFoodOp(op, true),
+        applyRedo: (op) => applyFoodOp(op, false),
+      });
+      const searchBar = attachModalSearchBar(bd, {
+        placeholder: "Cari kode, nama makanan, atau sinonim...",
+        onSearch: (q) => {
+          searchQuery = q;
+          if (!verticalView) {
+            commitInlineInput();
+            rebuildVisibleFoods();
+            wrap.scrollTop = 0;
+            renderHorizontal(true);
+          } else {
+            renderVertical();
+          }
+        },
+      });
+
       const colSizeStyle = (ci) => {
         if (ci === 0) return `width:${W_CODE}px;min-width:${W_CODE}px;max-width:${W_CODE}px;`;
         if (ci === 1) return `width:${W_FOOD}px;min-width:${W_FOOD}px;max-width:${W_FOOD}px;`;
@@ -1361,6 +1452,38 @@ export async function openModifyFoodDbModal(onDbChanged) {
         if (ci === 0) return "lf-sticky";
         if (ci === 1) return "lf-sticky lf-sticky-edge";
         return "";
+      };
+
+      const calcColWindow = (scrollLeft, viewW) => {
+        const effViewW = viewW > 80 ? viewW : 880;
+        const leftEdge = Math.max(PIN_W, scrollLeft + (fixedCol ? PIN_W : 0));
+        const rightEdge = scrollLeft + effViewW;
+        let firstVis = cols.length;
+        for (let ci = PIN_COUNT; ci < cols.length; ci++) {
+          if (colLeft[ci + 1] > leftEdge) {
+            firstVis = ci;
+            break;
+          }
+        }
+        const cStart = Math.max(PIN_COUNT, firstVis - COL_OVERSCAN);
+        let lastVis = cStart;
+        for (let ci = cStart; ci < cols.length; ci++) {
+          lastVis = ci + 1;
+          if (colLeft[ci + 1] >= rightEdge) break;
+        }
+        const cEnd = Math.min(cols.length, lastVis + COL_OVERSCAN);
+        return [cStart, cEnd];
+      };
+
+      const isColInWindow = (ci) => ci < PIN_COUNT || (ci >= renderedCStart && ci < renderedCEnd);
+
+      const buildColGroupHtml = (cStart, cEnd, leftPadW, rightPadW) => {
+        const colTags = [];
+        for (let ci = 0; ci < PIN_COUNT; ci++) colTags.push(`<col style="width:${cols[ci].width}px"/>`);
+        if (leftPadW > 0) colTags.push(`<col style="width:${leftPadW}px"/>`);
+        for (let ci = cStart; ci < cEnd; ci++) colTags.push(`<col style="width:${cols[ci].width}px"/>`);
+        if (rightPadW > 0) colTags.push(`<col style="width:${rightPadW}px"/>`);
+        return `<colgroup>${colTags.join("")}</colgroup>`;
       };
 
       const updateToolbarVisibility = () => {
@@ -1434,15 +1557,27 @@ export async function openModifyFoodDbModal(onDbChanged) {
         const inp = wrap.querySelector("#lf-cell-inp");
         if (!inp || !editingCell) return;
         inp.onblur = null;
-        const f = foods[editingCell.row];
-        const c = cols[editingCell.col];
-        if (f && c) applyCellValue(f, c, inp.value);
+        const r = editingCell.row;
+        const ci = editingCell.col;
+        const f = foods[r];
+        const c = cols[ci];
+        if (f && c) {
+          const before = cloneFood(f);
+          applyCellValue(f, c, inp.value);
+          if (JSON.stringify(before) !== JSON.stringify(f)) {
+            undoScope.pushOp({ type: "row", idx: r, col: ci, before, after: cloneFood(f) });
+            rebuildVisibleFoods();
+            searchBar.setCount(visFoodIndices.length, foods.length);
+          }
+        }
         editingCell = null;
       };
 
       const ensureRowVisible = (pos) => {
         if (verticalView) return;
-        const top = pos * ROW_H;
+        const vi = visFoodIndices.indexOf(pos);
+        if (vi < 0) return;
+        const top = vi * ROW_H;
         const viewH = Math.max(ROW_H * 4, (wrap.clientHeight || 420) - HDR_H);
         if (top < wrap.scrollTop) {
           wrap.scrollTop = top;
@@ -1453,68 +1588,213 @@ export async function openModifyFoodDbModal(onDbChanged) {
 
       const ensureColVisible = (ci) => {
         if (verticalView) return;
-        let left = 0;
-        for (let k = 0; k < ci; k++) left += cols[k].width;
+        const left = colLeft[ci] ?? 0;
         const w = cols[ci]?.width || 80;
-        const stickyW = fixedCol ? cols[0].width + cols[1].width : 0;
-        if (ci > (fixedCol ? 1 : -1)) {
+        const stickyW = fixedCol ? PIN_W : 0;
+        if (ci >= PIN_COUNT || !fixedCol) {
           if (left < wrap.scrollLeft + stickyW) wrap.scrollLeft = Math.max(0, left - stickyW);
           else if (left + w > wrap.scrollLeft + wrap.clientWidth) wrap.scrollLeft = left + w - wrap.clientWidth + 12;
         }
       };
 
-      const renderRowHtml = (i) => {
+      const renderCellHtml = (f, i, c, ci, draftOverride = null) => {
+        const isEdit = editingCell && editingCell.row === i && editingCell.col === ci;
+        const val = isEdit && draftOverride != null ? draftOverride : formatCell(f, c);
+        const cls = [c.align === "right" ? "num" : "", stickyCls(ci), isEdit ? "lf-editing" : ""].filter(Boolean).join(" ");
+        const st = stickyStyle(ci);
+        const clsAttr = cls ? ` class="${cls}"` : "";
+        const stAttr = st ? ` style="${st}"` : "";
+        if (isEdit) {
+          const maxAttr = c.kind === "code" ? ' maxlength="7"' : (c.kind === "name" || c.kind === "syn") ? ' maxlength="100"' : "";
+          return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}><input id="lf-cell-inp" type="text"${maxAttr} value="${esc(val)}" style="text-align:${c.align}" /></td>`;
+        }
+        return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}>${esc(val)}</td>`;
+      };
+
+      const renderRowHtml = (i, cStart = renderedCStart, cEnd = renderedCEnd, leftPadW = 0, rightPadW = 0, draftOverride = null) => {
         const f = foods[i];
         const isRowSel = i === selPos;
-        const tds = cols.map((c, ci) => {
-          const val = formatCell(f, c);
-          const isEdit = editingCell && editingCell.row === i && editingCell.col === ci;
-          const cls = [c.align === "right" ? "num" : "", stickyCls(ci), isEdit ? "lf-editing" : ""].filter(Boolean).join(" ");
-          const st = stickyStyle(ci);
-          const clsAttr = cls ? ` class="${cls}"` : "";
-          const stAttr = st ? ` style="${st}"` : "";
-          if (isEdit) {
-            const maxAttr = c.kind === "code" ? ' maxlength="7"' : (c.kind === "name" || c.kind === "syn") ? ' maxlength="100"' : "";
-            return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}><input id="lf-cell-inp" type="text"${maxAttr} value="${esc(val)}" style="text-align:${c.align}" /></td>`;
+        const tds = [];
+        for (let ci = 0; ci < PIN_COUNT; ci++) tds.push(renderCellHtml(f, i, cols[ci], ci, draftOverride));
+        if (leftPadW > 0) tds.push(`<td class="lf-hspacer"></td>`);
+        for (let ci = cStart; ci < cEnd; ci++) tds.push(renderCellHtml(f, i, cols[ci], ci, draftOverride));
+        if (rightPadW > 0) tds.push(`<td class="lf-hspacer"></td>`);
+        return `<tr data-r="${i}"${isRowSel ? ' class="selected"' : ""}>${tds.join("")}</tr>`;
+      };
+
+      const updateSpanKey = () => {
+        lastSpanKey = `${renderedRStart}:${renderedREnd}:${lastColSpanKey}:${selPos}:${editingCell ? `${editingCell.row},${editingCell.col}` : ""}:${visFoodIndices.length}:${searchQuery}`;
+      };
+
+      const restoreEditingTdInPlace = (tb) => {
+        const oldInp = tb?.querySelector("#lf-cell-inp");
+        const oldTd = oldInp?.closest("td[data-r][data-c]");
+        if (!oldTd) return;
+        oldInp.onblur = null;
+        const pr = Number(oldTd.dataset.r);
+        const pc = Number(oldTd.dataset.c);
+        oldTd.classList.remove("lf-editing");
+        oldTd.textContent = formatCell(foods[pr], cols[pc]);
+      };
+
+      const attachCellInputHandlers = (inp, myCell, selectText = true, selRange = null) => {
+        inp.focus({ preventScroll: true });
+        if (selectText) inp.select();
+        else if (selRange && Number.isFinite(selRange[0])) {
+          try { inp.setSelectionRange(selRange[0], selRange[1]); } catch {}
+        }
+        inp.onblur = () => {
+          if (!editingCell || editingCell !== myCell) return;
+          const tb = wrap.querySelector("#lf-tb");
+          const td = inp.closest("td[data-r][data-c]");
+          const r = myCell.row;
+          const c = myCell.col;
+          commitInlineInput();
+          if (td && tb) {
+            td.classList.remove("lf-editing");
+            td.textContent = formatCell(foods[r], cols[c]);
+            updateSpanKey();
+          } else {
+            renderHorizontal(false);
           }
-          return `<td data-r="${i}" data-c="${ci}"${clsAttr}${stAttr}>${esc(val)}</td>`;
-        }).join("");
-        return `<tr data-r="${i}"${isRowSel ? ' class="selected"' : ""}>${tds}</tr>`;
+        };
+        inp.onkeydown = async (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            const r = editingCell.row;
+            const c = editingCell.col;
+            commitInlineInput();
+            let nextR = r;
+            let nextC = c + 1;
+            if (nextC >= cols.length) {
+              nextC = 1;
+              const curVi = visFoodIndices.indexOf(r);
+              if (visFoodIndices.length) {
+                nextR = curVi >= 0 && curVi + 1 < visFoodIndices.length ? visFoodIndices[curVi + 1] : visFoodIndices[0];
+              } else {
+                nextR = r + 1 < foods.length ? r + 1 : 0;
+              }
+            }
+            await switchActiveRow(nextR, nextC === 0);
+            selCol = nextC;
+            editingCell = { row: selPos, col: selCol };
+            ensureRowVisible(selPos);
+            ensureColVisible(selCol);
+            if (!activateCellInPlace(selPos, selCol)) renderHorizontal(false);
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            const tb = wrap.querySelector("#lf-tb");
+            const td = inp.closest("td[data-r][data-c]");
+            const r = editingCell.row;
+            const c = editingCell.col;
+            editingCell = null;
+            if (td && tb) {
+              inp.onblur = null;
+              td.classList.remove("lf-editing");
+              td.textContent = formatCell(foods[r], cols[c]);
+              updateSpanKey();
+            } else {
+              renderHorizontal(false);
+            }
+          } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+            ev.preventDefault();
+            const delta = ev.key === "ArrowUp" ? -1 : 1;
+            let targetR = editingCell.row;
+            if (visFoodIndices.length) {
+              const curVi = visFoodIndices.indexOf(editingCell.row);
+              const nextVi = curVi < 0 ? 0 : Math.max(0, Math.min(visFoodIndices.length - 1, curVi + delta));
+              targetR = visFoodIndices[nextVi];
+            }
+            const keepC = editingCell.col;
+            commitInlineInput();
+            await switchActiveRow(targetR, keepC === 0);
+            selCol = keepC;
+            editingCell = { row: selPos, col: selCol };
+            ensureRowVisible(selPos);
+            if (!activateCellInPlace(selPos, selCol)) renderHorizontal(false);
+          }
+        };
+      };
+
+      const activateCellInPlace = (r, c) => {
+        const tb = wrap.querySelector("#lf-tb");
+        if (!tb || verticalView) return false;
+        restoreEditingTdInPlace(tb);
+        const vi = visFoodIndices.indexOf(r);
+        const viewH = wrap.clientHeight || 420;
+        const needStart = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+        const needEnd = Math.min(visFoodIndices.length, needStart + Math.ceil(viewH / ROW_H) + 10);
+        const [needCStart, needCEnd] = calcColWindow(wrap.scrollLeft, wrap.clientWidth);
+        if (
+          vi < renderedRStart || vi >= renderedREnd ||
+          !isColInWindow(c) ||
+          needStart !== renderedRStart || needEnd !== renderedREnd ||
+          needCStart !== renderedCStart || needCEnd !== renderedCEnd
+        ) {
+          return false;
+        }
+        const tr = tb.querySelector(`tr[data-r="${r}"]`);
+        const td = tr?.querySelector(`td[data-c="${c}"]`);
+        if (!tr || !td) return false;
+        const prevSel = tb.querySelector("tr.selected");
+        if (prevSel && prevSel !== tr) prevSel.classList.remove("selected");
+        tr.classList.add("selected");
+
+        const colDef = cols[c];
+        const val = formatCell(foods[r], colDef);
+        const maxAttr = colDef.kind === "code" ? ' maxlength="7"' : (colDef.kind === "name" || colDef.kind === "syn") ? ' maxlength="100"' : "";
+        td.classList.add("lf-editing");
+        td.innerHTML = `<input id="lf-cell-inp" type="text"${maxAttr} value="${esc(val)}" style="text-align:${colDef.align}" />`;
+        const inp = td.querySelector("#lf-cell-inp");
+        if (!inp) return false;
+        updateSpanKey();
+        attachCellInputHandlers(inp, editingCell, true);
+        return true;
       };
 
       const renderHorizontal = (force = false) => {
         const prevScrollTop = wrap.scrollTop;
         const prevScrollLeft = wrap.scrollLeft;
+        const totalVis = visFoodIndices.length;
         const viewH = wrap.clientHeight || 420;
         const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
         const visCount = Math.ceil(viewH / ROW_H) + 10;
-        const end = Math.min(foods.length, start + visCount);
+        const end = Math.min(totalVis, start + visCount);
+        const [cStart, cEnd] = calcColWindow(prevScrollLeft, wrap.clientWidth);
+        const leftPadW = colLeft[cStart] - PIN_W;
+        const rightPadW = Math.max(0, TOTAL_W - colLeft[cEnd]);
+        const renderedColCount = PIN_COUNT + (leftPadW > 0 ? 1 : 0) + (cEnd - cStart) + (rightPadW > 0 ? 1 : 0);
 
         let tbl = wrap.querySelector("#lf-htbl");
-        if (tbl && !force && editingCell && (editingCell.row < start || editingCell.row >= end)) {
+        const colSpanKey = `${cStart}:${cEnd}:${fixedCol}`;
+        const editVi0 = editingCell ? visFoodIndices.indexOf(editingCell.row) : -1;
+        if (
+          tbl && !force && editingCell &&
+          (editVi0 < start || editVi0 >= end ||
+            (editingCell.col >= PIN_COUNT && (editingCell.col < cStart || editingCell.col >= cEnd)))
+        ) {
           commitInlineInput();
         }
 
-        const spanKey = `${start}:${end}:${fixedCol}:${selPos}:${editingCell ? `${editingCell.row},${editingCell.col}` : ""}:${foods.length}`;
+        const spanKey = `${start}:${end}:${colSpanKey}:${selPos}:${editingCell ? `${editingCell.row},${editingCell.col}` : ""}:${totalVis}:${searchQuery}`;
+        searchBar.setCount(totalVis, foods.length);
         if (!force && spanKey === lastSpanKey && tbl) return;
+
+        const prevColSpanKey = lastColSpanKey;
+        const oldInp = tbl?.querySelector("#lf-cell-inp");
+        const hadLiveInp = Boolean(oldInp && editingCell);
+        const liveDraft = hadLiveInp ? oldInp.value : null;
+        const liveSel = hadLiveInp ? [oldInp.selectionStart, oldInp.selectionEnd] : null;
+        const oldTr = oldInp ? oldInp.closest("tr[data-r]") : null;
+
+        renderedRStart = start;
+        renderedREnd = end;
+        renderedCStart = cStart;
+        renderedCEnd = cEnd;
+        lastColSpanKey = colSpanKey;
         lastSpanKey = spanKey;
 
-        const updateThead = (tableEl) => {
-          const hdrRows = tableEl.querySelectorAll("thead tr");
-          hdrRows.forEach((tr) => {
-            const ths = tr.children;
-            for (let ci = 0; ci < cols.length && ci < ths.length; ci++) {
-              const c = cols[ci];
-              const th = ths[ci];
-              th.className = [c.align === "right" ? "num" : "", stickyCls(ci)].filter(Boolean).join(" ");
-              const st = stickyStyle(ci);
-              if (st) th.setAttribute("style", st);
-              else th.removeAttribute("style");
-            }
-          });
-        };
-
-        if (!tbl) {
+        const buildTheadRowsHtml = () => {
           const thClass = (c, ci) => {
             const cls = [c.align === "right" ? "num" : "", stickyCls(ci)].filter(Boolean).join(" ");
             return cls ? ` class="${cls}"` : "";
@@ -1523,35 +1803,47 @@ export async function openModifyFoodDbModal(onDbChanged) {
             const st = stickyStyle(ci);
             return st ? ` style="${st}"` : "";
           };
-          const r0 = cols.map((c, ci) => `<th${thClass(c, ci)}${thStyle(ci)}>${esc(c.label)}</th>`).join("");
-          const r1 = cols.map((c, ci) => `<th${thClass(c, ci)}${thStyle(ci)}>${esc(c.unit)}</th>`).join("");
-          wrap.innerHTML = `<table class="lf-table" id="lf-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>${r0}</tr><tr>${r1}</tr></thead><tbody id="lf-tb"></tbody></table>`;
+          const mapRow = (field) => {
+            const ths = [];
+            for (let ci = 0; ci < PIN_COUNT; ci++) ths.push(`<th${thClass(cols[ci], ci)}${thStyle(ci)}>${esc(cols[ci][field])}</th>`);
+            if (leftPadW > 0) ths.push(`<th class="lf-hspacer"></th>`);
+            for (let ci = cStart; ci < cEnd; ci++) ths.push(`<th${thClass(cols[ci], ci)}${thStyle(ci)}>${esc(cols[ci][field])}</th>`);
+            if (rightPadW > 0) ths.push(`<th class="lf-hspacer"></th>`);
+            return `<tr>${ths.join("")}</tr>`;
+          };
+          return `${mapRow("label")}${mapRow("unit")}`;
+        };
+
+        if (!tbl) {
+          wrap.innerHTML = `<table class="lf-table" id="lf-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${buildColGroupHtml(cStart, cEnd, leftPadW, rightPadW)}<thead>${buildTheadRowsHtml()}</thead><tbody id="lf-tb"></tbody></table>`;
           tbl = wrap.querySelector("#lf-htbl");
-        } else if (force) {
-          updateThead(tbl);
+        } else if (force || colSpanKey !== prevColSpanKey) {
+          const oldCg = tbl.querySelector("colgroup");
+          if (oldCg) oldCg.outerHTML = buildColGroupHtml(cStart, cEnd, leftPadW, rightPadW);
+          const theadEl = tbl.querySelector("thead");
+          if (theadEl) theadEl.innerHTML = buildTheadRowsHtml();
         }
 
         const tb = tbl.querySelector("#lf-tb");
         const topH = start * ROW_H;
-        const botH = Math.max(0, (foods.length - end) * ROW_H);
-        const topSpacer = topH > 0 ? `<tr class="lf-spacer"><td colspan="${cols.length}" style="height:${topH}px"></td></tr>` : "";
-        const botSpacer = botH > 0 ? `<tr class="lf-spacer"><td colspan="${cols.length}" style="height:${botH}px"></td></tr>` : "";
+        const botH = Math.max(0, (totalVis - end) * ROW_H);
+        const topSpacer = topH > 0 ? `<tr class="lf-spacer"><td colspan="${renderedColCount}" style="height:${topH}px"></td></tr>` : "";
+        const botSpacer = botH > 0 ? `<tr class="lf-spacer"><td colspan="${renderedColCount}" style="height:${botH}px"></td></tr>` : "";
 
-        const oldInp = tb.querySelector("#lf-cell-inp");
-        const oldTr = oldInp ? oldInp.closest("tr[data-r]") : null;
-        const keepEditRow = !force && editingCell && oldInp && oldTr && oldTr.parentElement === tb
+        const editVi = editingCell ? visFoodIndices.indexOf(editingCell.row) : -1;
+        const keepEditRow = !force && colSpanKey === prevColSpanKey && editingCell && oldInp && oldTr && oldTr.parentElement === tb
           && Number(oldTr.dataset.r) === editingCell.row
-          && editingCell.row >= start && editingCell.row < end;
+          && editVi >= start && editVi < end;
 
         if (keepEditRow) {
           while (oldTr.previousSibling) oldTr.previousSibling.remove();
           while (oldTr.nextSibling) oldTr.nextSibling.remove();
           const beforeParts = [];
           if (topSpacer) beforeParts.push(topSpacer);
-          for (let i = start; i < editingCell.row; i++) beforeParts.push(renderRowHtml(i));
+          for (let vi = start; vi < editVi; vi++) beforeParts.push(renderRowHtml(visFoodIndices[vi], cStart, cEnd, leftPadW, rightPadW));
           if (beforeParts.length) oldTr.insertAdjacentHTML("beforebegin", beforeParts.join(""));
           const afterParts = [];
-          for (let i = editingCell.row + 1; i < end; i++) afterParts.push(renderRowHtml(i));
+          for (let vi = editVi + 1; vi < end; vi++) afterParts.push(renderRowHtml(visFoodIndices[vi], cStart, cEnd, leftPadW, rightPadW));
           if (botSpacer) afterParts.push(botSpacer);
           if (afterParts.length) oldTr.insertAdjacentHTML("afterend", afterParts.join(""));
           if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
@@ -1561,59 +1853,21 @@ export async function openModifyFoodDbModal(onDbChanged) {
 
         if (oldInp) oldInp.onblur = null;
         const parts = [];
-        if (topSpacer) parts.push(topSpacer);
-        for (let i = start; i < end; i++) parts.push(renderRowHtml(i));
-        if (botSpacer) parts.push(botSpacer);
+        if (totalVis === 0) {
+          parts.push(`<tr class="modal-search-empty-row"><td colspan="${renderedColCount}">Tidak ada data yang cocok</td></tr>`);
+        } else {
+          if (topSpacer) parts.push(topSpacer);
+          for (let vi = start; vi < end; vi++) parts.push(renderRowHtml(visFoodIndices[vi], cStart, cEnd, leftPadW, rightPadW, liveDraft));
+          if (botSpacer) parts.push(botSpacer);
+        }
         tb.innerHTML = parts.join("");
 
         if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
         if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
 
         const inp = tb.querySelector("#lf-cell-inp");
-        if (inp) {
-          const myCell = editingCell;
-          inp.focus({ preventScroll: true });
-          inp.select();
-          inp.onblur = () => {
-            if (!editingCell || editingCell !== myCell) return;
-            commitInlineInput();
-            renderHorizontal(true);
-          };
-          inp.onkeydown = async (ev) => {
-            if (ev.key === "Enter") {
-              ev.preventDefault();
-              const r = editingCell.row;
-              const c = editingCell.col;
-              commitInlineInput();
-              let nextR = r;
-              let nextC = c + 1;
-              if (nextC >= cols.length) {
-                nextC = 1;
-                nextR = r + 1 < foods.length ? r + 1 : 0;
-              }
-              await switchActiveRow(nextR, nextC === 0);
-              selCol = nextC;
-              editingCell = { row: selPos, col: selCol };
-              ensureRowVisible(selPos);
-              ensureColVisible(selCol);
-              renderHorizontal(true);
-            } else if (ev.key === "Escape") {
-              ev.preventDefault();
-              editingCell = null;
-              renderHorizontal(true);
-            } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
-              ev.preventDefault();
-              const delta = ev.key === "ArrowUp" ? -1 : 1;
-              const targetR = Math.max(0, Math.min(foods.length - 1, editingCell.row + delta));
-              const keepC = editingCell.col;
-              commitInlineInput();
-              await switchActiveRow(targetR, keepC === 0);
-              selCol = keepC;
-              editingCell = { row: selPos, col: selCol };
-              ensureRowVisible(selPos);
-              renderHorizontal(true);
-            }
-          };
+        if (inp && editingCell) {
+          attachCellInputHandlers(inp, editingCell, !hadLiveInp, liveSel);
         }
       };
 
@@ -1621,16 +1875,31 @@ export async function openModifyFoodDbModal(onDbChanged) {
         const cur = foods[selPos];
         if (!cur) {
           wrap.innerHTML = `<div style="padding:12px;color:var(--muted)">No food records loaded.</div>`;
+          searchBar.setCount(0, 0);
           return;
         }
-        const pRows = (cur.portions || []).map((p, pi) => `<tr data-vc="p" data-pi="${pi}"><td>${esc(p.label || `Portion ${pi + 1}`)}</td><td>g</td><td class="num"><input class="lf-vp" data-pi="${pi}" type="number" step="1" value="${esc(f32RoundHalfEven(p.grams || 0, 0))}" style="width:95px;text-align:right"/></td></tr>`).join("");
+        const q = searchQuery.toLowerCase();
+        const totalItems = cols.length + (cur.portions || []).length;
+        let matched = 0;
         const vRows = cols.map((c, ci) => {
+          if (q && !(c.label || "").toLowerCase().includes(q) && !(c.unit || "").toLowerCase().includes(q)) return "";
+          matched++;
           const val = formatCell(cur, c);
           const isText = c.kind === "code" || c.kind === "name" || c.kind === "syn";
           const maxAttr = c.kind === "code" ? ' maxlength="7"' : (c.kind === "name" || c.kind === "syn") ? ' maxlength="100"' : "";
           return `<tr data-ci="${ci}"><td>${esc(c.label)}</td><td>${esc(c.unit)}</td><td class="${c.align === "right" ? "num" : ""}"><input class="lf-vc" data-ci="${ci}" type="text"${maxAttr} value="${esc(val)}" style="width:${isText ? "260px" : "95px"};text-align:${c.align}"/></td></tr>`;
         }).join("");
-        wrap.innerHTML = `<table class="modal-table compact-table" id="lf-vtbl"><thead><tr><th style="width:240px">Property / Nutrient</th><th style="width:70px">Unit</th><th>Value</th></tr></thead><tbody>${vRows}${pRows}</tbody></table>`;
+        const pRows = (cur.portions || []).map((p, pi) => {
+          const pLbl = p.label || `Portion ${pi + 1}`;
+          if (q && !pLbl.toLowerCase().includes(q)) return "";
+          matched++;
+          return `<tr data-vc="p" data-pi="${pi}"><td>${esc(pLbl)}</td><td>g</td><td class="num"><input class="lf-vp" data-pi="${pi}" type="number" step="1" value="${esc(f32RoundHalfEven(p.grams || 0, 0))}" style="width:95px;text-align:right"/></td></tr>`;
+        }).join("");
+        const bodyHtml = matched === 0 && q
+          ? `<tr class="modal-search-empty-row"><td colspan="3">Tidak ada data yang cocok</td></tr>`
+          : `${vRows}${pRows}`;
+        searchBar.setCount(matched, totalItems);
+        wrap.innerHTML = `<table class="modal-table compact-table" id="lf-vtbl"><thead><tr><th style="width:240px">Property / Nutrient</th><th style="width:70px">Unit</th><th>Value</th></tr></thead><tbody>${bodyHtml}</tbody></table>`;
         wrap.querySelectorAll(".lf-vc").forEach((inp) => {
           const ci = Number(inp.dataset.ci);
           const colDef = cols[ci];
@@ -1638,9 +1907,13 @@ export async function openModifyFoodDbModal(onDbChanged) {
             if (colDef?.kind === "code") maybeWarnCodeCol();
           };
           inp.onchange = () => {
+            const before = cloneFood(cur);
             applyCellValue(cur, colDef, inp.value);
             if (colDef.kind !== "code" && colDef.kind !== "name" && colDef.kind !== "syn") {
               inp.value = formatCell(cur, colDef);
+            }
+            if (JSON.stringify(before) !== JSON.stringify(cur)) {
+              undoScope.pushOp({ type: "row", idx: selPos, col: ci, before, after: cloneFood(cur) });
             }
             if (colDef.kind === "code" || colDef.kind === "name") loadMemoForRow(selPos);
           };
@@ -1649,7 +1922,13 @@ export async function openModifyFoodDbModal(onDbChanged) {
           inp.onchange = () => {
             const pi = Number(inp.dataset.pi);
             const v = parseNativeFloat(inp.value);
-            if (cur.portions[pi]) cur.portions[pi].grams = Number.isNaN(v) ? 0 : Math.max(0, v);
+            if (cur.portions[pi]) {
+              const before = cloneFood(cur);
+              cur.portions[pi].grams = Number.isNaN(v) ? 0 : Math.max(0, v);
+              if (JSON.stringify(before) !== JSON.stringify(cur)) {
+                undoScope.pushOp({ type: "row", idx: selPos, col: null, before, after: cloneFood(cur) });
+              }
+            }
           };
         });
       };
@@ -1661,8 +1940,13 @@ export async function openModifyFoodDbModal(onDbChanged) {
       };
 
       wrap.addEventListener("scroll", () => {
-        if (!verticalView) renderHorizontal(false);
-      });
+        if (verticalView || scrollRafPending) return;
+        scrollRafPending = true;
+        requestAnimationFrame(() => {
+          scrollRafPending = false;
+          if (!verticalView) renderHorizontal(false);
+        });
+      }, { passive: true });
 
       wrap.addEventListener("mousedown", async (ev) => {
         if (verticalView) return;
@@ -1673,10 +1957,11 @@ export async function openModifyFoodDbModal(onDbChanged) {
         const c = Number(td.dataset.c);
         if (editingCell && editingCell.row === r && editingCell.col === c) return;
         commitInlineInput();
+        restoreEditingTdInPlace(wrap.querySelector("#lf-tb"));
         await switchActiveRow(r, c === 0);
         selCol = c;
         editingCell = { row: r, col: c };
-        renderHorizontal(true);
+        if (!activateCellInPlace(r, c)) renderHorizontal(false);
       });
 
       memo.oninput = () => {
@@ -1687,6 +1972,11 @@ export async function openModifyFoodDbModal(onDbChanged) {
         commitInlineInput();
         verticalView = !verticalView;
         lastSpanKey = "";
+        lastColSpanKey = "";
+        searchQuery = "";
+        rebuildVisibleFoods();
+        searchBar.setPlaceholder(verticalView ? "Cari properti atau zat gizi..." : "Cari kode, nama makanan, atau sinonim...");
+        searchBar.setQuery("", false);
         wrap.scrollTop = 0;
         render(true);
         if (!verticalView) {
@@ -1718,9 +2008,15 @@ export async function openModifyFoodDbModal(onDbChanged) {
         };
         const insertAt = Math.max(0, Math.min(selPos, foods.length));
         foods.splice(insertAt, 0, nf);
+        undoScope.pushOp({ type: "insert", idx: insertAt, item: cloneFood(nf) });
         selPos = insertAt;
         selCol = 1;
         editingCell = { row: selPos, col: 1 };
+        if (searchQuery && !nf.code.toLowerCase().includes(searchQuery.toLowerCase())) {
+          searchQuery = "";
+          searchBar.setQuery("", false);
+        }
+        rebuildVisibleFoods();
         await loadMemoForRow(selPos);
         ensureRowVisible(selPos);
         render(true);
@@ -1728,6 +2024,7 @@ export async function openModifyFoodDbModal(onDbChanged) {
 
       delBtn.onclick = () => {
         commitInlineInput();
+        if (!visFoodIndices.length || !visFoodIndices.includes(selPos)) return;
         const f = foods[selPos];
         if (!f) return;
         const dispName = f.name || f.code;
@@ -1753,8 +2050,16 @@ export async function openModifyFoodDbModal(onDbChanged) {
                   openMessageModal({ title: "Delete food", message: String(err) });
                   return;
                 }
-                foods.splice(selPos, 1);
-                selPos = Math.max(0, Math.min(selPos, foods.length - 1));
+                const delIdx = selPos;
+                const removed = cloneFood(foods[delIdx]);
+                foods.splice(delIdx, 1);
+                undoScope.pushOp({ type: "delete", idx: delIdx, item: removed });
+                rebuildVisibleFoods();
+                if (visFoodIndices.length) {
+                  selPos = visFoodIndices.find((idx) => idx >= delIdx) ?? visFoodIndices[visFoodIndices.length - 1];
+                } else {
+                  selPos = Math.max(0, Math.min(delIdx, foods.length - 1));
+                }
                 editingCell = null;
                 memoDirty = false;
                 await loadMemoForRow(selPos);
@@ -1768,11 +2073,13 @@ export async function openModifyFoodDbModal(onDbChanged) {
 
       copyBtn.onclick = () => {
         commitInlineInput();
+        if (!visFoodIndices.length || !visFoodIndices.includes(selPos)) return;
         if (foods[selPos]) foodClip = JSON.parse(JSON.stringify(foods[selPos]));
       };
 
       pasteBtn.onclick = () => {
         commitInlineInput();
+        if (!visFoodIndices.length || !visFoodIndices.includes(selPos)) return;
         if (!foodClip || !foods[selPos]) return;
         openMessageModal({
           title: "Confirm",
@@ -1784,12 +2091,17 @@ export async function openModifyFoodDbModal(onDbChanged) {
               primary: true,
               onClick: () => {
                 const target = foods[selPos];
+                const before = cloneFood(target);
                 target.name = foodClip.name || "";
                 target.synonyms = foodClip.synonyms || "";
                 target.nutrients = [...(foodClip.nutrients || [])];
                 target.default_portion_g = foodClip.default_portion_g ?? 0;
                 target.kitchen_waste = foodClip.kitchen_waste ?? 0;
                 target.portions = JSON.parse(JSON.stringify(foodClip.portions || []));
+                if (JSON.stringify(before) !== JSON.stringify(target)) {
+                  undoScope.pushOp({ type: "row", idx: selPos, col: selCol, before, after: cloneFood(target) });
+                  rebuildVisibleFoods();
+                }
                 render(true);
               },
             },
@@ -1811,6 +2123,11 @@ export async function openModifyFoodDbModal(onDbChanged) {
         if (hitIdx >= 0) {
           hasSearched = true;
           editingCell = null;
+          if (searchQuery) {
+            searchQuery = "";
+            searchBar.setQuery("", false);
+            rebuildVisibleFoods();
+          }
           await switchActiveRow(hitIdx, false);
           ensureRowVisible(selPos);
           render(true);
@@ -1999,12 +2316,19 @@ async function openTransferFtaModal(fileName, onDbChanged) {
     }),
   ];
   const TOTAL_W = cols.reduce((s, c) => s + c.width, 0);
+  const PIN_COUNT = 3;
+  const COL_OVERSCAN = 3;
+  const colLeft = new Array(cols.length + 1);
+  colLeft[0] = 0;
+  for (let ci = 0; ci < cols.length; ci++) colLeft[ci + 1] = colLeft[ci] + cols[ci].width;
+  const PIN_W = colLeft[PIN_COUNT];
 
   let inSearch = false;
   let lastQuery = "";
   let visIndices = items.map((_, i) => i);
   let selVisIdx = 0;
   let lastSpanKey = "";
+  let lastColSpanKey = "";
 
   const formatGbCell = (it, c) => {
     if (c.kind === "code") return it.food.code || "";
@@ -2034,12 +2358,86 @@ async function openTransferFtaModal(fileName, onDbChanged) {
     onMount: (bd) => {
       const wrap = bd.querySelector("#gb-wrap");
       const srchBtn = bd.querySelector("#gb-srch");
-      const colGroupHtml = `<colgroup>${cols.map((c) => `<col style="width:${c.width}px"/>`).join("")}</colgroup>`;
+      let renderedRStart = -1;
+      let renderedREnd = -1;
+      let renderedCStart = PIN_COUNT;
+      let renderedCEnd = PIN_COUNT;
+      let scrollRafPending = false;
+      let baseVisIndices = items.map((_, i) => i);
+      let searchQuery = "";
+
+      const captureFlagsSnap = () => {
+        const flags = items.map((it) => it.useFlags);
+        return { flags, selVisIdx, sig: flags.join("|") };
+      };
+      const applyFlagsSnap = (snap) => {
+        snap.flags.forEach((f, i) => {
+          if (items[i]) items[i].useFlags = f;
+        });
+        selVisIdx = Math.max(0, Math.min(snap.selVisIdx ?? 0, Math.max(0, visIndices.length - 1)));
+        renderGrid(true);
+      };
+      const undoScope = attachModalUndoScope(bd, {
+        capture: captureFlagsSnap,
+        apply: applyFlagsSnap,
+      });
+      const applySearchFilter = () => {
+        const q = searchQuery.toLowerCase();
+        if (!q) {
+          visIndices = [...baseVisIndices];
+        } else {
+          visIndices = baseVisIndices.filter((idx) => {
+            const f = items[idx]?.food;
+            return (f?.code || "").toLowerCase().includes(q) || (f?.name || "").toLowerCase().includes(q);
+          });
+        }
+        selVisIdx = 0;
+        wrap.scrollTop = 0;
+        renderGrid(true);
+      };
+      const searchBar = attachModalSearchBar(bd, {
+        placeholder: "Cari kode atau nama makanan...",
+        onSearch: (q) => {
+          searchQuery = q;
+          applySearchFilter();
+        },
+      });
+
       const stickyCls = (ci) => (ci < 2 ? "gb-sticky" : ci === 2 ? "gb-sticky gb-sticky-edge" : "");
       const stickyStyle = (ci) => {
         const c = cols[ci];
         if (ci <= 2) return `width:${c.width}px;min-width:${c.width}px;max-width:${c.width}px;left:${c.left}px;`;
         return "";
+      };
+
+      const calcColWindow = (scrollLeft, viewW) => {
+        const effViewW = viewW > 80 ? viewW : 880;
+        const leftEdge = Math.max(PIN_W, scrollLeft + PIN_W);
+        const rightEdge = scrollLeft + effViewW;
+        let firstVis = cols.length;
+        for (let ci = PIN_COUNT; ci < cols.length; ci++) {
+          if (colLeft[ci + 1] > leftEdge) {
+            firstVis = ci;
+            break;
+          }
+        }
+        const cStart = Math.max(PIN_COUNT, firstVis - COL_OVERSCAN);
+        let lastVis = cStart;
+        for (let ci = cStart; ci < cols.length; ci++) {
+          lastVis = ci + 1;
+          if (colLeft[ci + 1] >= rightEdge) break;
+        }
+        const cEnd = Math.min(cols.length, lastVis + COL_OVERSCAN);
+        return [cStart, cEnd];
+      };
+
+      const buildColGroupHtml = (cStart, cEnd, leftPadW, rightPadW) => {
+        const colTags = [];
+        for (let ci = 0; ci < PIN_COUNT; ci++) colTags.push(`<col style="width:${cols[ci].width}px"/>`);
+        if (leftPadW > 0) colTags.push(`<col style="width:${leftPadW}px"/>`);
+        for (let ci = cStart; ci < cEnd; ci++) colTags.push(`<col style="width:${cols[ci].width}px"/>`);
+        if (rightPadW > 0) colTags.push(`<col style="width:${rightPadW}px"/>`);
+        return `<colgroup>${colTags.join("")}</colgroup>`;
       };
 
       const ensureRowVisible = (visIdx) => {
@@ -2052,7 +2450,16 @@ async function openTransferFtaModal(fileName, onDbChanged) {
         }
       };
 
-      const renderRowHtml = (visIdx) => {
+      const renderCellHtml = (it, visIdx, c, ci) => {
+        const alignCls = c.align === "right" ? "num" : c.kind === "use" ? "gb-use" : "";
+        const cls = [alignCls, stickyCls(ci)].filter(Boolean).join(" ");
+        const st = stickyStyle(ci);
+        const clsAttr = cls ? ` class="${cls}"` : "";
+        const stAttr = st ? ` style="${st}"` : "";
+        return `<td data-r="${visIdx}" data-c="${ci}"${clsAttr}${stAttr}>${esc(formatGbCell(it, c))}</td>`;
+      };
+
+      const renderRowHtml = (visIdx, cStart, cEnd, leftPadW, rightPadW) => {
         const it = items[visIndices[visIdx]];
         const hasN = it.useFlags.includes("n");
         const hasM = it.useFlags.includes("m");
@@ -2061,15 +2468,12 @@ async function openTransferFtaModal(fileName, onDbChanged) {
           hasN ? "gb-has-n" : "",
           hasM ? "gb-has-m" : "",
         ].filter(Boolean).join(" ");
-        const tds = cols.map((c, ci) => {
-          const alignCls = c.align === "right" ? "num" : c.kind === "use" ? "gb-use" : "";
-          const cls = [alignCls, stickyCls(ci)].filter(Boolean).join(" ");
-          const st = stickyStyle(ci);
-          const clsAttr = cls ? ` class="${cls}"` : "";
-          const stAttr = st ? ` style="${st}"` : "";
-          return `<td data-r="${visIdx}" data-c="${ci}"${clsAttr}${stAttr}>${esc(formatGbCell(it, c))}</td>`;
-        }).join("");
-        return `<tr data-r="${visIdx}"${rowCls ? ` class="${rowCls}"` : ""}>${tds}</tr>`;
+        const tds = [];
+        for (let ci = 0; ci < PIN_COUNT; ci++) tds.push(renderCellHtml(it, visIdx, cols[ci], ci));
+        if (leftPadW > 0) tds.push(`<td class="gb-hspacer"></td>`);
+        for (let ci = cStart; ci < cEnd; ci++) tds.push(renderCellHtml(it, visIdx, cols[ci], ci));
+        if (rightPadW > 0) tds.push(`<td class="gb-hspacer"></td>`);
+        return `<tr data-r="${visIdx}"${rowCls ? ` class="${rowCls}"` : ""}>${tds.join("")}</tr>`;
       };
 
       const renderGrid = (force = false) => {
@@ -2083,47 +2487,116 @@ async function openTransferFtaModal(fileName, onDbChanged) {
         const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
         const visCount = Math.ceil(viewH / ROW_H) + 10;
         const end = Math.min(total, start + visCount);
+        const [cStart, cEnd] = calcColWindow(prevScrollLeft, wrap.clientWidth);
+        const leftPadW = colLeft[cStart] - PIN_W;
+        const rightPadW = Math.max(0, TOTAL_W - colLeft[cEnd]);
+        const renderedColCount = PIN_COUNT + (leftPadW > 0 ? 1 : 0) + (cEnd - cStart) + (rightPadW > 0 ? 1 : 0);
 
         let tbl = wrap.querySelector("#gb-htbl");
-        const spanKey = `${start}:${end}:${selVisIdx}:${total}:${inSearch}`;
+        const colSpanKey = `${cStart}:${cEnd}`;
+        const spanKey = `${start}:${end}:${colSpanKey}:${selVisIdx}:${total}:${inSearch}:${searchQuery}`;
+        searchBar.setCount(total, baseVisIndices.length);
         if (!force && spanKey === lastSpanKey && tbl) return;
+
+        const prevColSpanKey = lastColSpanKey;
+        renderedRStart = start;
+        renderedREnd = end;
+        renderedCStart = cStart;
+        renderedCEnd = cEnd;
+        lastColSpanKey = colSpanKey;
         lastSpanKey = spanKey;
 
-        if (!tbl) {
-          const hdrCells = cols.map((c, ci) => {
+        const buildTheadInnerHtml = () => {
+          const thHtml = (c, ci) => {
             const alignCls = c.align === "right" ? "num" : c.kind === "use" ? "gb-use" : "";
             const cls = [alignCls, stickyCls(ci)].filter(Boolean).join(" ");
             const st = stickyStyle(ci);
             return `<th${cls ? ` class="${cls}"` : ""}${st ? ` style="${st}"` : ""}>${esc(c.label)}</th>`;
-          }).join("");
-          wrap.innerHTML = `<table id="gb-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>${hdrCells}</tr></thead><tbody id="gb-tb"></tbody></table>`;
+          };
+          const ths = [];
+          for (let ci = 0; ci < PIN_COUNT; ci++) ths.push(thHtml(cols[ci], ci));
+          if (leftPadW > 0) ths.push(`<th class="gb-hspacer"></th>`);
+          for (let ci = cStart; ci < cEnd; ci++) ths.push(thHtml(cols[ci], ci));
+          if (rightPadW > 0) ths.push(`<th class="gb-hspacer"></th>`);
+          return `<tr>${ths.join("")}</tr>`;
+        };
+
+        if (!tbl) {
+          wrap.innerHTML = `<table id="gb-htbl" style="table-layout:fixed;width:${TOTAL_W}px">${buildColGroupHtml(cStart, cEnd, leftPadW, rightPadW)}<thead>${buildTheadInnerHtml()}</thead><tbody id="gb-tb"></tbody></table>`;
           tbl = wrap.querySelector("#gb-htbl");
+        } else if (force || colSpanKey !== prevColSpanKey) {
+          const oldCg = tbl.querySelector("colgroup");
+          if (oldCg) oldCg.outerHTML = buildColGroupHtml(cStart, cEnd, leftPadW, rightPadW);
+          const theadEl = tbl.querySelector("thead");
+          if (theadEl) theadEl.innerHTML = buildTheadInnerHtml();
         }
 
         const tb = tbl.querySelector("#gb-tb");
         const topH = start * ROW_H;
         const botH = Math.max(0, (total - end) * ROW_H);
         const parts = [];
-        if (topH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${cols.length}" style="height:${topH}px"></td></tr>`);
-        for (let vi = start; vi < end; vi++) parts.push(renderRowHtml(vi));
-        if (botH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${cols.length}" style="height:${botH}px"></td></tr>`);
+        if (total === 0) {
+          parts.push(`<tr class="modal-search-empty-row"><td colspan="${renderedColCount}">Tidak ada data yang cocok</td></tr>`);
+        } else {
+          if (topH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${renderedColCount}" style="height:${topH}px"></td></tr>`);
+          for (let vi = start; vi < end; vi++) parts.push(renderRowHtml(vi, cStart, cEnd, leftPadW, rightPadW));
+          if (botH > 0) parts.push(`<tr class="gb-spacer"><td colspan="${renderedColCount}" style="height:${botH}px"></td></tr>`);
+        }
         tb.innerHTML = parts.join("");
 
         if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
         if (wrap.scrollLeft !== prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
       };
 
+      const selectRow = (nextVisIdx) => {
+        if (!visIndices.length) return;
+        selVisIdx = Math.max(0, Math.min(visIndices.length - 1, nextVisIdx));
+        ensureRowVisible(selVisIdx);
+        const viewH = wrap.clientHeight || 420;
+        const needStart = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+        const needEnd = Math.min(visIndices.length, needStart + Math.ceil(viewH / ROW_H) + 10);
+        const [needCStart, needCEnd] = calcColWindow(wrap.scrollLeft, wrap.clientWidth);
+        const tbl = wrap.querySelector("#gb-htbl");
+        if (
+          tbl && selVisIdx >= renderedRStart && selVisIdx < renderedREnd &&
+          needStart === renderedRStart && needEnd === renderedREnd &&
+          needCStart === renderedCStart && needCEnd === renderedCEnd
+        ) {
+          wrap.querySelector("#gb-tb tr.selected")?.classList.remove("selected");
+          wrap.querySelector(`#gb-tb tr[data-r="${selVisIdx}"]`)?.classList.add("selected");
+          lastSpanKey = `${renderedRStart}:${renderedREnd}:${lastColSpanKey}:${selVisIdx}:${visIndices.length}:${inSearch}`;
+          return;
+        }
+        renderGrid(false);
+      };
+
       const toggleMarkAt = (visIdx) => {
         if (visIdx < 0 || visIdx >= visIndices.length) return;
         const it = items[visIndices[visIdx]];
         if (!it || it.useFlags.includes("n")) return;
-        it.useFlags = it.useFlags.includes("m")
-          ? it.useFlags.replace("m", "")
-          : it.useFlags + "m";
-        renderGrid(true);
+        undoScope.record(() => {
+          it.useFlags = it.useFlags.includes("m")
+            ? it.useFlags.replace("m", "")
+            : it.useFlags + "m";
+          const tr = wrap.querySelector(`#gb-tb tr[data-r="${visIdx}"]`);
+          if (tr) {
+            tr.classList.toggle("gb-has-m", it.useFlags.includes("m"));
+            const useTd = tr.querySelector('td[data-c="2"]');
+            if (useTd) useTd.textContent = it.useFlags;
+          } else {
+            renderGrid(false);
+          }
+        });
       };
 
-      wrap.addEventListener("scroll", () => renderGrid(false));
+      wrap.addEventListener("scroll", () => {
+        if (scrollRafPending) return;
+        scrollRafPending = true;
+        requestAnimationFrame(() => {
+          scrollRafPending = false;
+          renderGrid(false);
+        });
+      }, { passive: true });
       wrap.addEventListener("mousedown", (e) => {
         const tr = e.target.closest("tbody tr[data-r]");
         if (!tr) return;
@@ -2132,7 +2605,7 @@ async function openTransferFtaModal(fileName, onDbChanged) {
           selVisIdx = vi;
           wrap.querySelector("#gb-tb tr.selected")?.classList.remove("selected");
           tr.classList.add("selected");
-          lastSpanKey = lastSpanKey.replace(/^([^:]+:[^:]+:)[^:]+(:.*)$/, `$1${selVisIdx}$2`);
+          lastSpanKey = `${renderedRStart}:${renderedREnd}:${lastColSpanKey}:${selVisIdx}:${visIndices.length}:${inSearch}`;
         }
       });
       wrap.addEventListener("dblclick", (e) => {
@@ -2148,36 +2621,24 @@ async function openTransferFtaModal(fileName, onDbChanged) {
         if (!visIndices.length) return;
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          selVisIdx = Math.min(visIndices.length - 1, selVisIdx + 1);
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(selVisIdx + 1);
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
-          selVisIdx = Math.max(0, selVisIdx - 1);
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(selVisIdx - 1);
         } else if (e.key === "PageDown") {
           e.preventDefault();
           const step = Math.max(1, Math.floor(((wrap.clientHeight || 400) - HDR_H) / ROW_H) - 1);
-          selVisIdx = Math.min(visIndices.length - 1, selVisIdx + step);
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(selVisIdx + step);
         } else if (e.key === "PageUp") {
           e.preventDefault();
           const step = Math.max(1, Math.floor(((wrap.clientHeight || 400) - HDR_H) / ROW_H) - 1);
-          selVisIdx = Math.max(0, selVisIdx - step);
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(selVisIdx - step);
         } else if (e.key === "Home") {
           e.preventDefault();
-          selVisIdx = 0;
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(0);
         } else if (e.key === "End") {
           e.preventDefault();
-          selVisIdx = visIndices.length - 1;
-          ensureRowVisible(selVisIdx);
-          renderGrid(true);
+          selectRow(visIndices.length - 1);
         } else if (e.key === " " || e.key.toLowerCase() === "m") {
           e.preventDefault();
           toggleMarkAt(selVisIdx);
@@ -2188,10 +2649,8 @@ async function openTransferFtaModal(fileName, onDbChanged) {
         if (inSearch) {
           inSearch = false;
           srchBtn.textContent = "Searching";
-          visIndices = items.map((_, i) => i);
-          selVisIdx = 0;
-          wrap.scrollTop = 0;
-          renderGrid(true);
+          baseVisIndices = items.map((_, i) => i);
+          applySearchFilter();
           wrap.focus({ preventScroll: true });
           return;
         }
@@ -2213,11 +2672,9 @@ async function openTransferFtaModal(fileName, onDbChanged) {
               return;
             }
             inSearch = true;
-            visIndices = matches;
-            selVisIdx = 0;
+            baseVisIndices = matches;
             srchBtn.textContent = "Back";
-            wrap.scrollTop = 0;
-            renderGrid(true);
+            applySearchFilter();
             wrap.focus({ preventScroll: true });
           },
         });
@@ -2229,13 +2686,15 @@ async function openTransferFtaModal(fileName, onDbChanged) {
       };
 
       bd.querySelector("#gb-all").onclick = () => {
-        for (const idx of visIndices) {
-          const it = items[idx];
-          if (!it.useFlags.includes("n") && !it.useFlags.includes("m")) {
-            it.useFlags += "m";
+        undoScope.record(() => {
+          for (const idx of visIndices) {
+            const it = items[idx];
+            if (!it.useFlags.includes("n") && !it.useFlags.includes("m")) {
+              it.useFlags += "m";
+            }
           }
-        }
-        renderGrid(true);
+          renderGrid(true);
+        });
         wrap.focus({ preventScroll: true });
       };
 
@@ -2276,7 +2735,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
   if (!state.loaded) return;
   let foods = [];
   try {
-    foods = await invoke("get_all_foods_cmd");
+    foods = await invoke("get_foods_portions_cmd");
   } catch (err) {
     openMessageModal({ title: "Portion sizes", message: String(err) });
     return;
@@ -2294,6 +2753,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
       foodCol: `${f.code || ""} ${f.name || ""}`.trim(),
       unitCol: "Standard portion:",
       amtStr: String(stdG >= 0 ? stdG : 0),
+      unitCode: null,
     });
     for (const p of (f.portions || [])) {
       const g = Math.round(Number(p.grams) || 0);
@@ -2305,6 +2765,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
           foodCol: "",
           unitCol: lbl,
           amtStr: String(g),
+          unitCode: p.unit_code ?? null,
         });
       }
     }
@@ -2319,9 +2780,11 @@ export async function openEditPortionSizesModal(onDbChanged) {
 
   let selRow = 0;
   let dirty = false;
+  const dirtyFoodIndices = new Set();
   let editingAmount = false;
   let editInitialAmt = "";
   let dirtyBeforeEdit = false;
+  let wasFoodDirtyBeforeEdit = false;
   let suppressBlur = false;
   let lastQuery = "";
   let lastSpanKey = "";
@@ -2351,9 +2814,120 @@ export async function openEditPortionSizesModal(onDbChanged) {
       const unitsBox = bd.querySelector("#pg-units");
 
       const colGroupHtml = `<colgroup><col style="width:${W_FOOD}px"/><col style="width:${W_UNIT}px"/><col style="width:${W_AMT}px"/></colgroup>`;
+      let renderedStart = -1;
+      let renderedEnd = -1;
+      let scrollRafPending = false;
+      let searchQuery = "";
+      let visFlatIndices = flatRows.map((_, i) => i);
+
+      const rebuildVisFlatIndices = () => {
+        const q = searchQuery.toLowerCase();
+        if (!q) {
+          visFlatIndices = flatRows.map((_, i) => i);
+          return;
+        }
+        const matchedFis = new Set();
+        for (const r of flatRows) {
+          if ((r.foodCol || "").toLowerCase().includes(q) || (r.unitCol || "").toLowerCase().includes(q)) {
+            matchedFis.add(r.fi);
+          }
+        }
+        visFlatIndices = [];
+        for (let i = 0; i < flatRows.length; i++) {
+          if (matchedFis.has(flatRows[i].fi)) visFlatIndices.push(i);
+        }
+      };
+
+      const setFoodDirtyFlag = (fi, isDirty) => {
+        if (isDirty) dirtyFoodIndices.add(fi);
+        else dirtyFoodIndices.delete(fi);
+      };
+      const applyPortionOp = (op, isUndo) => {
+        suppressBlur = true;
+        editingAmount = false;
+        if (op.type === "insert") {
+          if (isUndo) {
+            flatRows.splice(op.idx, 1);
+            selRow = Math.max(0, Math.min(op.prevSel ?? op.idx, Math.max(0, flatRows.length - 1)));
+            dirty = Boolean(op.prevDirty);
+            setFoodDirtyFlag(op.row.fi, op.wasFoodDirty);
+          } else {
+            flatRows.splice(op.idx, 0, { ...op.row });
+            selRow = op.idx;
+            dirty = true;
+            dirtyFoodIndices.add(op.row.fi);
+          }
+        } else if (op.type === "delete") {
+          if (isUndo) {
+            flatRows.splice(op.idx, 0, { ...op.row });
+            selRow = op.idx;
+            dirty = Boolean(op.prevDirty);
+            setFoodDirtyFlag(op.row.fi, op.wasFoodDirty);
+          } else {
+            flatRows.splice(op.idx, 1);
+            selRow = Math.max(0, Math.min(op.idx, Math.max(0, flatRows.length - 1)));
+            dirty = true;
+            dirtyFoodIndices.add(op.row.fi);
+          }
+        } else if (op.type === "amt") {
+          const r = flatRows[op.idx];
+          if (r) {
+            r.amtStr = isUndo ? op.beforeAmt : op.afterAmt;
+            selRow = op.idx;
+            if (isUndo) {
+              dirty = Boolean(op.prevDirty);
+              setFoodDirtyFlag(op.fi, op.wasFoodDirty);
+            } else {
+              dirty = true;
+              dirtyFoodIndices.add(op.fi);
+            }
+          }
+        }
+        rebuildVisFlatIndices();
+        ensureRowVisible(selRow);
+        renderGrid(true);
+        suppressBlur = false;
+      };
+      const undoScope = attachModalUndoScope(bd, {
+        applyUndo: (op) => applyPortionOp(op, true),
+        applyRedo: (op) => applyPortionOp(op, false),
+      });
+      const finalizeAmountEditOp = (ri) => {
+        const r = flatRows[ri];
+        if (!r || r.amtStr === editInitialAmt) return;
+        undoScope.pushOp({
+          type: "amt",
+          idx: ri,
+          fi: r.fi,
+          beforeAmt: editInitialAmt,
+          afterAmt: r.amtStr,
+          prevDirty: dirtyBeforeEdit,
+          wasFoodDirty: wasFoodDirtyBeforeEdit,
+        });
+        editInitialAmt = r.amtStr;
+        dirtyBeforeEdit = dirty;
+        wasFoodDirtyBeforeEdit = dirtyFoodIndices.has(r.fi);
+      };
+
+      const searchBar = attachModalSearchBar(bd, {
+        placeholder: "Cari nama makanan atau satuan porsi...",
+        onSearch: (q) => {
+          commitAmountEdit();
+          closeUnitsBox();
+          searchQuery = q;
+          rebuildVisFlatIndices();
+          wrap.scrollTop = 0;
+          if (visFlatIndices.length && !visFlatIndices.includes(selRow)) {
+            selRow = visFlatIndices[0];
+          }
+          renderGrid(true);
+        },
+      });
 
       const ensureRowVisible = (ri) => {
-        const top = ri * ROW_H;
+        const vi = visFlatIndices.indexOf(ri);
+        if (vi < 0) return;
+        const top = vi * ROW_H;
         const viewH = Math.max(ROW_H, (wrap.clientHeight || 380) - HDR_H);
         if (top < wrap.scrollTop) {
           wrap.scrollTop = top;
@@ -2362,9 +2936,10 @@ export async function openEditPortionSizesModal(onDbChanged) {
         }
       };
 
-      const renderRowHtml = (ri) => {
+      const renderRowHtml = (ri, visIdx = ri) => {
         const r = flatRows[ri];
         const cls = [
+          visIdx % 2 === 1 ? "pg-row-odd" : "pg-row-even",
           ri === selRow ? "selected" : "",
           r.kind === "std" ? "pg-std" : "",
         ].filter(Boolean).join(" ");
@@ -2381,9 +2956,10 @@ export async function openEditPortionSizesModal(onDbChanged) {
       const renderGrid = (force = false, caretAtEnd = false) => {
         const prevScrollTop = wrap.scrollTop;
         const prevScrollLeft = wrap.scrollLeft;
-        const total = flatRows.length;
-        if (total === 0) selRow = 0;
-        else selRow = Math.max(0, Math.min(total - 1, selRow));
+        const total = visFlatIndices.length;
+        if (flatRows.length === 0) selRow = 0;
+        else if (total > 0 && !visFlatIndices.includes(selRow)) selRow = visFlatIndices[0];
+        else selRow = Math.max(0, Math.min(flatRows.length - 1, selRow));
 
         const viewH = wrap.clientHeight || 380;
         const start = Math.max(0, Math.floor(prevScrollTop / ROW_H) - 4);
@@ -2391,8 +2967,11 @@ export async function openEditPortionSizesModal(onDbChanged) {
         const end = Math.min(total, start + visCount);
 
         let tbl = wrap.querySelector("#pg-htbl");
-        const spanKey = `${start}:${end}:${selRow}:${editingAmount ? 1 : 0}:${total}`;
+        const spanKey = `${start}:${end}:${selRow}:${editingAmount ? 1 : 0}:${total}:${searchQuery}`;
+        searchBar.setCount(total, flatRows.length);
         if (!force && spanKey === lastSpanKey && tbl) return;
+        renderedStart = start;
+        renderedEnd = end;
         lastSpanKey = spanKey;
 
         if (!tbl) {
@@ -2406,9 +2985,13 @@ export async function openEditPortionSizesModal(onDbChanged) {
         const topH = start * ROW_H;
         const botH = Math.max(0, (total - end) * ROW_H);
         const parts = [];
-        if (topH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${topH}px"></td></tr>`);
-        for (let i = start; i < end; i++) parts.push(renderRowHtml(i));
-        if (botH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${botH}px"></td></tr>`);
+        if (total === 0) {
+          parts.push(`<tr class="modal-search-empty-row"><td colspan="3">Tidak ada data yang cocok</td></tr>`);
+        } else {
+          if (topH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${topH}px"></td></tr>`);
+          for (let vi = start; vi < end; vi++) parts.push(renderRowHtml(visFlatIndices[vi], vi));
+          if (botH > 0) parts.push(`<tr class="pg-spacer"><td colspan="3" style="height:${botH}px"></td></tr>`);
+        }
         tb.innerHTML = parts.join("");
 
         if (wrap.scrollTop !== prevScrollTop) wrap.scrollTop = prevScrollTop;
@@ -2430,10 +3013,12 @@ export async function openEditPortionSizesModal(onDbChanged) {
             if (activeRow.amtStr !== digits) {
               activeRow.amtStr = digits;
               dirty = true;
+              dirtyFoodIndices.add(activeRow.fi);
             }
           };
           inp.onblur = () => {
             if (suppressBlur || !editingAmount) return;
+            finalizeAmountEditOp(selRow);
             editingAmount = false;
             renderGrid(true);
           };
@@ -2442,8 +3027,12 @@ export async function openEditPortionSizesModal(onDbChanged) {
               ev.preventDefault();
               ev.stopPropagation();
               suppressBlur = true;
+              finalizeAmountEditOp(selRow);
               editingAmount = false;
-              selRow = Math.min(flatRows.length - 1, selRow + 1);
+              const curVi = visFlatIndices.indexOf(selRow);
+              if (visFlatIndices.length) {
+                selRow = visFlatIndices[Math.min(visFlatIndices.length - 1, Math.max(0, curVi) + 1)];
+              }
               ensureRowVisible(selRow);
               renderGrid(true);
               wrap.focus({ preventScroll: true });
@@ -2453,6 +3042,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
               ev.stopPropagation();
               activeRow.amtStr = editInitialAmt;
               dirty = dirtyBeforeEdit;
+              if (!wasFoodDirtyBeforeEdit) dirtyFoodIndices.delete(activeRow.fi);
               suppressBlur = true;
               editingAmount = false;
               renderGrid(true);
@@ -2462,10 +3052,15 @@ export async function openEditPortionSizesModal(onDbChanged) {
               ev.preventDefault();
               ev.stopPropagation();
               suppressBlur = true;
+              finalizeAmountEditOp(selRow);
               editingAmount = false;
-              selRow = ev.key === "ArrowUp"
-                ? Math.max(0, selRow - 1)
-                : Math.min(flatRows.length - 1, selRow + 1);
+              const curVi = visFlatIndices.indexOf(selRow);
+              if (visFlatIndices.length) {
+                const nextVi = ev.key === "ArrowUp"
+                  ? Math.max(0, curVi - 1)
+                  : Math.min(visFlatIndices.length - 1, curVi + 1);
+                selRow = visFlatIndices[nextVi];
+              }
               ensureRowVisible(selRow);
               renderGrid(true);
               wrap.focus({ preventScroll: true });
@@ -2478,6 +3073,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
       const commitAmountEdit = () => {
         if (!editingAmount) return;
         suppressBlur = true;
+        finalizeAmountEditOp(selRow);
         editingAmount = false;
         renderGrid(true);
         suppressBlur = false;
@@ -2489,13 +3085,42 @@ export async function openEditPortionSizesModal(onDbChanged) {
         const r = flatRows[selRow];
         editInitialAmt = r.amtStr;
         dirtyBeforeEdit = dirty;
+        wasFoodDirtyBeforeEdit = dirtyFoodIndices.has(r.fi);
         if (initialOverride !== null) {
           r.amtStr = initialOverride;
           dirty = true;
+          dirtyFoodIndices.add(r.fi);
         }
         editingAmount = true;
         ensureRowVisible(selRow);
         renderGrid(true, caretAtEnd);
+      };
+
+      const selectRow = (nextOrigRow) => {
+        if (!visFlatIndices.length) return;
+        selRow = visFlatIndices.includes(nextOrigRow) ? nextOrigRow : visFlatIndices[0];
+        const vi = visFlatIndices.indexOf(selRow);
+        ensureRowVisible(selRow);
+        const viewH = wrap.clientHeight || 380;
+        const needStart = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+        const needEnd = Math.min(visFlatIndices.length, needStart + Math.ceil(viewH / ROW_H) + 10);
+        const tbl = wrap.querySelector("#pg-htbl");
+        if (
+          tbl && vi >= renderedStart && vi < renderedEnd &&
+          needStart === renderedStart && needEnd === renderedEnd
+        ) {
+          wrap.querySelector("#pg-tb tr.selected")?.classList.remove("selected");
+          wrap.querySelector(`#pg-tb tr[data-r="${selRow}"]`)?.classList.add("selected");
+          lastSpanKey = `${renderedStart}:${renderedEnd}:${selRow}:${editingAmount ? 1 : 0}:${visFlatIndices.length}:${searchQuery}`;
+          return;
+        }
+        renderGrid(false);
+      };
+      const selectVisDelta = (delta) => {
+        if (!visFlatIndices.length) return;
+        const curVi = Math.max(0, visFlatIndices.indexOf(selRow));
+        const nextVi = Math.max(0, Math.min(visFlatIndices.length - 1, curVi + delta));
+        selectRow(visFlatIndices[nextVi]);
       };
 
       const countFoodPortions = (fi) => {
@@ -2541,18 +3166,34 @@ export async function openEditPortionSizesModal(onDbChanged) {
         }
         // Anti-misattribution guard (Q2 Opsi A): if cursor is on "Standard portion:", insert directly below it
         const insertAt = cur.kind === "std" ? selRow + 1 : selRow;
-        flatRows.splice(insertAt, 0, {
+        const prevSel = selRow;
+        const prevDirty = dirty;
+        const wasFoodDirty = dirtyFoodIndices.has(cur.fi);
+        const newRow = {
           kind: "port",
           fi: cur.fi,
           foodCol: "",
           unitCol: chosen,
           amtStr: "",
+          unitCode: null,
+        };
+        flatRows.splice(insertAt, 0, newRow);
+        undoScope.pushOp({
+          type: "insert",
+          idx: insertAt,
+          row: { ...newRow },
+          prevSel,
+          prevDirty,
+          wasFoodDirty,
         });
         dirty = true;
+        dirtyFoodIndices.add(cur.fi);
         selRow = insertAt;
         editInitialAmt = "";
         dirtyBeforeEdit = true;
+        wasFoodDirtyBeforeEdit = true;
         editingAmount = true;
+        rebuildVisFlatIndices();
         ensureRowVisible(selRow);
         renderGrid(true, true);
       };
@@ -2588,16 +3229,21 @@ export async function openEditPortionSizesModal(onDbChanged) {
       });
 
       wrap.addEventListener("scroll", () => {
-        if (editingAmount) {
-          const st = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
-          const en = st + Math.ceil((wrap.clientHeight || 380) / ROW_H) + 10;
-          if (selRow >= st && selRow < en) return;
-          suppressBlur = true;
-          editingAmount = false;
-        }
-        renderGrid(false);
-        suppressBlur = false;
-      });
+        if (scrollRafPending) return;
+        scrollRafPending = true;
+        requestAnimationFrame(() => {
+          scrollRafPending = false;
+          if (editingAmount) {
+            const st = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+            const en = st + Math.ceil((wrap.clientHeight || 380) / ROW_H) + 10;
+            if (selRow >= st && selRow < en) return;
+            suppressBlur = true;
+            editingAmount = false;
+          }
+          renderGrid(false);
+          suppressBlur = false;
+        });
+      }, { passive: true });
 
       wrap.addEventListener("mousedown", (e) => {
         if (!unitsBox.classList.contains("hidden")) closeUnitsBox();
@@ -2632,52 +3278,38 @@ export async function openEditPortionSizesModal(onDbChanged) {
       });
 
       wrap.addEventListener("keydown", (e) => {
-        if (!flatRows.length) return;
+        if (!visFlatIndices.length) return;
         if (editingAmount || e.target?.id === "pg-amt-inp") return;
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          selRow = Math.min(flatRows.length - 1, selRow + 1);
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectVisDelta(1);
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
-          selRow = Math.max(0, selRow - 1);
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectVisDelta(-1);
         } else if (e.key === "PageDown") {
           e.preventDefault();
           const step = Math.max(1, Math.floor(((wrap.clientHeight || 380) - HDR_H) / ROW_H) - 1);
-          selRow = Math.min(flatRows.length - 1, selRow + step);
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectVisDelta(step);
         } else if (e.key === "PageUp") {
           e.preventDefault();
           const step = Math.max(1, Math.floor(((wrap.clientHeight || 380) - HDR_H) / ROW_H) - 1);
-          selRow = Math.max(0, selRow - step);
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectVisDelta(-step);
         } else if (e.key === "Home") {
           e.preventDefault();
-          selRow = 0;
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectRow(visFlatIndices[0]);
         } else if (e.key === "End") {
           e.preventDefault();
-          selRow = flatRows.length - 1;
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectRow(visFlatIndices[visFlatIndices.length - 1]);
         } else if (e.key === "Enter") {
           e.preventDefault();
-          selRow = Math.min(flatRows.length - 1, selRow + 1);
-          ensureRowVisible(selRow);
-          renderGrid(true);
+          selectVisDelta(1);
         } else if (e.key === "Backspace") {
           e.preventDefault();
-          const curVal = flatRows[selRow].amtStr || "";
+          const curVal = flatRows[selRow]?.amtStr || "";
           startAmountEdit(selRow, curVal.slice(0, -1), true);
         } else if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
-          const curVal = flatRows[selRow].amtStr || "";
+          const curVal = flatRows[selRow]?.amtStr || "";
           startAmountEdit(selRow, (curVal + e.key).slice(0, 6), true);
         }
       });
@@ -2703,6 +3335,11 @@ export async function openEditPortionSizesModal(onDbChanged) {
               }
             }
             if (found >= 0) {
+              if (searchQuery) {
+                searchQuery = "";
+                searchBar.setQuery("", false);
+                rebuildVisFlatIndices();
+              }
               selRow = found;
               ensureRowVisible(selRow);
               renderGrid(true);
@@ -2725,7 +3362,7 @@ export async function openEditPortionSizesModal(onDbChanged) {
 
       bd.querySelector("#pg-ins").onclick = () => {
         commitAmountEdit();
-        if (!flatRows.length || !units.length) return;
+        if (!visFlatIndices.length || !visFlatIndices.includes(selRow) || !units.length) return;
         const cur = flatRows[selRow];
         if (cur && countFoodPortions(cur.fi) >= MAX_PORTIONS) {
           openMessageModal({
@@ -2743,15 +3380,37 @@ export async function openEditPortionSizesModal(onDbChanged) {
       bd.querySelector("#pg-del").onclick = () => {
         commitAmountEdit();
         closeUnitsBox();
+        if (!visFlatIndices.length || !visFlatIndices.includes(selRow)) {
+          wrap.focus({ preventScroll: true });
+          return;
+        }
         const r = flatRows[selRow];
         // Native BitBtn3Click: only sub-rows (empty Col 0 / kind==="port") can be deleted
         if (!r || r.kind !== "port") {
           wrap.focus({ preventScroll: true });
           return;
         }
-        flatRows.splice(selRow, 1);
-        selRow = Math.min(selRow, Math.max(0, flatRows.length - 1));
+        const delIdx = selRow;
+        const removed = { ...r };
+        const prevDirty = dirty;
+        const wasFoodDirty = dirtyFoodIndices.has(r.fi);
+        flatRows.splice(delIdx, 1);
+        selRow = Math.min(delIdx, Math.max(0, flatRows.length - 1));
         dirty = true;
+        dirtyFoodIndices.add(r.fi);
+        undoScope.pushOp({
+          type: "delete",
+          idx: delIdx,
+          row: removed,
+          prevDirty,
+          wasFoodDirty,
+        });
+        rebuildVisFlatIndices();
+        if (visFlatIndices.length) {
+          selRow = visFlatIndices.find((idx) => idx >= delIdx) ?? visFlatIndices[visFlatIndices.length - 1];
+        } else {
+          selRow = Math.min(delIdx, Math.max(0, flatRows.length - 1));
+        }
         ensureRowVisible(selRow);
         renderGrid(true);
         wrap.focus({ preventScroll: true });
@@ -2778,23 +3437,29 @@ export async function openEditPortionSizesModal(onDbChanged) {
               label: "Yes",
               primary: true,
               onClick: async () => {
-                for (const f of foods) {
-                  f.default_portion_g = 0;
-                  f.portions = [];
+                const targetIndices = dirtyFoodIndices.size
+                  ? [...dirtyFoodIndices]
+                  : foods.map((_, i) => i);
+                const targetSet = new Set(targetIndices);
+                const byFi = new Map();
+                for (const fi of targetIndices) {
+                  byFi.set(fi, { code: foods[fi].code, default_portion_g: 0, portions: [] });
                 }
                 for (const r of flatRows) {
-                  const f = foods[r.fi];
-                  if (!f) continue;
+                  if (!targetSet.has(r.fi)) continue;
+                  const entry = byFi.get(r.fi);
+                  if (!entry) continue;
                   const n = parseInt(r.amtStr, 10);
                   const grams = Number.isFinite(n) && n > 0 ? n : 0;
                   if (r.kind === "std") {
-                    f.default_portion_g = grams;
-                  } else if (grams > 0 && r.unitCol.trim() && f.portions.length < MAX_PORTIONS) {
-                    f.portions.push({ label: r.unitCol, grams });
+                    entry.default_portion_g = grams;
+                  } else if (grams > 0 && r.unitCol.trim() && entry.portions.length < MAX_PORTIONS) {
+                    entry.portions.push({ label: r.unitCol, grams, unit_code: r.unitCode ?? null });
                   }
                 }
+                const updates = targetIndices.map((fi) => byFi.get(fi)).filter(Boolean);
                 try {
-                  await invoke("save_bls_foods_cmd", { foods });
+                  await invoke("save_food_portions_cmd", { updates });
                   closeModal();
                   await onDbChanged?.();
                 } catch (err) {
@@ -2940,7 +3605,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             </div>
             <fieldset class="dlg-groupbox" style="flex:1">
               <legend>Retention-schemes</legend>
-              <div class="dlg-col" id="rz-schemes" style="gap:5px"></div>
+              <div class="dlg-col" id="rz-schemes"></div>
             </fieldset>
           </div>
         </div>
@@ -2952,6 +3617,71 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
       const notesEl = bd.querySelector("#rz-notes");
       const yieldInp = bd.querySelector("#rz-yield");
       const schEl = bd.querySelector("#rz-schemes");
+      const ingWrap = bd.querySelector("#rz-ing-wrap");
+      const retWrap = bd.querySelector("#rz-ret-wrap");
+      let recQuery = "";
+      let ingQuery = "";
+      let retQuery = "";
+
+      const captureRecipeSnap = () => {
+        const ings = (activeRec?.ingredients || []).map((i) => ({ ...i }));
+        const notes = activeRec?.notes || "";
+        const factors = [...factorTexts];
+        return {
+          ingredients: ings,
+          notes,
+          yieldText,
+          factorTexts: factors,
+          activeSchemeId,
+          selIngIdx,
+          dirty,
+          sig: JSON.stringify({ ingredients: ings, notes, yieldText, factorTexts: factors, activeSchemeId }),
+        };
+      };
+
+      const applyRecipeSnap = (snap) => {
+        if (!activeRec) return;
+        activeRec.ingredients = snap.ingredients.map((i) => ({ ...i }));
+        activeRec.notes = snap.notes;
+        yieldText = snap.yieldText;
+        yieldInp.value = yieldText;
+        factorTexts = [...snap.factorTexts];
+        activeSchemeId = snap.activeSchemeId;
+        selIngIdx = Math.max(0, Math.min(snap.selIngIdx ?? 0, Math.max(0, activeRec.ingredients.length - 1)));
+        dirty = Boolean(snap.dirty);
+        renderSchemes();
+        renderRetention();
+        render();
+      };
+
+      const undoScope = attachModalUndoScope(bd, {
+        capture: captureRecipeSnap,
+        apply: applyRecipeSnap,
+      });
+
+      const searchBar = attachModalSearchBar(bd, {
+        multiTable: true,
+        targets: {
+          recipes: {
+            label: "Daftar Resep",
+            containerEl: listEl,
+            onSearch: (q) => { recQuery = q; render(); },
+            onReset: () => { recQuery = ""; render(); },
+          },
+          ingredients: {
+            label: "Bahan Resep",
+            containerEl: ingWrap,
+            onSearch: (q) => { ingQuery = q; render(); },
+            onReset: () => { ingQuery = ""; render(); },
+          },
+          retention: {
+            label: "Retensi Nutrien",
+            containerEl: retWrap,
+            onSearch: (q) => { retQuery = q; renderRetention(); },
+            onReset: () => { retQuery = ""; renderRetention(); },
+          },
+        },
+      });
 
       const loadRecipeAt = (idx) => {
         selRecIdx = Math.max(0, Math.min(recipes.length - 1, idx));
@@ -2962,6 +3692,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         activeSchemeId = null;
         dirty = false;
         yieldInp.value = yieldText;
+        undoScope.clear();
         renderSchemes();
         renderRetention();
         render();
@@ -3009,6 +3740,7 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             recipes[selRecIdx].ingredients = [];
           }
           dirty = false;
+          if (!closeAfter) undoScope.clear();
           if (closeAfter) {
             closeModal();
           }
@@ -3057,13 +3789,15 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
         if (activeSchemeId === s.id) btn.className = "btn-primary";
         btn.title = s.groupLabel;
         btn.onclick = () => {
-          activeSchemeId = s.id;
-          yieldText = fmtRatio(s.yieldRatio);
-          yieldInp.value = yieldText;
-          factorTexts = (s.factors || new Array(state.meta.length || 224).fill(1)).map((f) => fmtRatio(f));
-          dirty = true;
-          renderSchemes();
-          renderRetention();
+          undoScope.record(() => {
+            activeSchemeId = s.id;
+            yieldText = fmtRatio(s.yieldRatio);
+            yieldInp.value = yieldText;
+            factorTexts = (s.factors || new Array(state.meta.length || 224).fill(1)).map((f) => fmtRatio(f));
+            dirty = true;
+            renderSchemes();
+            renderRetention();
+          });
         };
         return btn;
       };
@@ -3082,7 +3816,6 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
           if (grp.title) {
             const box = document.createElement("fieldset");
             box.className = "dlg-groupbox";
-            box.style.padding = "4px 6px";
             box.innerHTML = `<legend>${esc(grp.title)}</legend><div class="retention-grid"></div>`;
             const grid = box.querySelector(".retention-grid");
             grp.items.forEach((s, i) => grid.appendChild(makeSchemeBtn(s, grp.offset + i)));
@@ -3104,38 +3837,85 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
           seenNi.add(ni);
           return Boolean(state.meta[ni]?.name?.trim());
         });
+        const rq = retQuery.toLowerCase();
+        let retMatched = 0;
         order.forEach((ni) => {
           const m = state.meta[ni];
+          if (rq && !(m.name || "").toLowerCase().includes(rq) && !(m.short_name || "").toLowerCase().includes(rq)) return;
+          retMatched++;
           const valStr = factorTexts[ni] ?? "";
           const tr = document.createElement("tr");
+          tr.dataset.ni = String(ni);
           tr.innerHTML = `<td title="${esc(m.name)}">${esc(m.short_name || m.name)}</td><td class="num"><input type="text" value="${esc(valStr)}" placeholder="1.0" style="width:52px;padding:1px 3px;text-align:right"/></td>`;
+          tr.onclick = () => {
+            searchBar.activateTarget("retention");
+          };
           const inp = tr.querySelector("input");
+          let retPreSnap = null;
+          inp.onfocus = () => {
+            searchBar.activateTarget("retention");
+            retPreSnap = captureRecipeSnap();
+          };
           inp.oninput = (e) => {
             const raw = String(e.target.value ?? "").replace(",", ".").replace(/[^0-9.]/g, "");
             factorTexts[ni] = raw;
             dirty = true;
           };
+          inp.onchange = () => {
+            if (retPreSnap) {
+              undoScope.push(retPreSnap);
+              retPreSnap = captureRecipeSnap();
+            }
+          };
           retTb.appendChild(tr);
         });
+        if (rq && retMatched === 0) {
+          const emptyTr = document.createElement("tr");
+          emptyTr.className = "modal-search-empty-row";
+          emptyTr.innerHTML = `<td colspan="2">Tidak ada data yang cocok</td>`;
+          retTb.appendChild(emptyTr);
+        }
+        if (searchBar.getActiveTarget() === "retention") {
+          searchBar.setCount(retMatched, order.length);
+        }
       };
 
       const render = () => {
         listEl.innerHTML = "";
+        const qRec = recQuery.toLowerCase();
+        let recMatched = 0;
         recipes.forEach((r, idx) => {
+          const hay = `${r.code} ${r.name}`.toLowerCase();
+          if (qRec && !hay.includes(qRec)) return;
+          recMatched++;
           const d = document.createElement("div");
           d.className = "cn-item" + (idx === selRecIdx ? " selected" : "");
+          d.dataset.idx = String(idx);
           d.textContent = `${r.code} ${r.name}`;
           d.onclick = () => {
+            searchBar.activateTarget("recipes");
             if (idx === selRecIdx) return;
             confirmSaveIfDirty(() => loadRecipeAt(idx));
           };
           listEl.appendChild(d);
         });
+        if (qRec && recMatched === 0) {
+          const empty = document.createElement("div");
+          empty.className = "modal-search-empty-item";
+          empty.textContent = "Tidak ada data yang cocok";
+          listEl.appendChild(empty);
+        }
         listEl.querySelector(".cn-item.selected")?.scrollIntoView({ block: "nearest" });
         notesEl.value = activeRec?.notes || "";
         ingTb.innerHTML = "";
-        (activeRec?.ingredients || []).forEach((ing, idx) => {
+        const allIngs = activeRec?.ingredients || [];
+        const qIng = ingQuery.toLowerCase();
+        let ingMatched = 0;
+        allIngs.forEach((ing, idx) => {
+          if (qIng && !(ing.name || "").toLowerCase().includes(qIng) && !(ing.code || "").toLowerCase().includes(qIng)) return;
+          ingMatched++;
           const tr = document.createElement("tr");
+          tr.dataset.idx = String(idx);
           if (idx === selIngIdx) tr.classList.add("selected");
           tr.innerHTML = `
             <td class="num">${idx + 1}</td>
@@ -3144,10 +3924,18 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             ${showPortionCol ? `<td title="${esc(ing.notes || "")}">${esc(ing.notes || "")}</td>` : ""}
             <td class="num rz-en">${esc(calcEnergyText(ing))}</td>`;
           tr.onclick = () => {
+            searchBar.activateTarget("ingredients");
             selIngIdx = idx;
-            Array.from(ingTb.children).forEach((rowEl, ri) => rowEl.classList.toggle("selected", ri === idx));
+            Array.from(ingTb.children).forEach((rowEl) => {
+              if (rowEl.dataset.idx != null) rowEl.classList.toggle("selected", rowEl.dataset.idx === String(idx));
+            });
           };
           const amtInp = tr.querySelector(".rz-amt");
+          let amtPreSnap = null;
+          amtInp.onfocus = () => {
+            searchBar.activateTarget("ingredients");
+            amtPreSnap = captureRecipeSnap();
+          };
           amtInp.oninput = (e) => {
             const v = parseNativeFloat(String(e.target.value ?? "").replace(",", "."));
             ing.grams = Number.isFinite(v) && v >= 0 ? v : 0;
@@ -3155,19 +3943,54 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
             const enCell = tr.querySelector(".rz-en");
             if (enCell) enCell.textContent = calcEnergyText(ing);
           };
+          amtInp.onchange = () => {
+            if (amtPreSnap) {
+              undoScope.push(amtPreSnap);
+              amtPreSnap = captureRecipeSnap();
+            }
+          };
           ingTb.appendChild(tr);
         });
+        if (qIng && ingMatched === 0) {
+          const emptyTr = document.createElement("tr");
+          emptyTr.className = "modal-search-empty-row";
+          emptyTr.innerHTML = `<td colspan="${showPortionCol ? 5 : 4}">Tidak ada data yang cocok</td>`;
+          ingTb.appendChild(emptyTr);
+        }
+        const activeTgt = searchBar.getActiveTarget();
+        if (activeTgt === "recipes") searchBar.setCount(recMatched, recipes.length);
+        else if (activeTgt === "ingredients") searchBar.setCount(ingMatched, allIngs.length);
       };
 
+      let notesPreSnap = null;
+      notesEl.onfocus = () => {
+        notesPreSnap = captureRecipeSnap();
+      };
       notesEl.oninput = () => {
         if (activeRec) {
           activeRec.notes = notesEl.value;
           dirty = true;
         }
       };
+      notesEl.onchange = () => {
+        if (notesPreSnap) {
+          undoScope.push(notesPreSnap);
+          notesPreSnap = captureRecipeSnap();
+        }
+      };
+      let yieldPreSnap = null;
+      yieldInp.onfocus = () => {
+        yieldPreSnap = captureRecipeSnap();
+      };
       yieldInp.oninput = () => {
         yieldText = String(yieldInp.value ?? "").replace(",", ".").replace(/[^0-9.]/g, "");
         dirty = true;
+      };
+      yieldInp.onchange = () => {
+        if (yieldPreSnap) {
+          undoScope.push(yieldPreSnap);
+          yieldPreSnap = captureRecipeSnap();
+        }
       };
 
       bd.querySelector("#rz-srch").onclick = () => {
@@ -3217,21 +4040,25 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
               energyKjMap[h.code] = Math.max(0, h.energyKcal * KCAL_FACTOR);
             }
             const item = { grams: h.defaultPortionG > 0 ? h.defaultPortionG : 100, code: h.code, name: h.name, notes: "" };
-            const insertAt = Math.max(0, Math.min(activeRec.ingredients.length, selIngIdx));
-            activeRec.ingredients.splice(insertAt, 0, item);
-            selIngIdx = insertAt;
-            dirty = true;
-            render();
+            undoScope.record(() => {
+              const insertAt = Math.max(0, Math.min(activeRec.ingredients.length, selIngIdx));
+              activeRec.ingredients.splice(insertAt, 0, item);
+              selIngIdx = insertAt;
+              dirty = true;
+              render();
+            });
           },
         });
       };
 
       bd.querySelector("#rz-del").onclick = () => {
         if (activeRec?.ingredients[selIngIdx]) {
-          activeRec.ingredients.splice(selIngIdx, 1);
-          selIngIdx = Math.max(0, selIngIdx - 1);
-          dirty = true;
-          render();
+          undoScope.record(() => {
+            activeRec.ingredients.splice(selIngIdx, 1);
+            selIngIdx = Math.max(0, selIngIdx - 1);
+            dirty = true;
+            render();
+          });
         }
       };
 
@@ -3242,10 +4069,12 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
           hideFrequency: false,
           foodCode: ing.code,
           onApplyGrams: (g, portionText) => {
-            ing.grams = g;
-            ing.notes = String(portionText || "");
-            dirty = true;
-            render();
+            undoScope.record(() => {
+              ing.grams = g;
+              ing.notes = String(portionText || "");
+              dirty = true;
+              render();
+            });
           },
         });
       };
@@ -3348,6 +4177,12 @@ export async function openRecipesModal({ prefillRecipe = null, onDbChanged } = {
       const onEscKey = (e) => {
         if (e.key !== "Escape") return;
         if (document.getElementById("modal-root")?.lastElementChild !== bd) return;
+        if (document.activeElement === searchBar.input && searchBar.getQuery()) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchBar.clear(true);
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         confirmSaveIfDirty(() => closeModal());

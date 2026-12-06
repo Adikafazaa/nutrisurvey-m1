@@ -1,4 +1,15 @@
 export const MIN_GRID_ROWS = 399;
+export const UNDO_STACK_LIMIT = 80;
+export const UI_ZOOM_MIN = 0.7;
+export const UI_ZOOM_MAX = 1.5;
+export const UI_ZOOM_STEP = 0.1;
+
+export function clampUiZoom(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1.0;
+  const clamped = Math.min(UI_ZOOM_MAX, Math.max(UI_ZOOM_MIN, n));
+  return Math.round(clamped * 100) / 100;
+}
 
 export function roundHalfAway(v) {
   const n = Number(v);
@@ -141,7 +152,67 @@ export const state = {
   portionUnits: [],
   retention: [],
   workspaceResult: null,
+  revision: 0,
+  uiZoom: 1.0,
 };
+
+let analysisCache = {
+  revKey: "",
+  gridValues: null,
+  planAnalysis: null,
+  faByRow: new Map(),
+  maByRow: new Map(),
+  selectedFoodByRow: new Map(),
+};
+
+export function invalidateAnalysisCache() {
+  analysisCache.revKey = "";
+  analysisCache.gridValues = null;
+  analysisCache.planAnalysis = null;
+  analysisCache.faByRow.clear();
+  analysisCache.maByRow.clear();
+  analysisCache.selectedFoodByRow.clear();
+}
+
+export function bumpRevision() {
+  state.revision += 1;
+  invalidateAnalysisCache();
+  return state.revision;
+}
+
+export function getAnalysisRevKey() {
+  return `${state.revision}|${state.dataDir}|${state.recFile}|${state.recGroupIndex}|${state.days}|${state.kcal ? 1 : 0}|${state.use123058 ? 1 : 0}|${state.targetEnergyKcal ?? ""}|${(state.displayIndices || []).join(",")}`;
+}
+
+export function getCachedWorkspaceResult(mode, activeRow) {
+  const revKey = getAnalysisRevKey();
+  if (analysisCache.revKey !== revKey || !analysisCache.gridValues) return null;
+  const selectedFood = analysisCache.selectedFoodByRow.get(activeRow) ?? null;
+  if (mode === "FA") {
+    const analysis = analysisCache.faByRow.get(activeRow);
+    return analysis ? { gridValues: analysisCache.gridValues, analysis, selectedFood } : null;
+  }
+  if (mode === "MA") {
+    const analysis = analysisCache.maByRow.get(activeRow);
+    return analysis ? { gridValues: analysisCache.gridValues, analysis, selectedFood } : null;
+  }
+  if (!analysisCache.planAnalysis) return null;
+  return { gridValues: analysisCache.gridValues, analysis: analysisCache.planAnalysis, selectedFood };
+}
+
+export function storeCachedWorkspaceResult(mode, activeRow, res) {
+  if (!res) return;
+  const revKey = getAnalysisRevKey();
+  if (analysisCache.revKey !== revKey) {
+    invalidateAnalysisCache();
+    analysisCache.revKey = revKey;
+  }
+  analysisCache.gridValues = res.gridValues;
+  analysisCache.selectedFoodByRow.set(activeRow, res.selectedFood ?? null);
+  if (mode === "FA") analysisCache.faByRow.set(activeRow, res.analysis);
+  else if (mode === "MA") analysisCache.maByRow.set(activeRow, res.analysis);
+  else analysisCache.planAnalysis = res.analysis;
+}
 
 let listeners = [];
 export function onStateChange(fn) { listeners.push(fn); }
@@ -187,6 +258,7 @@ export function loadPrefs() {
     if (typeof p.printoutPath === "string" && p.printoutPath) state.printoutPath = p.printoutPath;
     if (typeof p.printoutTemplate === "string") state.printoutTemplate = p.printoutTemplate;
     if (typeof p.printWithDiagram === "boolean") state.printWithDiagram = p.printWithDiagram;
+    if (typeof p.uiZoom === "number") state.uiZoom = clampUiZoom(p.uiZoom);
     if (p.energyProfile) {
       Object.assign(state.energyProfile, p.energyProfile);
       // Migrate earlier placeholder choices/zero minutes to native TEnergy defaults
@@ -231,6 +303,7 @@ export function savePrefs() {
         printoutPath: state.printoutPath,
         printoutTemplate: state.printoutTemplate,
         printWithDiagram: state.printWithDiagram,
+        uiZoom: state.uiZoom,
         energyProfile: state.energyProfile,
       })
     );
@@ -260,14 +333,266 @@ export function removeRecentFile(path) {
   }
 }
 
-export function commitMutation(mutatorFn) {
-  const prevSig = JSON.stringify({ rows: state.rows, days: state.days });
+export function commitMutation(mutatorFn, opts = null) {
+  const prevSnap = opts?.preSnap || captureUndoSnapshot();
+  const wasDirtyBefore = opts?.preSnap ? Boolean(opts.preSnap.wasDirty) : Boolean(state.dirty);
   mutatorFn(state);
-  state.rows = padRows(state.rows);
-  if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
-  const afterSig = JSON.stringify({ rows: state.rows, days: state.days });
-  if (prevSig !== afterSig) state.dirty = true;
+  const minRows = Math.max(MIN_GRID_ROWS, Number(opts?.minRows) || 0);
+  state.rows = padRows(state.rows, minRows);
+  while (
+    state.rows.length > minRows &&
+    state.rows[state.rows.length - 1]?.kind === "empty" &&
+    !state.rows[state.rows.length - 1]?.name &&
+    !state.rows[state.rows.length - 1]?.code
+  ) {
+    state.rows.pop();
+  }
+  const afterSnap = captureUndoSnapshot();
+  if (prevSnap.sig !== afterSnap.sig) {
+    if (prevSnap.docSig !== afterSnap.docSig) {
+      if (wasDirtyBefore && savedDocSig === prevSnap.docSig && undoStack.length === 0) {
+        savedDocSig = null;
+      }
+      state.dirty = true;
+    }
+    undoStack.push(prevSnap);
+    if (undoStack.length > UNDO_STACK_LIMIT) undoStack.shift();
+    redoStack.length = 0;
+    if (prevSnap.prefSig !== afterSnap.prefSig) savePrefs();
+    bumpRevision();
+  }
   notify(true);
+}
+
+let undoStack = [];
+let redoStack = [];
+
+function trimTrailingEmptyRows(rows) {
+  const arr = Array.isArray(rows) ? rows : [];
+  let last = -1;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const r = arr[i];
+    if (r && (r.kind !== "empty" || r.name || r.code || r.grams || r.portion || r.gramsText)) {
+      last = i;
+      break;
+    }
+  }
+  return arr.slice(0, last + 1).map((r) => ({ ...r }));
+}
+
+function cloneEnergyProfile(ep = state.energyProfile) {
+  return {
+    name: String(ep?.name ?? ""),
+    sex: ep?.sex === "m" ? "m" : "w",
+    age: Number(ep?.age ?? 37),
+    heightCm: Number(ep?.heightCm ?? 170),
+    weightKg: Number(ep?.weightKg ?? 65),
+    palIndex: Number(ep?.palIndex ?? 99),
+    activityChoices: Array.isArray(ep?.activityChoices) ? [...ep.activityChoices] : [-1, -1, -1, -1, -1, -1, -1],
+    activityRates: Array.isArray(ep?.activityRates) ? [...ep.activityRates] : [0, 2, 4, 8, 15, 25, 35, 45, 60],
+    activityMinutes: Array.isArray(ep?.activityMinutes) ? [...ep.activityMinutes] : [420, 1020, 0, 0, 0, 0, 0, 0, 0],
+  };
+}
+
+export function captureUndoSnapshot() {
+  const doc = {
+    rows: trimTrailingEmptyRows(state.rows),
+    days: state.days,
+    footerLines: [...(state.footerLines || [])],
+    energyProfile: cloneEnergyProfile(state.energyProfile),
+    targetEnergyKcal: state.targetEnergyKcal ?? null,
+  };
+  const pref = {
+    recFile: state.recFile,
+    recGroupIndex: state.recGroupIndex,
+    displayIndices: [...(state.displayIndices || [])],
+    kcal: Boolean(state.kcal),
+    use123058: Boolean(state.use123058),
+    showPortionCol: Boolean(state.showPortionCol),
+  };
+  const docSig = JSON.stringify(doc);
+  const prefSig = JSON.stringify(pref);
+  return {
+    doc,
+    pref,
+    activeCell: { row: state.activeCell.row, col: state.activeCell.col },
+    wasDirty: Boolean(state.dirty),
+    docSig,
+    prefSig,
+    sig: `${docSig}|${prefSig}`,
+  };
+}
+
+let savedDocSig = captureUndoSnapshot().docSig;
+
+export function canUndo() { return undoStack.length > 0; }
+export function canRedo() { return redoStack.length > 0; }
+
+export function clearHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  savedDocSig = captureUndoSnapshot().docSig;
+}
+
+export function markHistorySaved() {
+  savedDocSig = captureUndoSnapshot().docSig;
+}
+
+export function invalidateSavedHistoryBaseline() {
+  savedDocSig = null;
+}
+
+export function revertTransientSnapshot(snap) {
+  if (!snap) return;
+  const rows = snap.doc ? snap.doc.rows : snap.rows;
+  const days = snap.doc ? snap.doc.days : snap.days;
+  state.rows = padRows(rows);
+  if (state.rows.length > MIN_GRID_ROWS) state.rows.length = MIN_GRID_ROWS;
+  state.days = days;
+  state.dirty = Boolean(snap.wasDirty);
+  bumpRevision();
+  notify(true);
+}
+
+function applyHistorySnapshot(snap) {
+  const prevPrefSig = captureUndoSnapshot().prefSig;
+  const doc = snap.doc || { rows: snap.rows, days: snap.days };
+  state.rows = padRows(doc.rows);
+  while (
+    state.rows.length > MIN_GRID_ROWS &&
+    state.rows[state.rows.length - 1]?.kind === "empty" &&
+    !state.rows[state.rows.length - 1]?.name &&
+    !state.rows[state.rows.length - 1]?.code
+  ) {
+    state.rows.pop();
+  }
+  if (state.rows[state.rows.length - 1]?.kind === "autosum") {
+    state.rows.push(emptyRow(state.rows[state.rows.length - 1].meal));
+  }
+  state.days = doc.days;
+  if ("footerLines" in doc) state.footerLines = [...(doc.footerLines || [])];
+  if (doc.energyProfile) state.energyProfile = cloneEnergyProfile(doc.energyProfile);
+  if ("targetEnergyKcal" in doc) state.targetEnergyKcal = doc.targetEnergyKcal ?? null;
+  if (snap.pref) {
+    state.recFile = snap.pref.recFile;
+    state.recGroupIndex = snap.pref.recGroupIndex;
+    state.displayIndices = [...(snap.pref.displayIndices || [])];
+    state.kcal = Boolean(snap.pref.kcal);
+    state.use123058 = Boolean(snap.pref.use123058);
+    state.showPortionCol = Boolean(snap.pref.showPortionCol);
+  }
+  state.activeCell = {
+    row: Math.max(0, Math.min(snap.activeCell?.row ?? 0, state.rows.length - 1)),
+    col: Math.max(1, snap.activeCell?.col ?? (state.showCodeCol ? 2 : 1)),
+  };
+  state.selectionRange = null;
+  const docSig = snap.docSig ?? snap.sig;
+  state.dirty = savedDocSig === null ? true : docSig !== savedDocSig;
+  if (snap.prefSig && prevPrefSig !== snap.prefSig) savePrefs();
+  bumpRevision();
+  notify(true);
+}
+
+export function undoMutation() {
+  if (!state.loaded || !undoStack.length) return false;
+  redoStack.push(captureUndoSnapshot());
+  if (redoStack.length > UNDO_STACK_LIMIT) redoStack.shift();
+  const prevSnap = undoStack.pop();
+  applyHistorySnapshot(prevSnap);
+  return true;
+}
+
+export function redoMutation() {
+  if (!state.loaded || !redoStack.length) return false;
+  undoStack.push(captureUndoSnapshot());
+  if (undoStack.length > UNDO_STACK_LIMIT) undoStack.shift();
+  const nextSnap = redoStack.pop();
+  applyHistorySnapshot(nextSnap);
+  return true;
+}
+
+export function createScopedUndoStack({ limit = 50, capture, apply, applyUndo, applyRedo, onChange } = {}) {
+  const uStack = [];
+  const rStack = [];
+  const canU = () => uStack.length > 0;
+  const canR = () => rStack.length > 0;
+  const sync = () => { onChange?.({ canUndo: canU(), canRedo: canR() }); };
+  const trim = (arr) => { if (arr.length > limit) arr.shift(); };
+
+  const push = (beforeSnap) => {
+    if (!capture || !beforeSnap) return false;
+    const afterSnap = capture();
+    if (beforeSnap.sig === afterSnap.sig) return false;
+    uStack.push(beforeSnap);
+    trim(uStack);
+    rStack.length = 0;
+    sync();
+    return true;
+  };
+
+  const record = (fn) => {
+    if (!capture) { fn?.(); return false; }
+    const beforeSnap = capture();
+    fn?.();
+    return push(beforeSnap);
+  };
+
+  const pushOp = (op) => {
+    if (!op) return false;
+    uStack.push({ __op: op });
+    trim(uStack);
+    rStack.length = 0;
+    sync();
+    return true;
+  };
+
+  const undo = () => {
+    if (!uStack.length) return false;
+    const item = uStack.pop();
+    if (item && "__op" in item) {
+      rStack.push(item);
+      trim(rStack);
+      applyUndo?.(item.__op);
+      sync();
+      return true;
+    }
+    if (capture && apply) {
+      rStack.push(capture());
+      trim(rStack);
+      apply(item);
+      sync();
+      return true;
+    }
+    return false;
+  };
+
+  const redo = () => {
+    if (!rStack.length) return false;
+    const item = rStack.pop();
+    if (item && "__op" in item) {
+      uStack.push(item);
+      trim(uStack);
+      applyRedo?.(item.__op);
+      sync();
+      return true;
+    }
+    if (capture && apply) {
+      uStack.push(capture());
+      trim(uStack);
+      apply(item);
+      sync();
+      return true;
+    }
+    return false;
+  };
+
+  const clear = () => {
+    uStack.length = 0;
+    rStack.length = 0;
+    sync();
+  };
+
+  return { record, push, pushOp, undo, redo, canUndo: canU, canRedo: canR, clear, sync };
 }
 
 let tsvBuilder = null;

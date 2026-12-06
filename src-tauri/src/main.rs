@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub mod autosave;
 pub mod core;
 
 use crate::core::{
@@ -33,7 +34,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 
 struct AppState {
     data_dir: Option<PathBuf>,
@@ -936,6 +937,75 @@ fn save_bls_foods_cmd(foods: Vec<FoodRecord>, state: State<Mutex<AppState>>) -> 
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct FoodPortionItem {
+    code: String,
+    name: String,
+    default_portion_g: f32,
+    portions: Vec<PortionOption>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct FoodPortionUpdate {
+    code: String,
+    default_portion_g: f32,
+    portions: Vec<PortionOption>,
+}
+
+fn apply_food_portion_updates(
+    foods: &mut [FoodRecord],
+    by_code: &HashMap<String, usize>,
+    updates: &[FoodPortionUpdate],
+) -> usize {
+    let mut updated = 0;
+    for upd in updates {
+        let idx_opt = by_code
+            .get(&upd.code)
+            .copied()
+            .or_else(|| foods.iter().position(|f| f.code == upd.code));
+        if let Some(idx) = idx_opt {
+            if let Some(food) = foods.get_mut(idx) {
+                food.default_portion_g = upd.default_portion_g;
+                food.portions = upd.portions.clone();
+                updated += 1;
+            }
+        }
+    }
+    updated
+}
+
+#[tauri::command]
+fn get_foods_portions_cmd(state: State<Mutex<AppState>>) -> Result<Vec<FoodPortionItem>, String> {
+    let st = state.lock().map_err(|_| "State lock failed")?;
+    Ok(st
+        .foods
+        .iter()
+        .map(|f| FoodPortionItem {
+            code: f.code.clone(),
+            name: f.name.clone(),
+            default_portion_g: f.default_portion_g,
+            portions: f.portions.clone(),
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn save_food_portions_cmd(
+    updates: Vec<FoodPortionUpdate>,
+    state: State<Mutex<AppState>>,
+) -> Result<usize, String> {
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    if updates.is_empty() {
+        return Ok(0);
+    }
+    let mut next_foods = st.foods.clone();
+    let updated = apply_food_portion_updates(&mut next_foods, &st.by_code, &updates);
+    save_bls(&dir.join("bls.dat"), &st.units, &next_foods)?;
+    st.foods = next_foods;
+    Ok(updated)
+}
+
 #[tauri::command]
 fn save_modified_foods_cmd(mut foods: Vec<FoodRecord>, state: State<Mutex<AppState>>) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
@@ -1668,6 +1738,69 @@ fn open_external_url_cmd(url: String) -> Result<(), String> {
     }
 }
 
+fn clamp_ui_zoom(scale: f64) -> Result<f64, String> {
+    if !scale.is_finite() {
+        return Err("Invalid UI zoom scale".to_string());
+    }
+    let clamped = (scale.clamp(0.70, 1.50) * 100.0).round() / 100.0;
+    Ok(clamped)
+}
+
+#[tauri::command]
+fn set_ui_zoom_cmd(webview: tauri::WebviewWindow, scale: f64) -> Result<f64, String> {
+    let clamped = clamp_ui_zoom(scale)?;
+    webview
+        .set_zoom(clamped)
+        .map_err(|e| format!("Failed to set UI zoom: {e}"))?;
+    Ok(clamped)
+}
+
+fn resolve_autosave_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed resolving app_data_dir: {e}"))?;
+    Ok(base.join("autosave"))
+}
+
+#[tauri::command]
+fn save_autosave_snapshot_cmd(
+    app: tauri::AppHandle,
+    input: autosave::SaveAutosaveInput,
+) -> Result<autosave::AutosaveSnapshotMeta, String> {
+    let dir = resolve_autosave_dir(&app)?;
+    autosave::save_snapshot_in_dir(&dir, input)
+}
+
+#[tauri::command]
+fn list_autosave_snapshots_cmd(
+    app: tauri::AppHandle,
+) -> Result<Vec<autosave::AutosaveSnapshotMeta>, String> {
+    let dir = resolve_autosave_dir(&app)?;
+    autosave::list_snapshots_in_dir(&dir)
+}
+
+#[tauri::command]
+fn load_autosave_snapshot_cmd(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<autosave::AutosaveSnapshotRecord, String> {
+    let dir = resolve_autosave_dir(&app)?;
+    autosave::load_snapshot_in_dir(&dir, &id)
+}
+
+#[tauri::command]
+fn delete_autosave_snapshot_cmd(app: tauri::AppHandle, id: String) -> Result<bool, String> {
+    let dir = resolve_autosave_dir(&app)?;
+    autosave::delete_snapshot_in_dir(&dir, &id)
+}
+
+#[tauri::command]
+fn clear_autosave_snapshots_cmd(app: tauri::AppHandle) -> Result<usize, String> {
+    let dir = resolve_autosave_dir(&app)?;
+    autosave::clear_snapshots_in_dir(&dir)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1712,6 +1845,8 @@ fn main() {
             reset_recommendations_table,
             get_all_foods_cmd,
             save_bls_foods_cmd,
+            get_foods_portions_cmd,
+            save_food_portions_cmd,
             save_modified_foods_cmd,
             read_lm_info_cmd,
             write_lm_info_cmd,
@@ -1742,7 +1877,13 @@ fn main() {
             save_anthro_children_cmd,
             compute_anthro_cmd,
             get_anthro_curves_cmd,
-            open_external_url_cmd
+            open_external_url_cmd,
+            set_ui_zoom_cmd,
+            save_autosave_snapshot_cmd,
+            list_autosave_snapshots_cmd,
+            load_autosave_snapshot_cmd,
+            delete_autosave_snapshot_cmd,
+            clear_autosave_snapshots_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1834,5 +1975,88 @@ mod context_menu_tests {
         assert!(lookup_recipe_composition(&recipes, "_REC1").is_some());
         assert!(lookup_recipe_composition(&recipes, " _rec1 ").is_some());
         assert!(lookup_recipe_composition(&recipes, "missing").is_none());
+    }
+
+    #[test]
+    fn food_portion_updates_preserve_nutrients_and_unit_codes() {
+        let orig_nuts = vec![418.0_f32; 224];
+        let mut f1 = make_food("B101", false);
+        f1.nutrients = orig_nuts.clone();
+        f1.synonyms = "Bread syn".to_string();
+        f1.kitchen_waste = 12.5;
+        f1.portions = vec![
+            PortionOption {
+                label: "Bar".to_string(),
+                grams: 25.0,
+                unit_code: Some(93),
+            },
+            PortionOption {
+                label: "Bar".to_string(),
+                grams: 40.0,
+                unit_code: Some(94),
+            },
+        ];
+
+        let mut f2 = make_food("F202", true);
+        f2.nutrients = vec![123.0_f32; 224];
+        f2.default_portion_g = 150.0;
+        f2.portions = vec![PortionOption {
+            label: "Piece".to_string(),
+            grams: 120.0,
+            unit_code: Some(12),
+        }];
+
+        let mut foods = vec![f1, f2.clone()];
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+
+        let updates = vec![FoodPortionUpdate {
+            code: "B101".to_string(),
+            default_portion_g: 80.0,
+            portions: vec![
+                PortionOption {
+                    label: "Bar".to_string(),
+                    grams: 30.0,
+                    unit_code: Some(93),
+                },
+                PortionOption {
+                    label: "Bar".to_string(),
+                    grams: 45.0,
+                    unit_code: Some(94),
+                },
+            ],
+        }];
+
+        let updated = apply_food_portion_updates(&mut foods, &by_code, &updates);
+        assert_eq!(updated, 1);
+        assert_eq!(foods[0].default_portion_g, 80.0);
+        assert_eq!(foods[0].nutrients, orig_nuts);
+        assert_eq!(foods[0].synonyms, "Bread syn");
+        assert_eq!(foods[0].kitchen_waste, 12.5);
+        assert_eq!(foods[0].portions.len(), 2);
+        assert_eq!(foods[0].portions[0].unit_code, Some(93));
+        assert_eq!(foods[0].portions[0].grams, 30.0);
+        assert_eq!(foods[0].portions[1].unit_code, Some(94));
+        assert_eq!(foods[0].portions[1].grams, 45.0);
+
+        // Untouched food remains identical
+        assert_eq!(foods[1].default_portion_g, f2.default_portion_g);
+        assert_eq!(foods[1].nutrients, f2.nutrients);
+        assert_eq!(foods[1].portions.len(), 1);
+        assert_eq!(foods[1].portions[0].unit_code, Some(12));
+    }
+
+    #[test]
+    fn clamp_ui_zoom_bounds_and_rejects_non_finite() {
+        assert_eq!(clamp_ui_zoom(0.5), Ok(0.70));
+        assert_eq!(clamp_ui_zoom(0.70), Ok(0.70));
+        assert_eq!(clamp_ui_zoom(1.0), Ok(1.0));
+        assert_eq!(clamp_ui_zoom(1.25), Ok(1.25));
+        assert_eq!(clamp_ui_zoom(2.0), Ok(1.50));
+        assert!(clamp_ui_zoom(f64::NAN).is_err());
+        assert!(clamp_ui_zoom(f64::INFINITY).is_err());
     }
 }

@@ -8,6 +8,13 @@ import {
   addRecentFile,
   removeRecentFile,
   commitMutation,
+  undoMutation,
+  redoMutation,
+  clearHistory,
+  markHistorySaved,
+  bumpRevision,
+  getCachedWorkspaceResult,
+  storeCachedWorkspaceResult,
   cutSelectedRows,
   copySelectedRows,
   pasteAtActiveRow,
@@ -15,8 +22,10 @@ import {
   deleteSelectedContents,
   roundHalfEven,
   sanitizeDisplayIndices,
+  clampUiZoom,
+  UI_ZOOM_STEP,
 } from "./state.js";
-import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace } from "./grid.js";
+import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace, syncGridFrozenMode, insertAutoSumRow } from "./grid.js";
 import {
   initHeaderUI,
   setHeaderHandlers,
@@ -29,8 +38,22 @@ import {
   handleGridContextMenuKeydown,
 } from "./header.js";
 import {
+  configureAutosave,
+  refreshAutosaveList,
+  scheduleAutosaveFromState,
+  cancelPendingAutosave,
+  flushAutosaveOnClose,
+  getPendingCloseFlush,
+  toggleHistorySidebar,
+  isHistorySidebarOpen,
+  setHistorySidebarOpen,
+  getAutosaveCount,
+  renderHistorySidebar,
+} from "./autosave.js";
+import {
   isModalOpen,
   closeModal,
+  handleTopModalUndoKeydown,
   openFoodSelectModal,
   openPortionsModal,
   openHeadingsModal,
@@ -70,6 +93,19 @@ import {
 
 const { invoke } = window.__TAURI__.core;
 const { open, save } = window.__TAURI__.dialog;
+
+configureAutosave({
+  invoke,
+  confirmModal: openMessageModal,
+  infoModal: openMessageModal,
+  onOpenSidebar: () => closeMenus(),
+  onRestored: () => {
+    populateRecGroups(false);
+    syncWorkspace();
+    restoreGridFocus();
+  },
+  onUiSync: () => updateHeaderUI(),
+});
 
 async function loadFolder(dir) {
   const info = await invoke("load_dataset", { dir });
@@ -127,19 +163,39 @@ async function loadFolder(dir) {
   await syncWorkspace();
 }
 
-function populateRecGroups() {
+function applyUiZoom(targetScale, persist = true) {
+  const next = clampUiZoom(targetScale);
+  state.uiZoom = next;
+  if (persist) savePrefs();
+  invoke?.("set_ui_zoom_cmd", { scale: next })?.catch?.(() => {});
+  if (state.loaded && state.displayMode === "NC" && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
+    });
+  }
+  return next;
+}
+
+function populateRecGroups(force = true) {
   const rg = document.getElementById("rec-group");
-  rg.innerHTML = "";
+  if (!rg) return;
   const list = state.recFiles[state.recFile] || [];
-  list.forEach((label, idx) => {
-    const opt = document.createElement("option");
-    opt.value = String(idx);
-    opt.textContent = label;
-    rg.appendChild(opt);
-  });
+  if (force || rg.dataset.recFile !== state.recFile || rg.children.length !== list.length) {
+    rg.innerHTML = "";
+    list.forEach((label, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = label;
+      rg.appendChild(opt);
+    });
+    rg.dataset.recFile = state.recFile || "";
+  }
   state.recGroupIndex = Math.min(Math.max(0, state.recGroupIndex), Math.max(0, list.length - 1));
   rg.value = String(state.recGroupIndex);
 }
+
+let workspaceReqSeq = 0;
+let gridNeedsSyncRender = false;
 
 async function syncWorkspace() {
   if (!state.loaded) {
@@ -148,9 +204,15 @@ async function syncWorkspace() {
     renderAnalysisPanel();
     return;
   }
-  state.workspaceResult = await invoke("compute_workspace", {
+  populateRecGroups(false);
+  bumpRevision();
+  gridNeedsSyncRender = true;
+  const seq = ++workspaceReqSeq;
+  const mode = state.displayMode;
+  const activeRow = state.activeCell.row;
+  const res = await invoke("compute_workspace", {
     rows: state.rows,
-    activeRow: state.activeCell.row,
+    activeRow,
     displayIndices: state.displayIndices,
     recFile: state.recFile,
     recGroupIndex: state.recGroupIndex,
@@ -158,11 +220,69 @@ async function syncWorkspace() {
     days: state.days,
     use123058: state.use123058,
     targetEnergyKcal: state.targetEnergyKcal,
-    displayMode: state.displayMode,
+    displayMode: mode,
   });
+  if (seq !== workspaceReqSeq) return;
+  storeCachedWorkspaceResult(mode, activeRow, res);
+  state.workspaceResult = res;
   updateHeaderUI();
   renderGrid();
+  gridNeedsSyncRender = false;
   renderAnalysisPanel();
+}
+
+async function applyDisplayModeOrCursor(mode, { needGridRender = false, needFrozenSync = false } = {}) {
+  if (!state.loaded) {
+    updateHeaderUI();
+    renderAnalysisPanel();
+    if (needGridRender || gridNeedsSyncRender) {
+      renderGrid();
+      gridNeedsSyncRender = false;
+    } else if (needFrozenSync) {
+      if (!syncGridFrozenMode()) renderGrid();
+    }
+    return;
+  }
+  const activeRow = state.activeCell.row;
+  const cached = getCachedWorkspaceResult(mode, activeRow);
+  if (cached) {
+    ++workspaceReqSeq;
+    state.workspaceResult = cached;
+    updateHeaderUI();
+    renderAnalysisPanel();
+    if (needGridRender || gridNeedsSyncRender) {
+      renderGrid();
+      gridNeedsSyncRender = false;
+    } else if (needFrozenSync) {
+      if (!syncGridFrozenMode()) renderGrid();
+    }
+    return;
+  }
+  const seq = ++workspaceReqSeq;
+  updateHeaderUI();
+  const res = await invoke("compute_workspace", {
+    rows: state.rows,
+    activeRow,
+    displayIndices: state.displayIndices,
+    recFile: state.recFile,
+    recGroupIndex: state.recGroupIndex,
+    kcal: state.kcal,
+    days: state.days,
+    use123058: state.use123058,
+    targetEnergyKcal: state.targetEnergyKcal,
+    displayMode: mode,
+  });
+  if (seq !== workspaceReqSeq) return;
+  storeCachedWorkspaceResult(mode, activeRow, res);
+  state.workspaceResult = res;
+  updateHeaderUI();
+  renderAnalysisPanel();
+  if (needGridRender || gridNeedsSyncRender) {
+    renderGrid();
+    gridNeedsSyncRender = false;
+  } else if (needFrozenSync) {
+    if (!syncGridFrozenMode()) renderGrid();
+  }
 }
 
 function promptMissingFoodContinue(line) {
@@ -302,6 +422,8 @@ async function openEplPath(path) {
   state.activeCell = { row: 0, col: state.showCodeCol ? 2 : 1 };
   state.selectionRange = null;
   state.dirty = false;
+  clearHistory();
+  cancelPendingAutosave({ resetLastSig: true });
   addRecentFile(path);
   await syncWorkspace();
 }
@@ -364,6 +486,8 @@ async function savePlan(saveAs = false) {
   state.footerLines = footerLines;
   state.currentFilePath = path;
   state.dirty = false;
+  markHistorySaved();
+  cancelPendingAutosave({ resetLastSig: true });
   if (!isFfq) addRecentFile(path);
   updateHeaderUI();
   return true;
@@ -391,6 +515,8 @@ function doNewPlanReset() {
     activityMinutes: [420, 1020, 0, 0, 0, 0, 0, 0, 0],
   };
   state.dirty = false;
+  clearHistory();
+  cancelPendingAutosave({ resetLastSig: true });
   populateRecGroups();
   document.title = "NutriSurvey";
   window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.("NutriSurvey")?.catch(() => {});
@@ -445,8 +571,15 @@ function openRecentPlan(path) {
 }
 
 let exitPromptOpen = false;
-function forceCloseWindow() {
+async function forceCloseWindow() {
   savePrefs();
+  const pendingFlush = getPendingCloseFlush();
+  if (pendingFlush) {
+    await Promise.race([
+      pendingFlush.catch(() => null),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  }
   const win = window.__TAURI__?.window?.getCurrentWindow?.();
   if (win?.destroy) {
     win.destroy().catch(() => window.close());
@@ -462,6 +595,7 @@ function exitApp(fromWindowClose = false) {
   }
   if (exitPromptOpen) return;
   exitPromptOpen = true;
+  flushAutosaveOnClose();
   openMessageModal({
     title: "Warning",
     message: fromWindowClose
@@ -497,12 +631,11 @@ function exitApp(fromWindowClose = false) {
   });
 }
 
-let liveRecomputeSeq = 0;
-
 setGridActions({
   closeMenus,
   openFoodSelect: (opts) => openFoodSelectModal(opts),
-  lookupFoodOnEnter: async (query, targetRow) => {
+  lookupFoodOnEnter: async (query, targetRow, preSnap = null) => {
+    const mutOpts = preSnap ? { preSnap } : null;
     const hits = await invoke("search_foods_advanced_cmd", {
       query,
       groupPrefixes: [],
@@ -516,7 +649,7 @@ setGridActions({
     if (!hits.length) {
       commitMutation((s) => {
         s.rows[targetRow] = { kind: "empty", code: "", name: "", grams: 0, portion: "", gramsText: null, meal: s.rows[targetRow]?.meal || "BREAKFAST" };
-      });
+      }, mutOpts);
       openMessageModal({
         title: "Information",
         message: "No food found! Please try less letters, no capitals or different writing.",
@@ -539,17 +672,21 @@ setGridActions({
           meal: s.rows[targetRow]?.meal || "BREAKFAST",
         };
         if (amtCol != null) s.activeCell = { row: targetRow, col: Number(amtCol) };
-      });
+      }, mutOpts);
       return;
     }
-    openFoodSelectModal({ initialQuery: query, targetRow, preloadedHits: hits });
+    openFoodSelectModal({ initialQuery: query, targetRow, preloadedHits: hits, preSnap });
   },
   liveRecomputeAmount: async (row) => {
     if (!state.loaded) return;
-    const seq = ++liveRecomputeSeq;
+    bumpRevision();
+    gridNeedsSyncRender = true;
+    const seq = ++workspaceReqSeq;
+    const mode = state.displayMode;
+    const activeRow = state.activeCell.row;
     const res = await invoke("compute_workspace", {
       rows: state.rows,
-      activeRow: state.activeCell.row,
+      activeRow,
       displayIndices: state.displayIndices,
       recFile: state.recFile,
       recGroupIndex: state.recGroupIndex,
@@ -557,22 +694,35 @@ setGridActions({
       days: state.days,
       use123058: state.use123058,
       targetEnergyKcal: state.targetEnergyKcal,
-      displayMode: state.displayMode,
+      displayMode: mode,
     });
-    if (seq !== liveRecomputeSeq) return;
+    if (seq !== workspaceReqSeq) return;
+    storeCachedWorkspaceResult(mode, activeRow, res);
     state.workspaceResult = res;
     updateHeaderUI();
     updateRowCellsInPlace(row);
+    gridNeedsSyncRender = false;
     renderAnalysisPanel();
   },
   openPortions: (row) => openPortionsModal(row),
   openRecipeComposition: (code) => openRecipeCompositionModal(code),
   openFoodPicture: (code, name) => openFoodPictureModal(code, name),
   notifySelectionChanged: () => {
-    if (state.displayMode === "FA" || state.displayMode === "MA") syncWorkspace();
-    else updateHeaderUI();
+    if (state.displayMode === "FA" || state.displayMode === "MA") {
+      applyDisplayModeOrCursor(state.displayMode, { needGridRender: false });
+    } else {
+      updateHeaderUI();
+    }
   },
 });
+
+function triggerAutoSum() {
+  if (!state.loaded) return;
+  const res = insertAutoSumRow();
+  if (!res?.ok && res?.error) {
+    openMessageModal({ title: "Auto SUM", message: res.error });
+  }
+}
 
 setHeaderHandlers({
   selectFolder: async () => {
@@ -584,9 +734,18 @@ setHeaderHandlers({
   openRecent: openRecentPlan,
   savePlan,
   exitApp,
+  zoomIn: () => applyUiZoom(state.uiZoom + UI_ZOOM_STEP),
+  zoomOut: () => applyUiZoom(state.uiZoom - UI_ZOOM_STEP),
+  zoomReset: () => applyUiZoom(1.0),
+  setZoom: (scale) => applyUiZoom(scale),
+  toggleHistorySidebar,
+  isHistorySidebarOpen,
+  getAutosaveCount,
   setDisplayMode: (mode) => {
+    const prevMode = state.displayMode;
+    if (prevMode === mode && getCachedWorkspaceResult(mode, state.activeCell.row)) return;
     state.displayMode = mode;
-    syncWorkspace();
+    applyDisplayModeOrCursor(mode, { needGridRender: false, needFrozenSync: prevMode === "NC" || mode === "NC" });
   },
   openHeadings: (row) => openHeadingsModal(row),
   openPortions: (row) => openPortionsModal(row),
@@ -598,6 +757,7 @@ setHeaderHandlers({
   openFoodGroups: openFoodGroupsModal,
   openSort: openSortModal,
   openAdjustEnergy: openAdjustEnergyModal,
+  insertAutoSum: triggerAutoSum,
   openShoppingList: openShoppingListModal,
   openFfqStructure: () => {
     if (!state.loaded) return;
@@ -654,9 +814,7 @@ setHeaderHandlers({
         if (nextVal === prevVal) return;
         const f0 = state.footerLines[0] ?? "\t\t";
         const f1 = state.footerLines[1] ?? "\t\t";
-        state.footerLines = [f0, f1, nextVal];
-        state.dirty = true;
-        updateHeaderUI();
+        commitMutation((s) => { s.footerLines = [f0, f1, nextVal]; });
       },
     });
   },
@@ -664,7 +822,10 @@ setHeaderHandlers({
   recompute: syncWorkspace,
 });
 
-onStateChange((recompute = true) => (recompute ? syncWorkspace() : updateHeaderUI()));
+onStateChange((recompute = true) => {
+  scheduleAutosaveFromState();
+  return recompute ? syncWorkspace() : updateHeaderUI();
+});
 
 window.addEventListener("mousedown", (e) => {
   if (!e.target.closest(".popup-menu") && !e.target.closest(".menu-trigger")) {
@@ -704,11 +865,58 @@ window.addEventListener("keydown", (e) => {
       if (document.getElementById("modal-root")?.lastElementChild?.dataset.hideCloseX !== "1") closeModal();
       return;
     }
+    if (isHistorySidebarOpen()) {
+      e.preventDefault();
+      setHistorySidebarOpen(false);
+      restoreGridFocus();
+      return;
+    }
   }
-  if (isModalOpen() || isEditingCell()) return;
+  const zoomMod = e.ctrlKey || e.metaKey;
+  if (zoomMod && !e.altKey) {
+    const k = e.key;
+    const code = e.code;
+    if (k === "+" || k === "=" || code === "Equal" || code === "NumpadAdd") {
+      e.preventDefault();
+      e.stopPropagation();
+      applyUiZoom(state.uiZoom + UI_ZOOM_STEP);
+      return;
+    }
+    if (k === "-" || k === "_" || code === "Minus" || code === "NumpadSubtract") {
+      e.preventDefault();
+      e.stopPropagation();
+      applyUiZoom(state.uiZoom - UI_ZOOM_STEP);
+      return;
+    }
+    if (k === "0" || code === "Digit0" || code === "Numpad0") {
+      e.preventDefault();
+      e.stopPropagation();
+      applyUiZoom(1.0);
+      return;
+    }
+  }
+  if (isModalOpen()) {
+    handleTopModalUndoKeydown(e);
+    return;
+  }
+  if (isEditingCell()) return;
   if (isGridContextMenuOpen() && handleGridContextMenuKeydown(e)) return;
 
   const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && !e.altKey) {
+    const lk = e.key.toLowerCase();
+    const isUndoKey = lk === "z" && !e.shiftKey;
+    const isRedoKey = lk === "y" || (lk === "z" && e.shiftKey);
+    if (isUndoKey || isRedoKey) {
+      if (e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      e.preventDefault();
+      if (state.loaded) {
+        isUndoKey ? undoMutation() : redoMutation();
+        restoreGridFocus();
+      }
+      return;
+    }
+  }
   if (ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); newPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); openPlan(); return; }
   if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); savePlan(false); return; }
@@ -761,11 +969,20 @@ window.addEventListener("keydown", (e) => {
   }
   if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.loaded) openFoodSearchModal(); return; }
   if (e.key === "F3" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); if (state.loaded) openChooseNutrientsModal(() => syncWorkspace()); return; }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "Equal" || e.code === "NumpadEqual" || e.key === "=" || e.key === "≠")) {
+    if (e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+    e.preventDefault();
+    if (state.loaded) triggerAutoSum();
+    return;
+  }
 
   handleGridKeydown(e);
 });
 
 loadPrefs();
+if (state.uiZoom !== 1.0) {
+  applyUiZoom(state.uiZoom, false);
+}
 initHeaderUI();
 initGridInteractions();
 const gridScrollEl = document.getElementById("grid-scroll");
@@ -781,8 +998,15 @@ gridScrollEl?.addEventListener("dblclick", (e) => {
 gridScrollEl?.addEventListener("scroll", () => {
   if (!isModalOpen()) closeMenus();
 }, { passive: true });
+let resizeStickyRaf = 0;
 window.addEventListener("resize", () => {
   if (!isModalOpen()) closeMenus();
+  if (state.loaded && state.displayMode === "NC" && !resizeStickyRaf) {
+    resizeStickyRaf = requestAnimationFrame(() => {
+      resizeStickyRaf = 0;
+      if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
+    });
+  }
 });
 window.addEventListener("blur", () => {
   closeMenus();
@@ -790,6 +1014,8 @@ window.addEventListener("blur", () => {
 updateHeaderUI();
 renderGrid();
 renderAnalysisPanel();
+renderHistorySidebar();
+refreshAutosaveList().catch(() => {});
 window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
   if (!state.dirty) {
     savePrefs();

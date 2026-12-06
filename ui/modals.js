@@ -1,4 +1,5 @@
-import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange, sanitizeDisplayIndices } from "./state.js";
+import { state, MIN_GRID_ROWS, FOOD_GROUPS, DEFAULT_DISPLAY_INDICES, commitMutation, captureUndoSnapshot, createScopedUndoStack, savePrefs, roundHalfEven, formatNative, parseNativeFloat, selectedRowRange, sanitizeDisplayIndices } from "./state.js";
+import { ICONS } from "./icons.js";
 import { HELP_TOPICS } from "./help_topics.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -16,6 +17,234 @@ export function closeModal() {
     top._onClose?.();
   }
   if (!isModalOpen()) document.getElementById("grid-scroll")?.focus();
+}
+
+export function attachModalSearchBar(bd, opts = {}) {
+  const host = opts.hostEl || bd?.querySelector(".modal-body");
+  const multiTable = Boolean(opts.multiTable);
+  const targets = opts.targets || {};
+  const debounceMs = opts.debounceMs ?? 45;
+  const bar = document.createElement("div");
+  bar.className = `modal-search-bar${multiTable ? " is-disabled" : ""}`;
+  bar.innerHTML = `
+    <span class="modal-search-icon">${ICONS.search}</span>
+    <span class="modal-search-target hidden"></span>
+    <input type="text" class="modal-search-input" />
+    <button type="button" class="modal-search-clear hidden" tabindex="-1" title="Clear search">✕</button>
+    <span class="modal-search-count"></span>
+  `;
+
+  const targetBadge = bar.querySelector(".modal-search-target");
+  const inp = bar.querySelector(".modal-search-input");
+  const clearBtn = bar.querySelector(".modal-search-clear");
+  const countEl = bar.querySelector(".modal-search-count");
+
+  let activeTargetId = null;
+  let timer = null;
+
+  inp.disabled = multiTable;
+  inp.placeholder = multiTable
+    ? (opts.lockedPlaceholder || "Klik salah satu data di tabel dulu untuk mencari...")
+    : (opts.placeholder || "Cari...");
+
+  if (host) {
+    if (typeof host.insertBefore === "function") host.insertBefore(bar, host.firstChild);
+    else {
+      host._children.unshift(bar);
+      bar.parentElement = host;
+      bar.parentNode = host;
+    }
+  }
+
+  const syncClearVis = () => {
+    clearBtn.classList.toggle("hidden", !inp.value || inp.disabled);
+  };
+
+  const emitSearch = (q) => {
+    if (multiTable) {
+      if (activeTargetId && targets[activeTargetId]) targets[activeTargetId].onSearch?.(q);
+    } else {
+      opts.onSearch?.(q);
+    }
+  };
+
+  const setCount = (matched, total) => {
+    const q = inp.value.trim();
+    if (multiTable && !activeTargetId) {
+      countEl.textContent = "";
+      countEl.classList.remove("is-empty");
+      return;
+    }
+    if (!q) {
+      countEl.textContent = Number.isFinite(total) ? String(total) : "";
+      countEl.classList.remove("is-empty");
+    } else if (matched === 0) {
+      countEl.textContent = "Tidak ada data yang cocok";
+      countEl.classList.add("is-empty");
+    } else {
+      countEl.textContent = `${matched} / ${total}`;
+      countEl.classList.remove("is-empty");
+    }
+  };
+
+  const setQuery = (q, emit = true) => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    inp.value = String(q ?? "");
+    syncClearVis();
+    if (emit) emitSearch(inp.value.trim());
+  };
+
+  const clear = (focusInp = true) => {
+    setQuery("", true);
+    if (focusInp && !inp.disabled) inp.focus();
+  };
+
+  const setPlaceholder = (txt) => {
+    inp.placeholder = txt;
+  };
+
+  const activateTarget = (id) => {
+    if (!multiTable || !targets[id] || activeTargetId === id) return;
+    if (timer) { clearTimeout(timer); timer = null; }
+    const prevId = activeTargetId;
+    if (prevId && targets[prevId]) {
+      targets[prevId].containerEl?.classList.remove("modal-search-active-pane");
+      inp.value = "";
+      syncClearVis();
+      targets[prevId].onReset?.();
+    }
+    activeTargetId = id;
+    const t = targets[id];
+    inp.disabled = false;
+    bar.classList.remove("is-disabled");
+    inp.placeholder = `Cari di ${t.label}...`;
+    targetBadge.textContent = t.label;
+    targetBadge.classList.remove("hidden");
+    t.containerEl?.classList.add("modal-search-active-pane");
+    syncClearVis();
+    t.onSearch?.("");
+  };
+
+  inp.oninput = () => {
+    syncClearVis();
+    if (timer) clearTimeout(timer);
+    if (debounceMs <= 0) {
+      emitSearch(inp.value.trim());
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      emitSearch(inp.value.trim());
+    }, debounceMs);
+  };
+
+  inp.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      if (inp.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        clear(true);
+      }
+      return;
+    }
+    e.stopPropagation();
+  };
+
+  clearBtn.onclick = (e) => {
+    e.stopPropagation();
+    clear(true);
+  };
+
+  if (bd) {
+    const prevOnClose = bd._onClose;
+    bd._onClose = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      prevOnClose?.();
+    };
+  }
+
+  return {
+    el: bar,
+    input: inp,
+    getQuery: () => inp.value.trim(),
+    setQuery,
+    setCount,
+    setPlaceholder,
+    activateTarget,
+    getActiveTarget: () => activeTargetId,
+    clear,
+  };
+}
+
+export function attachModalUndoScope(bd, opts = {}) {
+  const header = bd?.querySelector(".modal-header");
+  const isMac = /Mac|iPhone|iPad/i.test(
+    typeof navigator !== "undefined" ? (navigator.platform || navigator.userAgent || "") : ""
+  );
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.className = "icon-btn modal-undo-btn";
+  undoBtn.tabIndex = -1;
+  undoBtn.title = isMac ? "Undo (Cmd+Z)" : "Undo (Ctrl+Z)";
+  undoBtn.innerHTML = ICONS.undo;
+  undoBtn.disabled = true;
+
+  const redoBtn = document.createElement("button");
+  redoBtn.type = "button";
+  redoBtn.className = "icon-btn modal-redo-btn";
+  redoBtn.tabIndex = -1;
+  redoBtn.title = isMac ? "Redo (Cmd+Shift+Z)" : "Redo (Ctrl+Y)";
+  redoBtn.innerHTML = ICONS.redo;
+  redoBtn.disabled = true;
+
+  if (header) {
+    const actions = document.createElement("div");
+    actions.className = "modal-header-actions";
+    const closeX = header.querySelector(".modal-close-x");
+    if (closeX) closeX.remove();
+    actions.appendChild(undoBtn);
+    actions.appendChild(redoBtn);
+    if (closeX) actions.appendChild(closeX);
+    header.appendChild(actions);
+  }
+
+  const scope = createScopedUndoStack({
+    ...opts,
+    onChange: ({ canUndo, canRedo }) => {
+      undoBtn.disabled = !canUndo;
+      redoBtn.disabled = !canRedo;
+      opts?.onChange?.({ canUndo, canRedo });
+    },
+  });
+
+  undoBtn.onclick = (e) => {
+    e.stopPropagation();
+    scope.undo();
+  };
+  redoBtn.onclick = (e) => {
+    e.stopPropagation();
+    scope.redo();
+  };
+
+  if (bd) bd._undoScope = scope;
+  scope.sync();
+  return scope;
+}
+
+export function handleTopModalUndoKeydown(e) {
+  const top = document.getElementById("modal-root")?.lastElementChild;
+  if (!top?._undoScope) return false;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (!ctrl || e.altKey) return false;
+  const lk = e.key.toLowerCase();
+  const isUndo = lk === "z" && !e.shiftKey;
+  const isRedo = lk === "y" || (lk === "z" && e.shiftKey);
+  if (!isUndo && !isRedo) return false;
+  if (e.target?.closest?.("input, textarea, [contenteditable='true']")) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  isUndo ? top._undoScope.undo() : top._undoScope.redo();
+  return true;
 }
 
 export function showModal({ title, width = "640px", minWidth = null, footerAlign = "end", hideCloseX = false, bodyHtml, buttons = [], onMount, onClose, helpTopic = null, helpModal = false }) {
@@ -179,7 +408,24 @@ export async function copySvgToWhiteClipboard(svgEl, fallbackText = "") {
   return copied;
 }
 
-export function printIsolatedHtml(innerHtml) {
+export async function printIsolatedHtml(innerHtml) {
+  const prevZoom = Number.isFinite(state.uiZoom) ? state.uiZoom : 1.0;
+  const needsZoomReset = Math.abs(prevZoom - 1.0) > 1e-4;
+  let zoomRestored = false;
+  const restoreZoom = () => {
+    if (zoomRestored || !needsZoomReset) return;
+    zoomRestored = true;
+    const targetZoom = Number.isFinite(state.uiZoom) ? state.uiZoom : prevZoom;
+    if (Math.abs(targetZoom - 1.0) > 1e-4) {
+      invoke("set_ui_zoom_cmd", { scale: targetZoom }).catch(() => {});
+    }
+  };
+  if (needsZoomReset) {
+    await invoke("set_ui_zoom_cmd", { scale: 1.0 }).catch(() => {});
+    if (typeof requestAnimationFrame === "function") {
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+  }
   document.getElementById("ns-print-frame")?.remove();
   const frame = document.createElement("iframe");
   frame.id = "ns-print-frame";
@@ -201,12 +447,17 @@ html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !i
     doc.open();
     doc.write(html);
     doc.close();
-    win.addEventListener("afterprint", () => frame.remove(), { once: true });
+    win.addEventListener("afterprint", () => {
+      frame.remove();
+      restoreZoom();
+    }, { once: true });
     win.focus();
     win.print();
   } catch (err) {
     frame.remove();
     openMessageModal({ title: "Print", message: String(err) });
+  } finally {
+    restoreZoom();
   }
 }
 
@@ -714,7 +965,7 @@ export async function openFoodPictureModal(code, name) {
 }
 
 // 1. TLebensmittelwahl (Food selection — 745x520 native toolbar: Fix + Sort + dynamic Picture)
-export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "", targetRow = state.activeCell.row, preloadedHits = null, onPickFood = null } = {}) {
+export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "", targetRow = state.activeCell.row, preloadedHits = null, onPickFood = null, preSnap = null } = {}) {
   let fixedFoodCol = false;
   let sortCol = "none";
   let queryText = initialQuery;
@@ -723,6 +974,19 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
   const colsMeta = state.displayIndices
     .map((ni) => state.meta[ni])
     .filter((m) => m && m.name.trim());
+
+  const W_BLS = 74;
+  const W_NO = 48;
+  const W_FOOD = 220;
+  const W_SYN = 170;
+  const W_NUT = 78;
+  const STICKY_OFFSETS = [0, W_BLS, W_BLS + W_NO];
+  const TOTAL_W = W_BLS + W_NO + W_FOOD + W_SYN + colsMeta.length * W_NUT;
+  const ROW_H = 26;
+  const HDR_H = 28;
+  const OVERSCAN = 6;
+  const totalCols = 4 + colsMeta.length;
+  const colGroupHtml = `<colgroup><col style="width:${W_BLS}px"/><col style="width:${W_NO}px"/><col style="width:${W_FOOD}px"/><col style="width:${W_SYN}px"/>${colsMeta.map(() => `<col style="width:${W_NUT}px"/>`).join("")}</colgroup>`;
 
   showModal({
     title: "Food selection",
@@ -736,7 +1000,7 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
         </div>
         <span id="fs-filter-lbl" style="font-size:11px;color:var(--muted)"></span>
       </div>
-      <div class="modal-scroll" style="max-height:60vh" tabindex="0"><table class="modal-table" id="fs-table"><thead><tr>
+      <div class="modal-scroll" id="fs-wrap" style="max-height:60vh" tabindex="0"><table class="modal-table" id="fs-table" style="table-layout:fixed;width:${TOTAL_W}px">${colGroupHtml}<thead><tr>
         <th data-fcol="0">BLS</th><th data-fcol="1" class="num">No.</th><th data-fcol="2">Food</th><th>Synonyms</th>
         ${colsMeta.map((m, k) => `<th class="num">${esc(k === 0 && m.index === 0 ? `energy ${unitEnergyLabel()}` : `${m.short_name}${m.unit ? ` ${m.unit}` : ""}`)}</th>`).join("")}
       </tr></thead><tbody id="fs-tbody"></tbody></table></div>`,
@@ -745,35 +1009,16 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
       const sortBtn = bd.querySelector("#fs-sort");
       const picBtn = bd.querySelector("#fs-pic");
       const lblEl = bd.querySelector("#fs-filter-lbl");
+      const wrap = bd.querySelector("#fs-wrap");
       const tb = bd.querySelector("#fs-tbody");
       const modalBox = bd.querySelector(".ns-modal");
 
-      const updateStickyCols = () => {
-        const ths = bd.querySelectorAll("#fs-table thead th[data-fcol]");
-        const offsets = [0, ths[0]?.offsetWidth || 68, (ths[0]?.offsetWidth || 68) + (ths[1]?.offsetWidth || 44)];
-        ths.forEach((th, idx) => {
-          th.classList.toggle("sticky-col", fixedFoodCol);
-          th.style.left = fixedFoodCol ? `${offsets[idx]}px` : "";
-        });
-        tb.querySelectorAll("tr").forEach((tr) => {
-          [0, 1, 2].forEach((idx) => {
-            const td = tr.children[idx];
-            if (!td) return;
-            td.classList.toggle("sticky-col", fixedFoodCol);
-            td.style.left = fixedFoodCol ? `${offsets[idx]}px` : "";
-          });
-        });
-      };
+      let renderedStart = -1;
+      let renderedEnd = -1;
+      let lastFixed = false;
+      let rafPending = false;
 
-      const renderRows = () => {
-        const gMatch = (state.groups || FOOD_GROUPS).find(([p]) => p === groupPrefix);
-        lblEl.textContent = `${queryText ? `Filter: "${queryText}"` : groupPrefix ? `Group: (${groupPrefix}) ${gMatch ? gMatch[1] : ""}` : "All foods"} · ${hits.length} items`;
-        tb.innerHTML = "";
-        if (!hits.length) {
-          picBtn.classList.add("hidden");
-          tb.innerHTML = `<tr><td colspan="${4 + colsMeta.length}" style="text-align:center;color:var(--muted)">No food found! Please try less letters, no capitals or different writing.</td></tr>`;
-          return;
-        }
+      const updatePicButton = () => {
         const curHit = hits[selectedIdx];
         const hasStatePic = Boolean(curHit && (
           state.pictureCodes instanceof Set
@@ -782,20 +1027,142 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
         ));
         const curHasPic = Boolean(curHit && (curHit.hasPicture || hasStatePic));
         picBtn.classList.toggle("hidden", !curHasPic);
-        hits.forEach((h, i) => {
-          const tr = document.createElement("tr");
-          if (i === selectedIdx) tr.classList.add("selected");
-          const valsHtml = (h.extraValues || [])
-            .map((v) => `<td class="num">${v != null && Number.isFinite(v) && v >= 0 ? formatNative(v, 1) : ""}</td>`)
-            .join("");
-          tr.innerHTML = `<td><code>${esc(h.code)}</code></td><td class="num">${h.rowNo}</td><td>${esc(h.name)}</td><td>${esc(h.synonyms || "")}</td>${valsHtml}`;
-          tr.onclick = () => { selectedIdx = i; renderRows(); };
-          tr.ondblclick = () => pickHit(h);
-          tb.appendChild(tr);
-        });
-        updateStickyCols();
-        tb.children[selectedIdx]?.scrollIntoView({ block: "nearest" });
       };
+
+      const updateHeaderSticky = () => {
+        const ths = bd.querySelectorAll("#fs-table thead th[data-fcol]");
+        ths.forEach((th, idx) => {
+          th.classList.toggle("sticky-col", fixedFoodCol);
+          th.style.left = fixedFoodCol ? `${STICKY_OFFSETS[idx]}px` : "";
+        });
+      };
+
+      const updateRowStickyInPlace = () => {
+        tb.querySelectorAll("tr[data-idx]").forEach((tr) => {
+          [0, 1, 2].forEach((idx) => {
+            const td = tr.children[idx];
+            if (!td) return;
+            td.classList.toggle("sticky-col", fixedFoodCol);
+            td.style.left = fixedFoodCol ? `${STICKY_OFFSETS[idx]}px` : "";
+          });
+        });
+      };
+
+      const updateSelectionInPlace = (prevIdx, nextIdx) => {
+        const prevTr = tb.querySelector(`tr[data-idx="${prevIdx}"]`) || tb.querySelector("tr.selected");
+        if (prevTr) prevTr.classList.remove("selected");
+        const nextTr = tb.querySelector(`tr[data-idx="${nextIdx}"]`);
+        if (nextTr) nextTr.classList.add("selected");
+        updatePicButton();
+      };
+
+      const calcWindow = () => {
+        const viewH = wrap.clientHeight > 60 ? wrap.clientHeight : Math.round(window.innerHeight * 0.6);
+        const start = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - OVERSCAN);
+        const end = Math.min(hits.length, Math.ceil((wrap.scrollTop + viewH) / ROW_H) + OVERSCAN);
+        return [start, end];
+      };
+
+      const ensureSelectedVisible = () => {
+        const rowTop = selectedIdx * ROW_H;
+        const rowBot = rowTop + ROW_H;
+        const viewH = Math.max(ROW_H, (wrap.clientHeight || Math.round(window.innerHeight * 0.6)) - HDR_H);
+        if (rowTop < wrap.scrollTop) {
+          wrap.scrollTop = rowTop;
+        } else if (rowBot > wrap.scrollTop + viewH) {
+          wrap.scrollTop = rowBot - viewH;
+        }
+      };
+
+      const renderRowHtml = (i) => {
+        const h = hits[i];
+        const stickyCls = fixedFoodCol ? "sticky-col" : "";
+        const s0 = fixedFoodCol ? ` style="left:${STICKY_OFFSETS[0]}px"` : "";
+        const s1 = fixedFoodCol ? ` style="left:${STICKY_OFFSETS[1]}px"` : "";
+        const s2 = fixedFoodCol ? ` style="left:${STICKY_OFFSETS[2]}px"` : "";
+        const c0Cls = stickyCls ? ` class="${stickyCls}"` : "";
+        const c1Cls = stickyCls ? ` class="num ${stickyCls}"` : ' class="num"';
+        const c2Cls = stickyCls ? ` class="${stickyCls}"` : "";
+        const syn = h.synonyms || "";
+        const valsHtml = (h.extraValues || [])
+          .map((v) => `<td class="num">${v != null && Number.isFinite(v) && v >= 0 ? formatNative(v, 1) : ""}</td>`)
+          .join("");
+        return `<tr data-idx="${i}"${i === selectedIdx ? ' class="selected"' : ""}>` +
+          `<td${c0Cls}${s0}><code>${esc(h.code)}</code></td>` +
+          `<td${c1Cls}${s1}>${h.rowNo}</td>` +
+          `<td${c2Cls}${s2} title="${esc(h.name)}">${esc(h.name)}</td>` +
+          `<td title="${esc(syn)}">${esc(syn)}</td>` +
+          `${valsHtml}</tr>`;
+      };
+
+      const renderVirtualWindow = (force = false) => {
+        if (force) {
+          const gMatch = (state.groups || FOOD_GROUPS).find(([p]) => p === groupPrefix);
+          lblEl.textContent = `${queryText ? `Filter: "${queryText}"` : groupPrefix ? `Group: (${groupPrefix}) ${gMatch ? gMatch[1] : ""}` : "All foods"} · ${hits.length} items`;
+          updateHeaderSticky();
+        }
+        if (!hits.length) {
+          renderedStart = -1;
+          renderedEnd = -1;
+          lastFixed = fixedFoodCol;
+          picBtn.classList.add("hidden");
+          tb.innerHTML = `<tr><td colspan="${totalCols}" style="text-align:center;color:var(--muted)">No food found! Please try less letters, no capitals or different writing.</td></tr>`;
+          return;
+        }
+        const [start, end] = calcWindow();
+        if (!force && start === renderedStart && end === renderedEnd && fixedFoodCol === lastFixed) {
+          return;
+        }
+        renderedStart = start;
+        renderedEnd = end;
+        lastFixed = fixedFoodCol;
+
+        const parts = [];
+        const topH = start * ROW_H;
+        const botH = Math.max(0, (hits.length - end) * ROW_H);
+        if (topH > 0) parts.push(`<tr class="fs-spacer"><td colspan="${totalCols}" style="height:${topH}px"></td></tr>`);
+        for (let i = start; i < end; i++) parts.push(renderRowHtml(i));
+        if (botH > 0) parts.push(`<tr class="fs-spacer"><td colspan="${totalCols}" style="height:${botH}px"></td></tr>`);
+        tb.innerHTML = parts.join("");
+        updatePicButton();
+      };
+
+      const selectRow = (nextIdx, scrollIntoView = false) => {
+        if (!hits.length) return;
+        const clamped = Math.max(0, Math.min(hits.length - 1, nextIdx));
+        const prevIdx = selectedIdx;
+        selectedIdx = clamped;
+        if (scrollIntoView) ensureSelectedVisible();
+        const [needStart, needEnd] = calcWindow();
+        if (selectedIdx >= renderedStart && selectedIdx < renderedEnd && needStart === renderedStart && needEnd === renderedEnd) {
+          updateSelectionInPlace(prevIdx, selectedIdx);
+        } else {
+          renderVirtualWindow(false);
+        }
+      };
+
+      tb.addEventListener("click", (e) => {
+        const tr = e.target.closest("tr[data-idx]");
+        if (!tr) return;
+        const idx = Number(tr.dataset.idx);
+        if (Number.isFinite(idx)) selectRow(idx, false);
+      });
+
+      tb.addEventListener("dblclick", (e) => {
+        const tr = e.target.closest("tr[data-idx]");
+        if (!tr) return;
+        const idx = Number(tr.dataset.idx);
+        if (Number.isFinite(idx) && hits[idx]) pickHit(hits[idx]);
+      });
+
+      wrap.addEventListener("scroll", () => {
+        if (rafPending) return;
+        rafPending = true;
+        requestAnimationFrame(() => {
+          rafPending = false;
+          renderVirtualWindow(false);
+        });
+      }, { passive: true });
 
       const refresh = async () => {
         hits = await invoke("search_foods_advanced_cmd", {
@@ -809,7 +1176,10 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
           limit: 1500,
         });
         selectedIdx = 0;
-        renderRows();
+        wrap.scrollTop = 0;
+        renderedStart = -1;
+        renderedEnd = -1;
+        renderVirtualWindow(true);
       };
 
       sortBtn.onclick = () => {
@@ -820,7 +1190,9 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
       fixBtn.onclick = () => {
         fixedFoodCol = !fixedFoodCol;
         fixBtn.textContent = fixedFoodCol ? "Unfix" : "Fix";
-        updateStickyCols();
+        lastFixed = fixedFoodCol;
+        updateHeaderSticky();
+        updateRowStickyInPlace();
       };
       picBtn.onclick = async () => {
         const cur = hits[selectedIdx];
@@ -828,18 +1200,18 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
       };
       modalBox.tabIndex = -1;
       modalBox.onkeydown = (e) => {
-        if (e.key === "ArrowDown") { e.preventDefault(); if (hits.length) { selectedIdx = Math.min(hits.length - 1, selectedIdx + 1); renderRows(); } }
-        else if (e.key === "ArrowUp") { e.preventDefault(); if (hits.length) { selectedIdx = Math.max(0, selectedIdx - 1); renderRows(); } }
+        if (e.key === "ArrowDown") { e.preventDefault(); if (hits.length) selectRow(selectedIdx + 1, true); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); if (hits.length) selectRow(selectedIdx - 1, true); }
         else if (e.key === "Enter" && hits[selectedIdx]) { e.preventDefault(); pickHit(hits[selectedIdx]); }
         else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
           const ch = e.key.toLowerCase();
           const nxt = hits.findIndex((h, idx) => idx > selectedIdx && h.name.toLowerCase().startsWith(ch));
-          const wrap = nxt >= 0 ? nxt : hits.findIndex((h) => h.name.toLowerCase().startsWith(ch));
-          if (wrap >= 0) { selectedIdx = wrap; renderRows(); }
+          const wrapIdx = nxt >= 0 ? nxt : hits.findIndex((h) => h.name.toLowerCase().startsWith(ch));
+          if (wrapIdx >= 0) selectRow(wrapIdx, true);
         }
       };
-      if (preloadedHits) renderRows();
+      if (preloadedHits) renderVirtualWindow(true);
       else await refresh();
       modalBox.focus();
     },
@@ -864,7 +1236,7 @@ export async function openFoodSelectModal({ initialQuery = "", groupPrefix = "",
         meal: s.rows[targetRow]?.meal || "BREAKFAST",
       };
       if (amtCol != null) s.activeCell = { row: targetRow, col: Number(amtCol) };
-    });
+    }, preSnap ? { preSnap } : null);
   }
 }
 
@@ -1880,17 +2252,18 @@ export async function openOptionsModal(onApply) {
       { label: "Help", tabindex: 15, onClick: () => openHelpModal("contents", 20) },
       { label: "Cancel", tabindex: 16, onClick: closeModal },
       { label: "Save and Close", primary: true, tabindex: 17, onClick: (bd) => {
-        state.printoutPath = bd.querySelector("#op-rtf").value.trim() || "noname.rtf";
-        state.printoutTemplate = bd.querySelector("#op-dot").value.trim();
-        state.printWithDiagram = bd.querySelector("#op-diagram").checked;
-        state.kcal = bd.querySelector('input[name="op-unit"]:checked')?.value === "kcal";
-        state.use123058 = bd.querySelector('input[name="op-macro"]:checked')?.value === "1";
-        state.showPortionCol = bd.querySelector("#op-portion-col").checked;
-        state.printNutrientIndices = [p1, p2];
-        state.userTouchedPrefs = true;
+        commitMutation((s) => {
+          s.printoutPath = bd.querySelector("#op-rtf").value.trim() || "noname.rtf";
+          s.printoutTemplate = bd.querySelector("#op-dot").value.trim();
+          s.printWithDiagram = bd.querySelector("#op-diagram").checked;
+          s.kcal = bd.querySelector('input[name="op-unit"]:checked')?.value === "kcal";
+          s.use123058 = bd.querySelector('input[name="op-macro"]:checked')?.value === "1";
+          s.showPortionCol = bd.querySelector("#op-portion-col").checked;
+          s.printNutrientIndices = [p1, p2];
+          s.userTouchedPrefs = true;
+        });
         savePrefs();
         closeModal();
-        onApply?.();
       }},
     ],
     onMount: (bd) => {
@@ -1991,6 +2364,26 @@ export function openChooseNutrientsModal(onApply) {
       const sEl = bd.querySelector("#cn-sel");
       let dragState = null; // { side, idx, pos, startX, startY, started, moved, dropTarget, ghostEl }
       let suppressClickUntil = 0;
+      let availQuery = "";
+      let selQuery = "";
+
+      const searchBar = attachModalSearchBar(bd, {
+        multiTable: true,
+        targets: {
+          avail: {
+            label: "Available nutrients",
+            containerEl: aEl,
+            onSearch: (q) => { availQuery = q; render(); },
+            onReset: () => { availQuery = ""; render(); },
+          },
+          sel: {
+            label: "Selected nutrients",
+            containerEl: sEl,
+            onSearch: (q) => { selQuery = q; render(); },
+            onReset: () => { selQuery = ""; render(); },
+          },
+        },
+      });
 
       const clearDragMarks = () => {
         bd.querySelectorAll(".drag-over, .drag-over-after, .cn-dragging-src").forEach((el) => {
@@ -2186,10 +2579,19 @@ export function openChooseNutrientsModal(onApply) {
         ensureValidSelection();
         const prevAvailScroll = aEl.scrollTop;
         const prevSelScroll = sEl.scrollTop;
+        const aq = availQuery.toLowerCase();
+        const sq = selQuery.toLowerCase();
+        let availTotal = 0;
+        let visAvailCount = 0;
+        let visSelCount = 0;
+
         aEl.innerHTML = "";
         availOrder.forEach((idx, aIdx) => {
           const m = state.meta[idx];
           if (!m || !m.name.trim()) return;
+          availTotal++;
+          if (aq && !m.name.toLowerCase().includes(aq)) return;
+          visAvailCount++;
           const div = document.createElement("div");
           div.className = `cn-item cn-draggable${availSelected.has(idx) ? " selected" : ""}`;
           div.dataset.idx = String(idx);
@@ -2211,6 +2613,7 @@ export function openChooseNutrientsModal(onApply) {
           };
           div.onclick = (e) => {
             if (Date.now() < suppressClickUntil) return;
+            searchBar.activateTarget("avail");
             if (e.shiftKey && availAnchorIdx != null) {
               const lo = Math.min(availAnchorIdx, aIdx);
               const hi = Math.max(availAnchorIdx, aIdx);
@@ -2235,11 +2638,21 @@ export function openChooseNutrientsModal(onApply) {
           };
           aEl.appendChild(div);
         });
+        if (aq && visAvailCount === 0) {
+          const empty = document.createElement("div");
+          empty.className = "modal-search-empty-item";
+          empty.textContent = "Tidak ada data yang cocok";
+          aEl.appendChild(empty);
+        }
 
         sEl.innerHTML = "";
+        let selTotal = 0;
         active.forEach((idx, pos) => {
           const m = state.meta[idx];
           if (!m) return;
+          selTotal++;
+          if (sq && !m.name.toLowerCase().includes(sq)) return;
+          visSelCount++;
           const locked = pos === 0;
           const div = document.createElement("div");
           div.className = `cn-item ${locked ? "cn-locked" : "cn-draggable"}${selSelected.has(pos) || pos === selPos ? " selected" : ""}`;
@@ -2266,6 +2679,7 @@ export function openChooseNutrientsModal(onApply) {
           };
           div.onclick = (e) => {
             if (Date.now() < suppressClickUntil) return;
+            searchBar.activateTarget("sel");
             if (e.shiftKey && selAnchorPos != null) {
               const lo = Math.min(selAnchorPos, pos);
               const hi = Math.max(selAnchorPos, pos);
@@ -2294,6 +2708,15 @@ export function openChooseNutrientsModal(onApply) {
           };
           sEl.appendChild(div);
         });
+        if (sq && visSelCount === 0) {
+          const empty = document.createElement("div");
+          empty.className = "modal-search-empty-item";
+          empty.textContent = "Tidak ada data yang cocok";
+          sEl.appendChild(empty);
+        }
+        const activeTgt = searchBar.getActiveTarget();
+        if (activeTgt === "avail") searchBar.setCount(visAvailCount, availTotal);
+        else if (activeTgt === "sel") searchBar.setCount(visSelCount, selTotal);
         aEl.scrollTop = Math.min(prevAvailScroll, Math.max(0, aEl.scrollHeight - aEl.clientHeight));
         sEl.scrollTop = Math.min(prevSelScroll, Math.max(0, sEl.scrollHeight - sEl.clientHeight));
       };
@@ -2409,13 +2832,14 @@ export function openChooseNutrientsModal(onApply) {
         if (activePresetIdx >= 0 && draftPresets[activePresetIdx]) {
           draftPresets[activePresetIdx].indices = [...active];
         }
-        state.presets = draftPresets.map((p) => ({ name: p.name, indices: [...p.indices] }));
-        state.savedPresets = state.presets.map((p) => ({ name: p.name, indices: [...p.indices] }));
-        state.displayIndices = [...active];
-        state.userTouchedPrefs = true;
+        commitMutation((s) => {
+          s.presets = draftPresets.map((p) => ({ name: p.name, indices: [...p.indices] }));
+          s.savedPresets = s.presets.map((p) => ({ name: p.name, indices: [...p.indices] }));
+          s.displayIndices = [...active];
+          s.userTouchedPrefs = true;
+        });
         savePrefs();
         closeModal();
-        onApply?.();
       };
       bd.querySelector("#cn-cancel").onclick = closeModal;
       bd.querySelector("#cn-help").onclick = () => openHelpModal("contents", 21);
@@ -2666,12 +3090,13 @@ export function openEnergyModal(onApplyTarget) {
       + (spr ? `<optgroup label="Sport">${spr}</optgroup>` : "");
   };
 
+  const preSnap = captureUndoSnapshot();
   showModal({
     title: "Energy requirement:",
     width: "800px",
     helpTopic: 3,
     footerAlign: "between",
-    onClose: () => onApplyTarget?.(),
+    onClose: () => commitMutation(() => {}, { preSnap }),
     bodyHtml: `
       <div class="dlg-split">
         <div class="dlg-col" style="width:356px;flex-shrink:0">
@@ -2854,7 +3279,9 @@ export function openEnergyModal(onApplyTarget) {
 
         if (isUserEdit) {
           Object.assign(ep, next);
-          if (JSON.stringify(ep) !== beforeJson) state.dirty = true;
+          if (JSON.stringify(ep) !== beforeJson) {
+            state.dirty = true;
+          }
           savePrefs();
         }
         const res = await invoke("compute_energy_req", { input: next });
@@ -3360,10 +3787,12 @@ export async function openRecommendationsModal(onSave) {
     .filter((s) => s.label.trim().length > 0)
     .map((s) => ({ label: s.label.trim().slice(0, 60), nutrients: [...s.nutrients] }));
 
+  const sessionPreSnap = captureUndoSnapshot();
   showModal({
     title: "Reading and changing of recommendations",
     width: "960px",
     helpTopic: 22,
+    onClose: () => commitMutation(() => {}, { preSnap: sessionPreSnap }),
     bodyHtml: `
       <div class="empf-toolbar">
         <div class="empf-left">
@@ -3407,12 +3836,42 @@ export async function openRecommendationsModal(onSave) {
       const fixBtn = bd.querySelector("#re-fix");
       const rcdList = bd.querySelector("#re-rcd-list");
       const activeLbl = bd.querySelector("#re-active-label");
+      let searchQuery = "";
+      const searchBar = attachModalSearchBar(bd, {
+        placeholder: "Cari nama grup rekomendasi...",
+        onSearch: (q) => {
+          searchQuery = q;
+          renderRows();
+        },
+      });
+
+      const captureSlotsSnap = () => {
+        const cloned = slots.map((g) => ({ label: g.label, nutrients: [...g.nutrients] }));
+        return {
+          slots: cloned,
+          selGroupIdx,
+          dirty,
+          sig: JSON.stringify(cloned),
+        };
+      };
+
+      const applySlotsSnap = (snap) => {
+        slots = snap.slots.map((g) => ({ label: g.label, nutrients: [...g.nutrients] }));
+        selGroupIdx = Math.max(0, Math.min(snap.selGroupIdx ?? 0, slots.length - 1));
+        dirty = Boolean(snap.dirty);
+        renderRows();
+      };
+
+      const undoScope = attachModalUndoScope(bd, {
+        capture: captureSlotsSnap,
+        apply: applySlotsSnap,
+      });
 
       const setSelRow = (gi) => {
         if (selGroupIdx === gi) return;
-        tb.children[selGroupIdx]?.classList.remove("selected");
+        tb.querySelector("tr.selected")?.classList.remove("selected");
         selGroupIdx = gi;
-        tb.children[selGroupIdx]?.classList.add("selected");
+        tb.querySelector(`tr[data-gi="${gi}"]`)?.classList.add("selected");
       };
 
       const saveCurrentRecFile = async () => {
@@ -3438,6 +3897,9 @@ export async function openRecommendationsModal(onSave) {
         state.userTouchedPrefs = true;
         savePrefs();
         activeLbl.textContent = ` ${editRecFile} `;
+        searchQuery = "";
+        searchBar.setQuery("", false);
+        undoScope.clear();
         renderRcds();
         renderRows();
         onSave?.();
@@ -3495,7 +3957,7 @@ export async function openRecommendationsModal(onSave) {
       };
 
       const focusCell = (r, c) => {
-        const nextInp = tb.children[r]?.children[c]?.querySelector("input");
+        const nextInp = tb.querySelector(`tr[data-gi="${r}"]`)?.children[c]?.querySelector("input");
         if (!nextInp) return;
         setSelRow(r);
         nextInp.focus();
@@ -3512,8 +3974,18 @@ export async function openRecommendationsModal(onSave) {
 
       const renderRows = () => {
         tb.innerHTML = "";
+        const q = searchQuery.toLowerCase();
+        const totalNamed = slots.filter((g) => g.label.trim()).length;
+        let matchedCount = 0;
         slots.forEach((g, gi) => {
+          if (q && !(g.label || "").toLowerCase().includes(q)) return;
+          if (!q && !g.label.trim()) {
+            // Keep all empty slots visible when unfiltered
+          } else {
+            matchedCount++;
+          }
           const tr = document.createElement("tr");
+          tr.dataset.gi = String(gi);
           if (gi === selGroupIdx) tr.classList.add("selected");
           tr.onclick = () => setSelRow(gi);
 
@@ -3522,16 +3994,28 @@ export async function openRecommendationsModal(onSave) {
           inpLbl.type = "text";
           inpLbl.maxLength = 60;
           inpLbl.value = g.label;
-          inpLbl.onfocus = () => setSelRow(gi);
+          let lblPreSnap = null;
+          inpLbl.onfocus = () => {
+            setSelRow(gi);
+            lblPreSnap = captureSlotsSnap();
+          };
           inpLbl.oninput = () => {
             slots[gi].label = inpLbl.value;
             dirty = true;
           };
+          const commitLbl = () => {
+            if (lblPreSnap) {
+              undoScope.push(lblPreSnap);
+              lblPreSnap = captureSlotsSnap();
+            }
+          };
+          inpLbl.onchange = commitLbl;
           inpLbl.onkeydown = (e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               e.stopPropagation();
               slots[gi].label = inpLbl.value;
+              commitLbl();
               focusCell(gi, colsIdx.length > 0 ? 1 : 0);
             }
           };
@@ -3545,6 +4029,7 @@ export async function openRecommendationsModal(onSave) {
             inp.type = "text";
             inp.inputMode = "decimal";
             inp.value = fmtRecVal(g.nutrients[ni], ni);
+            let cellPreSnap = null;
             const commitNum = () => {
               const parsed = parseRecCell(inp.value);
               if (parsed !== slots[gi].nutrients[ni]) {
@@ -3552,8 +4037,15 @@ export async function openRecommendationsModal(onSave) {
                 dirty = true;
               }
               inp.value = fmtRecVal(parsed, ni);
+              if (cellPreSnap) {
+                undoScope.push(cellPreSnap);
+                cellPreSnap = captureSlotsSnap();
+              }
             };
-            inp.onfocus = () => setSelRow(gi);
+            inp.onfocus = () => {
+              setSelRow(gi);
+              cellPreSnap = captureSlotsSnap();
+            };
             inp.oninput = () => {
               slots[gi].nutrients[ni] = parseRecCell(inp.value);
               dirty = true;
@@ -3574,15 +4066,24 @@ export async function openRecommendationsModal(onSave) {
           });
           tb.appendChild(tr);
         });
+        if (q && matchedCount === 0) {
+          const emptyTr = document.createElement("tr");
+          emptyTr.className = "modal-search-empty-row";
+          emptyTr.innerHTML = `<td colspan="${colsIdx.length + 1}">Tidak ada data yang cocok</td>`;
+          tb.appendChild(emptyTr);
+        }
+        searchBar.setCount(q ? matchedCount : totalNamed, totalNamed);
       };
 
       bd.querySelector("#re-cut").onclick = () => {
         if (!slots[selGroupIdx]) return;
-        recRowClip = { label: slots[selGroupIdx].label, nutrients: [...slots[selGroupIdx].nutrients] };
-        slots.splice(selGroupIdx, 1);
-        slots.push({ label: "", nutrients: Array(224).fill(-1) });
-        dirty = true;
-        renderRows();
+        undoScope.record(() => {
+          recRowClip = { label: slots[selGroupIdx].label, nutrients: [...slots[selGroupIdx].nutrients] };
+          slots.splice(selGroupIdx, 1);
+          slots.push({ label: "", nutrients: Array(224).fill(-1) });
+          dirty = true;
+          renderRows();
+        });
       };
       bd.querySelector("#re-copy").onclick = () => {
         if (slots[selGroupIdx]) {
@@ -3591,11 +4092,13 @@ export async function openRecommendationsModal(onSave) {
       };
       bd.querySelector("#re-paste").onclick = () => {
         if (!recRowClip || !slots[selGroupIdx]) return;
-        const limit = slots.length;
-        slots.splice(selGroupIdx, 0, { label: recRowClip.label, nutrients: [...recRowClip.nutrients] });
-        slots.length = limit;
-        dirty = true;
-        renderRows();
+        undoScope.record(() => {
+          const limit = slots.length;
+          slots.splice(selGroupIdx, 0, { label: recRowClip.label, nutrients: [...recRowClip.nutrients] });
+          slots.length = limit;
+          dirty = true;
+          renderRows();
+        });
       };
       fixBtn.onclick = () => {
         fixedGroupCol = !fixedGroupCol;
@@ -3617,6 +4120,9 @@ export async function openRecommendationsModal(onSave) {
                   state.recFiles[editRecFile] = restored.map((g) => g.label);
                   selGroupIdx = Math.min(selGroupIdx, Math.max(0, restored.length - 1));
                   dirty = false;
+                  searchQuery = "";
+                  searchBar.setQuery("", false);
+                  undoScope.clear();
                   renderRows();
                   if (editRecFile === state.recFile) onSave?.();
                 } catch (err) {

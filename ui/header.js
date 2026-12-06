@@ -7,11 +7,20 @@ import {
   insertLineAtActiveRow,
   deleteSelectedContents,
   deleteEmptyLines,
+  undoMutation,
+  redoMutation,
+  canUndo,
+  canRedo,
   commitMutation,
   roundHalfAway,
   formatNative,
   formatPanelNative,
 } from "./state.js";
+
+function isMacPlatform() {
+  const navStr = typeof navigator !== "undefined" ? (navigator.platform || navigator.userAgent || "") : "";
+  return /Mac|iPhone|iPad/i.test(navStr);
+}
 
 let handlers = {};
 let activeMenuKey = null;
@@ -61,6 +70,7 @@ function buildMenuBar() {
   nav.innerHTML = "";
   const menus = [
     { key: "file", label: "&File" },
+    { key: "view", label: "&View" },
     { key: "edit", label: "&Edit" },
     { key: "calc", label: "&Calculations" },
     { key: "food", label: "F&ood" },
@@ -108,6 +118,33 @@ function getMenuItems(key) {
       ...(recents.length ? [{ sep: true }, ...recents] : []),
     ];
   }
+  if (key === "view") {
+    const mod = isMacPlatform() ? "Cmd" : "Ctrl";
+    const curPct = Math.round((Number.isFinite(state.uiZoom) ? state.uiZoom : 1.0) * 100);
+    const presets = [80, 90, 100, 110, 125].map((pct) => ({
+      label: `${pct}%`,
+      sc: curPct === pct ? "✓" : "",
+      disabled: false,
+      fn: () => handlers.setZoom?.(pct / 100),
+    }));
+    const histOpen = Boolean(handlers.isHistorySidebarOpen?.());
+    const histCount = Number(handlers.getAutosaveCount?.() ?? 0);
+    return [
+      { label: "Zoom &In", sc: `${mod}+`, disabled: curPct >= 150, fn: () => handlers.zoomIn?.() },
+      { label: "Zoom &Out", sc: `${mod}-`, disabled: curPct <= 70, fn: () => handlers.zoomOut?.() },
+      { label: "&Reset Zoom (100%)", sc: `${mod}+0`, disabled: curPct === 100, fn: () => handlers.zoomReset?.() },
+      { sep: true },
+      { label: `Current zoom: ${curPct}%`, disabled: true },
+      ...presets,
+      { sep: true },
+      {
+        label: "&Unsaved File History",
+        sc: histOpen ? "✓" : histCount > 0 ? String(histCount) : "",
+        disabled: false,
+        fn: () => handlers.toggleHistorySidebar?.(),
+      },
+    ];
+  }
   if (key === "edit") {
     return [
       { label: "&Cut", sc: "Ctrl+X", disabled: dis, fn: cutSelectedRows },
@@ -131,6 +168,7 @@ function getMenuItems(key) {
       { label: "F&ood group distribution", disabled: dis, fn: () => handlers.openFoodGroups?.() },
       { label: "Sorting the food record for nutrient content", disabled: dis, fn: () => handlers.openSort?.() },
       { label: "Ad&justing the energy of the current food record", disabled: dis, fn: () => handlers.openAdjustEnergy?.() },
+      { label: "Auto S&UM", sc: isMacPlatform() ? "Option+=" : "Alt+=", disabled: dis, fn: () => handlers.insertAutoSum?.() },
       { label: "Sho&pping list...", disabled: dis || !handlers.openShoppingList, fn: () => handlers.openShoppingList?.() },
       {
         label: "F&ood Frequency",
@@ -393,8 +431,22 @@ export function handleGridContextMenuKeydown(e) {
 function buildToolbar() {
   const tb = document.getElementById("toolbar");
   tb.innerHTML = "";
-  // Exact 7 groups and inter-group pixel gaps matching TMain.Panel1 (Spec 1.2)
+  const isMac = isMacPlatform();
+  // Exact 7 native groups + left Unsaved History toggle separated cleanly (3.4)
   const groups = [
+    {
+      gapBefore: 0,
+      items: [
+        {
+          id: "tb-history",
+          icon: "history",
+          title: "Unsaved File History",
+          allowUnloaded: true,
+          badgeId: "tb-history-badge",
+          fn: () => handlers.toggleHistorySidebar?.(),
+        },
+      ],
+    },
     {
       gapBefore: 0,
       items: [
@@ -409,6 +461,8 @@ function buildToolbar() {
         { id: "tb-cut", icon: "cut", title: "Cut lines", fn: cutSelectedRows },
         { id: "tb-copy", icon: "copy", title: "Copy lines", fn: copySelectedRows },
         { id: "tb-paste", icon: "paste", title: "Insert lines", fn: pasteAtActiveRow },
+        { id: "tb-undo", icon: "undo", title: isMac ? "Undo (Cmd+Z)" : "Undo (Ctrl+Z)", fn: () => undoMutation() },
+        { id: "tb-redo", icon: "redo", title: isMac ? "Redo (Cmd+Shift+Z)" : "Redo (Ctrl+Y)", fn: () => redoMutation() },
       ],
     },
     {
@@ -425,6 +479,7 @@ function buildToolbar() {
         { id: "tb-energy", icon: "energy", title: "Calculation of energy requirement", fn: () => handlers.openEnergy?.() },
         { id: "tb-print", icon: "print", title: "Report", fn: () => handlers.openPrintout?.(false) },
         { id: "tb-chart", icon: "chart", title: "Chart", fn: () => handlers.openChart?.() },
+        { id: "tb-autosum", icon: "autosum", title: isMac ? "Auto SUM (Option+=)" : "Auto SUM (Alt+=)", fn: () => handlers.insertAutoSum?.() },
       ],
     },
     {
@@ -448,12 +503,13 @@ function buildToolbar() {
     },
   ];
 
-  groups.forEach((grp) => {
-    if (grp.gapBefore > 0) {
-      const gap = document.createElement("div");
-      gap.style.width = `${grp.gapBefore}px`;
-      gap.style.flexShrink = "0";
-      tb.appendChild(gap);
+  groups.forEach((grp, idx) => {
+    if (idx > 0) {
+      const sep = document.createElement("div");
+      sep.className = "toolbar-sep";
+      sep.setAttribute?.("role", "separator");
+      sep.setAttribute?.("aria-orientation", "vertical");
+      tb.appendChild(sep);
     }
     for (const b of grp.items) {
       const btn = document.createElement("button");
@@ -463,12 +519,22 @@ function buildToolbar() {
       btn.tabIndex = -1;
       btn.title = b.title;
       btn.innerHTML = ICONS[b.icon];
+      if (b.badgeId) {
+        btn.classList.add("icon-btn-badge-host");
+        const badge = document.createElement("span");
+        badge.id = b.badgeId;
+        badge.className = "tb-badge hidden";
+        badge.textContent = "0";
+        btn.appendChild(badge);
+      }
       btn.dataset.allowUnloaded = b.allowUnloaded ? "1" : "0";
       if (b.requiresHandler) btn.dataset.requiresHandler = b.requiresHandler;
       btn.disabled = !b.allowUnloaded;
       btn.onclick = () => {
         const res = b.fn?.();
-        restoreGridFocus();
+        if (b.id !== "tb-history" || !handlers.isHistorySidebarOpen?.()) {
+          restoreGridFocus();
+        }
         if (res && typeof res.then === "function") res.then(restoreGridFocus, restoreGridFocus);
       };
       tb.appendChild(btn);
@@ -517,8 +583,8 @@ function buildDisplayOptions() {
 
 function wireControlBar() {
   document.getElementById("rec-group").onchange = (e) => {
-    state.recGroupIndex = parseInt(e.target.value || "0", 10);
-    handlers.recompute?.();
+    const nextIdx = parseInt(e.target.value || "0", 10);
+    if (nextIdx !== state.recGroupIndex) commitMutation((s) => { s.recGroupIndex = nextIdx; });
   };
   document.getElementById("btn-portion").onclick = () => {
     if (state.rows[state.activeCell.row]?.kind === "food") handlers.openPortions?.(state.activeCell.row);
@@ -576,8 +642,21 @@ export function updateHeaderUI() {
   document.querySelectorAll("#toolbar .icon-btn").forEach((b) => {
     const req = b.dataset.requiresHandler;
     if (req && !handlers[req]) { b.disabled = true; return; }
+    if (b.id === "tb-history") {
+      b.disabled = false;
+      b.classList.toggle("active", Boolean(handlers.isHistorySidebarOpen?.()));
+      const badge = document.getElementById("tb-history-badge");
+      if (badge) {
+        const cnt = Math.max(0, Number(handlers.getAutosaveCount?.() ?? 0));
+        badge.textContent = cnt > 99 ? "99+" : String(cnt);
+        badge.classList.toggle("hidden", cnt <= 0);
+      }
+      return;
+    }
     if (b.id === "tb-save") { b.disabled = !state.loaded || !state.dirty; return; }
     if (b.id === "tb-paste") { b.disabled = !state.loaded || !state.clipboardRows.length; return; }
+    if (b.id === "tb-undo") { b.disabled = !state.loaded || !canUndo(); return; }
+    if (b.id === "tb-redo") { b.disabled = !state.loaded || !canRedo(); return; }
     b.disabled = b.dataset.allowUnloaded === "1" ? false : !state.loaded;
   });
 
@@ -637,24 +716,59 @@ export function renderAnalysisPanel() {
   const mp = res.macroPct || { protein: 0, fat: 0, carb: 0, alcohol: 0 };
   const macroSum = (mp.protein || 0) + (mp.fat || 0) + (mp.carb || 0) + (mp.alcohol || 0);
   const macroPctTag = { 2: mp.protein, 3: mp.fat, 4: mp.carb, 8: mp.alcohol };
+  const isAn = state.displayMode === "AN";
+  const rows = res.rows || [];
+
+  const rowPair = (r) => {
+    if (isAn) {
+      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "   - %";
+      return [r.name ?? "", valTxt];
+    }
+    const extra = macroPctTag[r.index] != null
+      ? (macroSum > 0.0001
+          ? ` (${roundHalfAway(Math.max(0, macroPctTag[r.index]))}%)`
+          : "( 0%)")
+      : "";
+    const valTxt = r.unavailable
+      ? `   - ${r.unit ?? ""}`
+      : `${formatPanelNative(r.amount, 1, 5)} ${r.unit ?? ""}`;
+    return [`${r.name ?? ""}${extra}`, valTxt];
+  };
+
+  let canReuse = listEl.children.length === rows.length;
+  if (canReuse) {
+    for (let i = 0; i < rows.length; i++) {
+      if (listEl.children[i]?.children?.length !== 2) {
+        canReuse = false;
+        break;
+      }
+    }
+  }
+
+  if (canReuse) {
+    for (let i = 0; i < rows.length; i++) {
+      const [leftTxt, rightTxt] = rowPair(rows[i]);
+      const spans = listEl.children[i].children;
+      if (spans[0].textContent !== leftTxt) spans[0].textContent = leftTxt;
+      if (spans[1].textContent !== rightTxt) spans[1].textContent = rightTxt;
+    }
+    return;
+  }
+
   listEl.innerHTML = "";
-  for (const r of res.rows) {
+  const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+  const target = frag || listEl;
+  for (const r of rows) {
+    const [leftTxt, rightTxt] = rowPair(r);
     const div = document.createElement("div");
     div.className = "analysis-item";
-    if (state.displayMode === "AN") {
-      const valTxt = r.pctOfRec != null ? `${formatNative(r.pctOfRec, 1)} %` : "   - %";
-      div.innerHTML = `<span>${escHtml(r.name)}</span><span>${escHtml(valTxt)}</span>`;
-    } else {
-      const extra = macroPctTag[r.index] != null
-        ? (macroSum > 0.0001
-            ? ` (${roundHalfAway(Math.max(0, macroPctTag[r.index]))}%)`
-            : "( 0%)")
-        : "";
-      const valHtml = r.unavailable
-        ? `   - ${escHtml(r.unit)}`
-        : `${formatPanelNative(r.amount, 1, 5)} ${escHtml(r.unit)}`;
-      div.innerHTML = `<span>${escHtml(r.name)}${extra}</span><span>${valHtml}</span>`;
-    }
-    listEl.appendChild(div);
+    const s0 = document.createElement("span");
+    s0.textContent = leftTxt;
+    const s1 = document.createElement("span");
+    s1.textContent = rightTxt;
+    div.appendChild(s0);
+    div.appendChild(s1);
+    target.appendChild(div);
   }
+  if (frag) listEl.appendChild(frag);
 }
