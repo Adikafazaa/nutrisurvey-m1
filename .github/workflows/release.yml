@@ -25,6 +25,7 @@ jobs:
       - name: Publish or update Beta release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
         run: |
           cat <<'EOF' > release_notes.md
@@ -68,10 +69,10 @@ jobs:
           EOF
           sed -i "s|__TAG__|${TAG}|g" release_notes.md
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GH_REPO" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
           else
-            gh release create "$TAG" --target "${GITHUB_SHA}" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
+            gh release create "$TAG" --repo "$GH_REPO" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
           fi
 
   publish-tauri:
