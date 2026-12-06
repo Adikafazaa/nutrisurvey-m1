@@ -1,25 +1,61 @@
 # NutriSurvey M1 (Tauri v2 + Rust Core)
 
-Aplikasi desktop ringan untuk membaca database NutriSurvey (`bls.dat`, `sprache.dat`, `gruppen.dat`, `*.rcd`, `*.epl`) dengan core kalkulasi gizi terverifikasi di Rust.
+Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bls.dat`, `sprache.dat`, `gruppen.dat`, `*.rcd`, `*.epl`) dengan core kalkulasi gizi 1:1 terverifikasi di Rust.
 
-## Menjalankan & Test (Windows / macOS)
+## Instalasi Cepat via Terminal (1 Baris)
+
+### macOS Apple Silicon (M1/M2/M3+ — Terminal / Bash / Zsh)
 
 ```bash
-cd src-tauri
-cargo test
-cargo run --release
+curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
 ```
 
-## Build Native Apple Silicon (MacBook M1 — `aarch64-apple-darwin`)
+Skrip di atas otomatis mengunduh installer `.dmg` terbaru dari [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest), menyalin `NutriSurvey M1.app` ke folder Applications, dan membersihkan atribut karantina Gatekeeper.
 
-Jalankan di macOS (butuh Xcode Command Line Tools & Rust `aarch64-apple-darwin`):
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex
+```
+
+### Windows (Command Prompt / CMD)
+
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex"
+```
+
+*(Opsional: untuk memasang versi tag tertentu, set variabel `NUTRISURVEY_VERSION=v1.0.0` sebelum menjalankan perintah di atas.)*
+
+## Download Installer Manual
+
+Unduh langsung berkas `.dmg` (macOS Apple Silicon) atau `.exe` / `.msi` (Windows x64) dari halaman [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest).
+
+Jika macOS menampilkan peringatan aplikasi dari pengembang tak dikenal (*unidentified developer* / *damaged*) setelah salin manual dari `.dmg`, jalankan sekali di Terminal:
+
+```bash
+xattr -cr "/Applications/NutriSurvey M1.app"
+```
+
+## Data NutriSurvey
+
+> Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel di dalam repositori maupun installer; pilih folder dataset Anda lewat tombol **Select data folder...** setelah aplikasi berjalan.
+
+## Development & Build dari Source
+
+### Menjalankan Test & Dev Lokal (Windows / macOS)
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+npx --yes @tauri-apps/cli@2 dev
+```
+
+### Build Native Apple Silicon (MacBook M1 — `aarch64-apple-darwin`)
+
+Jalankan di macOS (butuh Xcode Command Line Tools, Node.js, dan target Rust `aarch64-apple-darwin`):
 
 ```bash
 rustup target add aarch64-apple-darwin
-cargo install tauri-cli@^2
-cargo tauri build --target aarch64-apple-darwin
+npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin
 ```
 
 Hasil bundle `.app` dan `.dmg` akan berada di `src-tauri/target/aarch64-apple-darwin/release/bundle/`.
-
-> Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel; pilih folder datanya lewat tombol **Select Data Folder** saat aplikasi berjalan.

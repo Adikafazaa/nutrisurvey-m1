@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-14
+            target: aarch64-apple-darwin
+            args: '--target aarch64-apple-darwin'
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ''
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Build and publish Tauri release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: npx --yes @tauri-apps/cli@2
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          releaseName: "NutriSurvey M1 ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}"
+          releaseBody: |
+            ## NutriSurvey M1 (${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }})
+
+            ### Instalasi Cepat via Terminal (1 Baris)
+
+            **macOS Apple Silicon (M1/M2/M3+ — Terminal / Bash / Zsh):**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
+            ```
+
+            **Windows (PowerShell):**
+            ```powershell
+            irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex
+            ```
+
+            > **Catatan:** Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel; pilih folder datanya melalui tombol **Select data folder...** setelah aplikasi dibuka.
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
