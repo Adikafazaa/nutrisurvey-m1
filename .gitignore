@@ -14,6 +14,13 @@ Thumbs.db
 *.exe
 *.dll
 
+# Allow built-in dataset bundled inside installer resources
+!src-tauri/resources/data/*.dat
+!src-tauri/resources/data/*.DAT
+!src-tauri/resources/data/*.rcd
+!src-tauri/resources/data/*.epl
+!src-tauri/resources/data/*.fta
+
 # Local agent memory & test RTF artifacts
 .commandcode/
 docs/testing/*.rtf

@@ -1,0 +1,1690 @@
+Breakfast
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk products
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Foods
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments
+First snack
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk productions
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Foods
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legume
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments
+Lunch
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk productions
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Starter
+		_073700 Soups thickened (R)
+		S000000 Sweets
+		G561111 Tomato red fresh
+		_153401 Fruit mixed (R)
+		M300000 Hard cheese
+	Warm meals
+		Sweet dishes
+			_043300 Steamed noodles (R)
+			_163800 Pancake sweet (R)
+			_075000 Semolina mush (R)
+			_134100 Milk rice (R)
+		Soup/Vegetables as main meals
+			_114400 Clear soup with noodles (R)
+			_073700 Soups thickened (R)
+			_073704 Vegetable soup (R)
+			_073705 Vegetable soup with sausage (R)
+			_054103 Stew (R)
+			_073701 Vegetables diverse (R)
+		Potato-, Pasta-, Rice dishes
+			_025001 Fried potatoes (R)
+			_163700 Boiled potatoes with peeling (R)
+			_113303 Potato pancakes (R)
+			_145300 Noodle dish with meat (R)
+			_145301 Noodle dish with vegetables (R)
+			_164100 Pizza (R)
+			_073702 Vegetable broth rice (R)
+			_183700 Rice salad (R)
+		Cheese-, Egg dishes
+			E110121 Chicken egg fresh cooked
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054101 Egg pancake (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+			_119902 Cheese salad (R)
+			_119900 Cheese fondue (R)
+		Fish hot
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Meat, Poultry, Sausage
+			Meat
+				U101121 Beef lean fresh cooked
+				U102121 Beef medium fat fresh cooked
+				U103121 Beef fat fresh cooked
+				U300021 Veal cooked
+				U501011 Pork lean
+				U502011 Pork medium fat
+				U503011 Pork fat
+				U772121 Mutton roast medium fat fresh cooked
+				V415121 Chicken fryer, legs fresh cooked
+				V222121 Venison, fresh meat cooked (medium fat)
+				V130021 Rabbit domestic, meat cooked
+				_234100 Wiener schnitzel (R)
+				_083300 Minced loaf (R)
+				U672121 Pork foreleg (knuckle) medium fat fresh cooked
+			Sausage as main dish
+				W424011 Pork ham boiled not smoked
+				W256100 Luncheon meat slabs
+				W233000 Luncheon meat
+				W234000 Meat sausage/Stadtwurst simple
+				W255411 "Bierwurst" (coarse heat-treated sausage)
+				W343411 Homemade blood sausage
+				_025002 Fried sausage (R)
+				W211000 Wiener
+				W221311 Fried sausage with curry
+				W216111 Frankfurter beef sausage
+			Offals
+				V533021 Pork liver cooked
+				V573021 Pork kidney cooked
+				V511021 Beef heart cooked
+				V551021 Beef stomach/tripe cooked
+				V591021 Beef tongue cooked
+				V582021 Veal, sweetbread cooked
+		Sauce, Fat (?)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Side dish (poatato, pasta, rice)
+			Potato side dishes
+				_193301 Boiled potatoes (R)
+				_025001 Fried potatoes (R)
+				_163700 Boiled potatoes with peeling (R)
+				_113300 Potato mash (R)
+				_164700 Chips (French-fried potatoes) (R)
+				_113302 Potato croquettes (R)
+				_113301 Potato dumplings (R)
+				_113304 Potato salad (R)
+			Pasta side dishes
+				E430022 Egg noodles cooked
+				E420022 Noodles egg-free cooked
+				E500022 Wholemeal noodles cooked
+				_193700 Bread-crumb dumpling (R)
+			Rice side dishes
+				C352022 Rice hulled cooked
+				C359022 Rice parboiled cooked
+				C351022 Rice not hulled cooked
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+	Cold meals
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Dessert
+		_064400 Frits pudding, pudding (R)
+		_079900 Gelatin dessert (R)
+		_175300 Curds dishes, joghurt (R)
+		_075000 Semolina mush (R)
+		_153400 Fruit, compot (R)
+		_153401 Fruit mixed (R)
+		_054104 Ice, Sorbet (R)
+		D400011 Cakes (bakery)
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments
+Second snack 
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk productions
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Foods
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments
+Dinner
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk productions
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Starter
+		_073700 Soups thickened (R)
+		S000000 Sweets
+		G561111 Tomato red fresh
+		_153401 Fruit mixed (R)
+		M300000 Hard cheese
+	Warm meals
+		Sweet dishes
+			_043300 Steamed noodles (R)
+			_163800 Pancake sweet (R)
+			_075000 Semolina mush (R)
+			_134100 Milk rice (R)
+		Soup/Vegetables as main meals
+			_114400 Clear soup with noodles (R)
+			_073700 Soups thickened (R)
+			_073704 Vegetable soup (R)
+			_073705 Vegetable soup with sausage (R)
+			_054103 Stew (R)
+			_073701 Vegetables diverse (R)
+		Potato-, Pasta-, Rice dishes
+			_025001 Fried potatoes (R)
+			_163700 Boiled potatoes with peeling (R)
+			_113303 Potato pancakes (R)
+			_145300 Noodle dish with meat (R)
+			_145301 Noodle dish with vegetables (R)
+			_164100 Pizza (R)
+			_073702 Vegetable broth rice (R)
+			_183700 Rice salad (R)
+		Cheese-, Egg dishes
+			E110121 Chicken egg fresh cooked
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054101 Egg pancake (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+			_119902 Cheese salad (R)
+			_119900 Cheese fondue (R)
+		Fish hot
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Meat, Poultry, Sausage
+			Meat
+				U101121 Beef lean fresh cooked
+				U102121 Beef medium fat fresh cooked
+				U103121 Beef fat fresh cooked
+				U300021 Veal cooked
+				U501011 Pork lean
+				U502011 Pork medium fat
+				U503011 Pork fat
+				U772121 Mutton roast medium fat fresh cooked
+				V415121 Chicken fryer, legs fresh cooked
+				V222121 Venison, fresh meat cooked (medium fat)
+				V130021 Rabbit domestic, meat cooked
+				_234100 Wiener schnitzel (R)
+				_083300 Minced loaf (R)
+				U672121 Pork foreleg (knuckle) medium fat fresh cooked
+			Sausage as main dish
+				W424011 Pork ham boiled not smoked
+				W256100 Luncheon meat slabs
+				W233000 Luncheon meat
+				W234000 Meat sausage/Stadtwurst simple
+				W255411 "Bierwurst" (coarse heat-treated sausage)
+				W343411 Homemade blood sausage
+				_025002 Fried sausage (R)
+				W211000 Wiener
+				W221311 Fried sausage with curry
+				W216111 Frankfurter beef sausage
+			Offals
+				V533021 Pork liver cooked
+				V573021 Pork kidney cooked
+				V511021 Beef heart cooked
+				V551021 Beef stomach/tripe cooked
+				V591021 Beef tongue cooked
+				V582021 Veal, sweetbread cooked
+		Sauce, Fat (?)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Side dish (poatato, pasta, rice)
+			Potato side dishes
+				_193301 Boiled potatoes (R)
+				_025001 Fried potatoes (R)
+				_163700 Boiled potatoes with peeling (R)
+				_113300 Potato mash (R)
+				_164700 Chips (French-fried potatoes) (R)
+				_113302 Potato croquettes (R)
+				_113301 Potato dumplings (R)
+				_113304 Potato salad (R)
+			Pasta side dishes
+				E430022 Egg noodles cooked
+				E420022 Noodles egg-free cooked
+				E500022 Wholemeal noodles cooked
+				_193700 Bread-crumb dumpling (R)
+			Rice side dishes
+				C352022 Rice hulled cooked
+				C359022 Rice parboiled cooked
+				C351022 Rice not hulled cooked
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+	Cold meals
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Dessert
+		_064400 Frits pudding, pudding (R)
+		_079900 Gelatin dessert (R)
+		_175300 Curds dishes, joghurt (R)
+		_075000 Semolina mush (R)
+		_153400 Fruit, compot (R)
+		_153401 Fruit mixed (R)
+		_054104 Ice, Sorbet (R)
+		D400011 Cakes (bakery)
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments
+Meals between
+	Beverages
+		Coffee or Tea
+			N410100 Bean coffee (beverage)
+			N410600 Coffee with sugar (beverage)
+			N410400 Coffee with condensed milk (beverage)
+			N410500 Coffee with condensed milk and sugar (beverage)
+			N500100 Coffee ersatz (beverage)
+			N500600 Coffee ersatz with sugar (beverage)
+			N500400 Coffee ersatz with condensed milk (beverage)
+			N500500 Coffee ersatz with condensed milk and sugar (beverage)
+			N600100 Tea (beverage)
+			N630600 Tea black with sugar (beverage)
+			N630200 Tea black with milk (beverage)
+			N630300 Tea black with milk and sugar (beverage)
+			N720100 Tea (beverage)
+			N720600 Tea black with sugar (beverage)
+		Milk, Milk productions
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M110130 Cow's milk skimmed boiled
+			M120000 Junket (curdled milk)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M130000 Kefir
+			M150000 Buttermilk
+			M216011 Liquid milk with cacao/chocolate
+		Water, Mineral water
+			N110000 Drinking water
+			N127011 Mineral water carbonated
+		Soft drinks, Cola
+			N310000 Soft drinks with fruit extracts
+			N320000 Carbonated soft drinks
+			N330000 Cola beverages (caffeinic)
+			N390100 Cola Mix
+		Fruit and vegetable juice
+			F603600 Orange juice
+			F604600 Grapefruit juice
+			F110600 Apple juice
+			F220611 Plum/prune juice
+			F310611 Grape juice
+			G560600 Tomato juice
+			G620600 Carrot juice
+			L461911 Multiple vitamin drink with sweetener
+		Beer
+			P110000 Beer alcohol free
+			P120000 Beer low alcohol
+			P151000 White beer top fermentation
+			P163000 Beer Pilsner light (with respect to colour)
+			P170000 Beer strong beer (ale, original wort of more than 12%)
+			P192000 Beer mixed with soft drinks
+		Wine, Sekt
+			P220000 White wine semidry
+			P253011 Red wine medium quality
+			P285000 Wine cooler
+			P321000 Sekt (sparkling wine of Champagne quality)
+			P353111 Apple wine
+			P400000 Liqueur wine sweet and dry
+		Liqeurs, Brandy, Cocktails
+			P500000 Liqueurs
+			P620011 Brandy
+			P730000 Brandy from grain
+			P900000 Cocktails
+	Foods
+		Bread, Rolls
+			B101000 Wholemeal bread
+			B106000 Wholemeal bread with oilseed
+			B251000 Brown bread from wheaten mixture
+			B304000 White bread for toasting
+			B601011 Crispbread
+			B501000 Rolls
+			D010011 Pretzels
+			B401011 Wholemeal rolls
+			B406011 Wholemeal rolls with oilseed additives
+			D771611 Croissant from puff pastry
+		Butter, Margarine
+			Q610000 Butter
+			Q640000 Butter semihard
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q450000 Margarine semihard linoleic acid 30-50%
+		Honey, Marmalade, Nougat creme
+			S121000 Floral honey mixtures
+			S135000 Marmalade
+			S133000 Jelly simple
+			S145011 Nut-nougat cream sweet
+			Q510000 Peanut butter
+			S150000 Syrup
+			F880411 Plum jam alt
+			J510000 Vegetarian paste
+		Sausage
+			W424011 Pork ham boiled not smoked
+			W256100 Luncheon meat slabs
+			W234000 Meat sausage/Stadtwurst simple
+			W255411 "Bierwurst" (coarse heat-treated sausage)
+			W343411 Homemade blood sausage
+			W327000 Liver sausage simple
+			W110000 Raw beef and pork sausage spreadable
+			W140000 Salami
+			W288111 Poultry mortadella
+			_235300 Sausage mixed (R)
+			_025002 Fried sausage (R)
+			W211000 Wiener
+			W221311 Fried sausage with curry
+			W216111 Frankfurter beef sausage
+			W224000 "Weißwurst Münchener" (white sausage)
+		Cheese
+			M300000 Hard cheese
+			M400000 Cheese (max.0.2g CaCl2/l milk added)
+			M600000 Soft cheese
+			M770000 Processed cheese
+			M710000 Cream cheese
+			M713100 Curds with at most 10% fat (dry matter)
+			M713300 Curds min. 20% fat (dry matter)
+			M713500 Curds min. 40% fat (dry matter)
+			M730100 Curdled-milk cheese with at most 10% fat (dry matter)
+			_119901 Cheese plate (R)
+		Eggs
+			E110121 Chicken egg fresh cooked
+			_194800 Fried egg (R)
+			_189901 Scramble eggs (R)
+			_189900 Scramble eggs with bacon/ham (R)
+			_154500 Omelet (R)
+			_054102 Egg salad
+			_054100 Eggs in mustard sauce (R)
+		Fish (cold)
+			_064100 Fish tinned (R)
+			T105701 Sardine tinned in oil
+			T107701 Mackerel tinned in oil
+			T822911 Herring filet in Tomato sauce
+			T830102 Fried herring
+			T820802 Herring vinegar cured, called as "Bismarck herring"
+			T751021 Shrimp small cooked
+		Fruits
+			F110114 Apple fresh whole
+			F130114 Pear fresh whole
+			F220111 Plums fresh
+			F211111 Sweet cherry fresh
+			F603111 Orange fresh
+			F301111 Strawberry fresh
+			F310111 Grapes fresh
+			F503111 Banana fresh
+			F514111 Kiwi fresh
+			_153401 Fruit mixed (R)
+		Muesli, Oat flakes, Grain flakes
+			_139900 Muesli with milk/sugar/fruit (R)
+			C513301 Muesli with schocolade
+			C515001 Cornflakes
+			C133001 Oat flakes
+			C520011 Grain flakes
+			S110000 Sugar
+			M111311 Cow's milk liquid milk, min. 45% fat (dry matter)
+			M141311 Yoghurt min. 45% fat (dry matter)
+			F090400 Mixed fruit dried
+			H100111 Nuts fresh
+	Other
+		Fast Food (snack bar)
+			_025002 Fried sausage (R)
+			W211111 Thick Frankfurter
+			_083301 Hamburger (R)
+			_164700 Chips (French-fried potatoes) (R)
+			_113700 Kebab, Gyros (R)
+			_025003 Roll with sausage (R)
+			V415121 Chicken fryer, legs fresh cooked
+			D771611 Croissant from puff pastry
+			D400011 Cakes (bakery)
+			S000000 Sweets
+		Fish
+			T000021 Fishes cooked
+			T100021 Herrings/Mackerels/Tunnys cooked
+			T200021 Cod-type fishes cooked
+			T400021 Salmon-type fishes cooked
+			T501121 Carp fresh cooked sliced
+			T601121 Perch fresh cooked sliced
+			T700021 Crustacean cooked
+			_064107 Fish breaded (R)
+			_064101 Fish fingers (sticks) breaded deep fried (R)
+		Fat
+			Q610000 Butter
+			Q860000 Lard / pig fat
+			Q420000 Margarine vegetable linoleic acid 30-50%
+			Q550211 Coconut butter
+			Q120000 Olive oil
+			Q200000 Vegetable oils linoleic acid 30% - 60%
+			Q920000 Frying fat
+		Salad
+			_024401 Lettuce salad with oil (R)
+			_024400 Lettuce salad with dressing (R)
+			_024402 Lettuce salad with joghurt (R)
+			_184700 Raw vegetable salad (R)
+			_184701 Raw vegetable salad with oil (R)
+			_073703 Vegetable salad cooked with dressing (R)
+			_113304 Potato salad (R)
+		Vegetables and Legumes
+			G210221 Spinach deep-frozen cooked
+			G311121 Cauliflower fresh cooked
+			G342121 White cabbage fresh cooked
+			G520121 Cucumber fresh cooked
+			G660121 Celeriac fresh cooked
+			_055000 Peas and carrots (R)
+			_073701 Vegetables diverse (R)
+			G710021 Beans green cooked
+			H730922 Lentils ripe tinned cooked
+			_073706 Mixed vegetables raw (R)
+		Cake
+			D100200 Fruit flan with drupes
+			D314611 Sponge cake with fruit
+			D400011 Cakes (bakery)
+			D300011 Cakes (confectionery)
+			M173800 Whipping cream 30 % fat
+		Sweets
+			D700000 Biscuits
+			S000000 Sweets
+			S500000 Chocolate
+			S300000 Sweets
+			S630000 Chocolate filled
+		Snacks
+			D020011 Salted pretzels
+			K280111 Potato crisps
+			H110601 Peanut roasted
+			D041011 Peanut curls
+			D064011 Salted pretzel sticks
+		Other milk products
+			M141311 Yoghurt min. 45% fat (dry matter)
+			M241000 Yoghurt with fruit
+			M243000 Yoghurt with muesli
+			M831000 Curds with fruit
+			M173800 Whipping cream 30 % fat
+			M172700 Sour cream 20 % fat
+		Sauces, Spices
+			R910000 Roast gravy (dehydrated powder)
+			_025000 Gravy (R)
+			_075001 Basic sauce white (R)
+			_204700 Tomato sauce (R)
+			R130000 Mustard
+			_133300 Mayonnaise (R)
+			R141100 Tomato ketchup
+			R140000 Spiced sauces and other condiments

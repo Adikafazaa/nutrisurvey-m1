@@ -41,7 +41,7 @@ xattr -cr "/Applications/NutriSurvey M1.app"
 
 ## Data NutriSurvey
 
-> Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel di dalam repositori maupun installer; pilih folder dataset Anda lewat tombol **Select data folder...** setelah aplikasi berjalan.
+> NutriSurvey M1 sudah menyertakan **dataset default bawaan (*built-in*)** (`bls.dat` lengkap dengan data makanan Indonesia `indo.fta`, `sprache.dat`, `*.rcd`, resep, dan antropometri) yang otomatis disalin ke folder data user (*writable*) saat aplikasi pertama kali dibuka — langsung siap pakai tanpa konfigurasi manual. Anda tetap dapat berpindah ke folder dataset lain kapan saja lewat tombol folder di pojok kanan atas.
 
 ## Development & Build dari Source
 

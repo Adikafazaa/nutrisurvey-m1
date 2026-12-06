@@ -1,0 +1,2536 @@
+energy
+energy
+kJ
+GJ  
+0
+water
+water
+ g
+ZW  
+3
+protein
+protein
+ g
+ZE  
+3
+fat
+fat
+ g
+ZF  
+3
+carbohydrate
+carbohydr.
+ g
+ZK  
+3
+dietary fiber
+dietary fiber
+ g
+ZB  
+3
+minerals
+minerals
+ g
+ZM  
+3
+org. acids
+org. acids
+ g
+ZO  
+3
+alcohol
+alcohol
+ g
+ZA  
+3
+Vit. A (retinolequiv.)
+Vit. A
+µg
+VA  
+0
+retinol
+retinol
+µg
+VAR 
+0
+carotene
+carotene
+mg
+VAC 
+3
+Vit. D
+Vit. D
+µg
+VD  
+2
+Vit. E (tocopherolequiv.)
+Vit. E (eq.)
+mg
+VE  
+3
+Vit. E (a-tocopherol)
+Vit. E
+mg
+VEAT
+3
+Vit. K (phyllochinon)
+Vit. K
+µg
+VK  
+0
+thiamine
+Vit. B1
+mg
+VB1 
+3
+riboflavine
+Vit. B2
+mg
+VB2 
+3
+niacine,nicotinic acid
+niacine
+mg
+VB3 
+3
+niacine equivalents
+niacineequiv.
+mg
+VB3A
+3
+pantothenic acid
+pantoth. acid
+mg
+VB5 
+3
+pyridoxine
+Vit. B6
+mg
+VB6 
+3
+biotine
+biotine
+µg
+VB7 
+1
+free folic acid equiv.
+folic acid eq.
+µg
+VB9 
+0
+total folic acid
+tot. fol.acid
+µg
+VB9G
+0
+free folic acid
+free fol.acid
+µg
+VB9F
+0
+Vit. B12 (cobalamine)
+Vit. B12
+µg
+VB12
+1
+Vit. C (ascorbic acid)
+Vit. C
+mg
+VC  
+3
+sodium
+sodium
+mg
+MNA 
+0
+potassium
+potassium
+mg
+MK  
+0
+calcium
+calcium
+mg
+MCA 
+0
+magnesium
+magnesium
+mg
+MMG 
+0
+phosphorus
+phosphorus
+mg
+MP  
+0
+sulfur
+sulfur
+mg
+MS
+0
+chlorine
+chlorine
+mg
+MCL 
+0
+iron
+iron
+mg
+MFE 
+3
+zinc
+zinc
+mg
+MZN 
+3
+copper
+copper
+mg
+MCU 
+3
+manganese
+manganese
+mg
+MMN 
+3
+fluorine
+fluorine
+µg
+MF  
+0
+iodine
+iodine
+µg
+MJ  
+1
+mannit
+mannit
+ g
+KAM 
+3
+sorbit
+sorbit
+ g
+KAS 
+1
+xylit
+xylit
+ g
+KAX 
+3
+all sugar alcohols
+all sug.alco.
+ g
+KA  
+3
+glucose
+glucose
+ g
+KMT 
+3
+fructose
+fructose
+ g
+KMF 
+3
+galactose
+galactose
+ g
+KMG 
+3
+monosaccharides
+monosaccha.
+ g
+KM  
+3
+sucrose
+sucrose
+ g
+KDS 
+3
+maltose
+maltose
+ g
+KDM 
+3
+lactose
+lactose
+ g
+KDL 
+3
+disaccharides
+disacch.
+ g
+KD  
+3
+oligosacch. resorb.
+o-sac. resorb.
+ g
+KPOR
+3
+oligosacch. not resorb.
+o-sac. n. res.
+ g
+KPON
+3
+glycogen
+glycogen
+ g
+KPG 
+3
+starch
+starch
+ g
+KPS 
+3
+polysaccharides
+polysacch.
+ g
+KP  
+3
+poly-pentoses
+poly-pentoses
+ g
+KBP 
+3
+poly-hexoses
+poly-hexoses
+ g
+KBH 
+3
+poly-uronic acid
+poly-uro.acid
+ g
+KBU 
+3
+cellulose
+cellulose
+ g
+KBC 
+3
+lignin
+lignin
+ g
+KBL 
+3
+watersol. dietary fiber
+waters. DF
+ g
+KBW 
+3
+waterunsol. dietary fiber
+w.uns. DF
+ g
+KBN 
+3
+isoleucine
+isoleucine
+ g
+EILE
+3
+leucine
+leucine
+ g
+ELEU
+3
+lysine
+lysine
+ g
+ELYS
+3
+methionine
+methionine
+ g
+EMET
+3
+cysteine
+cysteine
+ g
+ECYS
+3
+phenylalanine
+phenylalanine
+ g
+EPHE
+3
+tyrosine
+tyrosine
+ g
+ETYR
+3
+threonine
+threonine
+ g
+ETHR
+3
+tryptophane
+tryptophane
+ g
+ETRP
+3
+valine
+valine
+ g
+EVAL
+3
+arginine
+arginine
+ g
+EARG
+3
+histidine
+histidine
+ g
+EHIS
+3
+essent. aminoacids
+essent. AA
+ g
+EEA 
+3
+alanine
+alanine
+ g
+EALA
+3
+aspartic acid
+aspar. acid
+ g
+EASP
+3
+glutamic acid
+glutamic acid
+ g
+EGLU
+3
+glycine
+glycine
+ g
+EGLY
+3
+proline
+proline
+ g
+EPRO
+3
+serine
+serine
+ g
+ESER
+3
+non essential amino acids
+non ess. AA
+ g
+ENA 
+3
+vegetable protein
+veget. protein
+ g
+EPF 
+3
+uric acid
+uric acid
+mg
+EH  
+0
+purine N
+purine N
+mg
+EP  
+0
+butyric acid (C4,0)
+butyric C4,0
+ g
+F40 
+3
+capronic acid (C6,0)
+capronic C6,0
+ g
+F60 
+3
+caprylic acid (C8,0)
+caprylic C8,0
+ g
+F80 
+3
+caprinic acid (C10,0)
+caprinic C10,0
+ g
+F100
+3
+lauric acid (C12,0)
+lauric C12,0
+ g
+F120
+3
+myristic acid (C14,0)
+myristic C14,0
+ g
+F140
+3
+pentadecanic acid (C15,0)
+pentadec C15,0
+ g
+F150
+3
+palmitic acid (C16,0)
+palmitic C16,0
+ g
+F160
+3
+margarinic acid (C17,0)
+margari C17,0
+ g
+F170
+3
+stearic acid (C18,0)
+stearic C18,0
+ g
+F180
+3
+arachinic acdid (C20,0)
+arachin C20,0
+ g
+F200
+3
+behenic acid (C22,0)
+behenic C22,0
+ g
+F220
+3
+lignocerinic acid (C24,0)
+lignocer C24,0
+ g
+F240
+3
+saturated fatty acids
+sat. FA
+ g
+FS  
+3
+tetradecenic acid (C14,1)
+tetradec C14,1
+ g
+F141
+3
+pentadecenic acid (C15,1)
+pentadec C15,1
+ g
+F151
+3
+palmitoleic acid (C16,1)
+palmitol C16,1
+ g
+F161
+3
+heptadecenic acid (C17,1)
+heptadec C17,1
+ g
+F171
+3
+oleic acid (C18,1)
+oleic C18,1
+ g
+F181
+3
+eicosenic acid (C20,1)
+eicosen. C20,1
+ g
+F201
+3
+erucaic acid (C22,1)
+erucaic C22,1
+ g
+F221
+3
+selacholeic acid (C24,1)
+selachol C24,1
+ g
+F241
+3
+mono unsaturated fatty acids
+m.uns.f.acids
+ g
+FU  
+3
+hexadecadienic acid (C16,2)
+hexadeca C16,2
+ g
+F162
+3
+hexadecatetraenic acid (C16,4)
+hexadeca C16,4
+ g
+F164
+3
+linolic acid (C18,2)
+linolic C18,2
+ g
+F182
+3
+linolenic acid (C18,3)
+linoleni C18,3
+ g
+F183
+3
+stearidonic acid (C18,4)
+stearido C18,4
+ g
+F184
+3
+nonadecatrienic acid (C19,3)
+nonadeca C19,3
+ g
+F193
+3
+eicosadienic acid (C20,2)
+eicosadi C20,2
+ g
+F202
+3
+eicosatrienic acid (C20,3)
+eicosatr C20,3
+ g
+F203
+3
+arachidonic acid (C20,4)
+arachido C20,4
+ g
+F204
+3
+eicosapentaenic acid (C20,5)
+eicosape C20,5
+ g
+F205
+3
+docosadienic acid (C22,2)
+docosadi C22,2
+ g
+F222
+3
+docosatrienic acid (C22,3)
+docosatr C22,3
+ g
+F223
+3
+docosatetraenic acid (C22,4)
+docosate C22,4
+ g
+F224
+3
+docosapentaenic acid (C22,5)
+docosape C22,5
+ g
+F225
+3
+docosahexaenic acid (C22,6)
+docosahe C22,6
+ g
+F226
+3
+poly unsaturated fatty acids
+PUFA
+ g
+FP  
+3
+short chain fatty acids
+short FA
+ g
+FK  
+3
+middle chain fatty acids
+middle FA
+ g
+FM  
+3
+long chain fatty acids
+long FA
+ g
+FL  
+3
+glycerol + lipoides
+glycer+lipoid.
+ g
+FG  
+3
+cholesterol
+cholesterol
+mg
+FC  
+0
+bread units
+bread units
+BE
+GKB 
+2
+total NaCl
+NaCl
+ g
+GMKO
+3
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+
+
+
+
+0
+Nickel
+Nickel
+µg
+
+0
+Chromium
+Chromium
+µg
+
+0
+Caffeine
+Caffeine
+mg
+
+0
+Theobromine
+Theobromine
+mg
+
+0
+Sugar total
+Sugar total
+g
+
+2
+Selenium
+Se
+µg
+
+1
+Carotene alpha
+Carotene alpha
+µg
+
+0
+Cryptoxanthin beta
+Cryptox. beta
+µg
+
+0
+Lycopene
+Lycopene
+µg
+
+0
+Lutein+Zeaxanthin
+Lut+Zeax.
+µg
+
+0
+Tocopherol beta
+Tocoph. beta
+mg
+
+2
+Tocopherol gamma
+Tocoph. gamma
+mg
+
+2
+Tocopherol delta
+Tocoph. delta
+mg
+
+2
+Choline total
+Choline total
+mg
+
+1
+Folic acid (A) added
+Folic acid (A)
+µg
+
+0
+Folic acid (B) Food
+Folic acid (B)
+µg
+
+0
+Folic acid (C) [1.7*A+B]
+Folic acid (C)
+µg
+
+0
+Betaine
+Betaine
+mg
+
+1
+Hydroxyproline
+Hydroxyproline
+g
+
+3
+Vit. E added
+Vit. E added
+mg
+
+2
+Vit. B12 added
+B12 added
+µg
+
+2
+Trans fatty acids
+Trans FA
+g
+
+3
+Phytosterols
+Phytosterols
+mg
+
+0
+Stigmasterol
+Stigmasterol
+mg
+
+0
+Campesterol
+Campesterol
+mg
+
+0
+Beta sitosterol
+Beta Sitost.
+mg
+
+0
+Price 1
+Price 1
+cent
+L1
+0
+Price 2
+Price 2
+cent
+L2
+0
+Price 3
+Price 3
+cent
+L3
+0
+Price 4
+Price 4
+cent
+L4
+0
+Price 5
+Price 5
+cent
+L5
+0
+Price 6
+Price 6
+cent
+L6
+0
+Price 7
+Price 7
+cent
+L7
+0
+Price 8
+Price 8
+cent
+L8
+0
+Price 9
+Price 9
+cent
+L1
+0
+¥
+Little wine glass
+Big wine glass
+Wine glass normal
+Sweet wine glass
+Red wine glass
+Beer glass
+Hard liqueur glass
+Liqueur glass
+Champagne glass
+Bread spread thin
+Bread spread middle
+Bread spread thick
+Side dish
+Ice cup
+Swallow
+Cocktail glass
+Double hard liqueur glass
+Can little
+Can middle/normal
+Can big
+Plastic cup
+Density
+Corner
+Cube
+Ball
+Tuber
+Drop
+Stripe
+Ball big
+Kernel
+Berry
+Bottle
+Wine bottle
+Sect bottle
+Beer bottle
+Hard liqueur bottle
+Water bottle
+Juice bottle
+Piccolo
+Bottle little
+Glass
+1/2 glass
+1/4 glass
+1/8 glass
+Water glass
+Test glass
+Juice glass
+Glass little
+Glass big
+Coffee cup
+Tea cup
+Mug
+Coffee mug
+Cup
+Ladle
+Measuring spoon
+Jug
+Saucer
+Spoon
+Spoon full
+Coffee spoon
+Coffee spoon full
+Tea spoon
+Tea spoon full
+Spoon level
+Coffee spoon level
+Soup spoon
+Knife point
+Pinch
+Dash
+handful
+Bread spread
+Knife point full
+Spoon almost full
+Coffee spoon almost full
+Vegetable spoon
+Normal can
+2/3 can
+1/2 can
+1/3 can
+Glass can
+Glass can little
+Sauce spoon
+Packet
+1/2 packet
+Small parcel
+Box
+Bag
+Paper bag
+Pair
+Small box
+Grape
+Bar
+Bar
+Leaf
+Roll
+Staude
+Stick
+Flask
+Bunch
+Röschen
+Piece little
+Piece middle/normal
+Piece big
+Slice thin
+Slice middle/normal
+Slice thick
+Loaf
+Half
+Strip
+Plate
+Bowl
+Dish
+Dish little
+Soup plate
+Ounce
+1/4
+1/8
+Portion little
+Portion middle
+Portion big
+Portion, starter
+Portion, side dish
+Tablespoon little
+Tea spoon level full
+Tea spoon middle
+Pound
+Gallone
+Pinte
+Mug little
+Mug big
+¥
+BREAKFAST
+1. BREAK
+LUNCH
+2. BREAK
+DINNER
+IN BETWEEN
+¥
+[ 4] Writing
+[ 4] Making a phone call
+[ 4] Using the toilet
+[ 6] Sewing, knitting
+[ 6] Eating while sitting at the table
+[ 7] Working while sitting at a desk
+[ 7] Reading while standing
+[ 8] Driving a car
+[ 8] Making of beds
+[ 8] Eating in upright position
+[ 9] Ironing
+[ 9] Washing the dishes
+[10] Cooking/preparing a meal
+[10] Easy cleaning jobs
+[10] Vacuuming the floor/carpet
+[10] Brushing the teeth, shaving
+[12] Driving a tractor/truck
+[12] Going downstairs
+[14] Caring for your baby
+[17] Having a shower
+[19] Cleaning a car
+[19] Strenuous cleaning jobs
+[19] Mowing the lawn
+[19] Painting/papering the wall
+[21] Working in the garden
+[21] Weeding the garden
+[23] Sweeping the street
+[25] Chopping wood
+[25] Shovelling snow
+[29] Moving, carrying loads
+[34] Going upstairs
+¥
+[10] Billiard
+[10] Darts
+[10] Motorcycling
+[12] Training with an ergometer, 50 Watt, easy
+[12] Playing Frisbee
+[12] Canoeing, a little strenuous
+[12] Playing mini-golf
+[12] Dancing slowly
+[12] Surfing
+[12] Wind-surfing
+[14] Hiking, easy
+[17] Biking to work, < 16km/h
+[17] Bowling
+[17] Riding a horse
+[17] Playing table tennis
+[17] Playing volleyball
+[19] Playing badminton
+[19] Playing golf
+[19] Exercising, easy
+[21] Aerobics, low intensity
+[21] Skateboarding
+[21] Skiing, easy
+[21] Hiking, medium intensity
+[21] White-water canoeing
+[23] Training with an ergometer, 100 Watt, a little strenuous
+[23] Dancing quickly
+[23] Doing gymnastics
+[25] Doing ballet
+[25] Doing body-building excises
+[25] Skiing, strenuous
+[25] Wrestling
+[27] Hiking, high intensity
+[28] Swimming, easy
+[29] Aerobics, high intensity
+[29] General jogging
+[29] Playing badminton competitively
+[29] Training with an ergometer, 150 Watt, strenuous
+[29] Playing soccer
+[29] Inline-skating
+[29] Canoeing, a little strenuous
+[29] Ice-skating
+[29] Cross-country skiing, 4km/h
+[29] Diving
+[29] Playing tennis
+[34] Playing Bascetball
+[34] Playing beach-volleyball
+[34] Mountaineering
+[34] Playing ice-hockey
+[34] Riding a bike, 20 km/h, strenuous
+[34] Playing hand-ball
+[34] Climbing
+[34] Walking, 8 km/h
+[34] Driving a wheel-chair
+[34] Skiing, very strenuous, competitively
+[34] Cross-country skiing, 7 km/h
+[34] Snow-boarding
+[34]Doing circuit-training
+[36] Mountain-biking
+[37] Swimming, medium intensity
+[38] Cross-country skiing, 10 km/h
+[42] Aikido
+[42] Biking, 24 km/h
+[42] Soccer, competitively
+[42] Judo/Karate
+[42] Walking, 9.6 km/h
+[42] Playing rugby
+[42] Taek won do
+[44] Training with an ergometer, 200 Watt, very strenuous
+[46] Swimming, high intensity
+[51] Boxing in a match
+[51] Biking, 30 km/h
+[51] Canoeing, very strenuous
+[51] Playing squash
+[51] Triathlon
+[53] Running, 12 km/h
+[59] Cross-country skiing, 13 km/h
+[63] Speed-skating, competitively
+[63] Running, 14 km/h
+[63] Running upstairs
+[68] Biking, >32 km/h
+[76] Running, 17.4 km/h
+¥
+0001 Women 19-24 years
+0002 Women 25-50 years
+0003 Women 51-65 years
+0004 Women over 65 years
+0005 Men 19-24 years
+0006 Men 25-50 years
+0007 Men 51-65 years
+0008 Men over 65 years
+0009 Infants 0-3 months
+0010 Infants 4-12 months
+0011 Children 1-3 years
+0012 Children 4-6  years
+0013 Children 7-9 years
+0014 Children 10-12 years (f)
+0015 Children 13-14 years (f)
+0016 Youth 15-18 years (f)
+0017 Children 10-12 years (m)
+0018 Children 13-14 years (m)
+0019 Youth 15-18 years (m)
+0020 Pregnant woman > 4. months
+0021 Nursing mother
+0022 Own recommendations
+0023 MS-Word will be closed (please save the data before clicking on OK if there is a file open with changes)!
+0024 Winword could not be found. Please choose in extras/options another editor for the output
+0025 Result
+0026 Nutrient
+0027 analysed
+0028 recommended
+0029 percentage
+0030 content
+0031 value
+0032 value/day
+0033 fulfillment
+0034 Line
+0035 File empfehl.dat could not be found
+0036 Meal evaluation
+0037 Food
+0038 Amount
+0039 With breakdown of recipes
+0040 Meal analysis:
+0041 Total analysis:
+0042 % of recommendation:
+0043 Food analysis (per 100g):
+0044 No food found! Please try less letters, no capitals or different writing.
+0045 Your food record is not saved. Do you want to save it?
+0046 NutriSurvey for Windows
+0047  is not available in the food table!
+0048 NutriSurvey for Windows -
+0049 Number of food records
+0050 The current recipe is not saved. Do you want to save it?
+0051 Total analysis of the food record: 
+0052 100 g
+0053  contains:
+0054 Create
+0055 Single nutrients of the food record: 
+0056 Percentage comparison for the food record: 
+0057 Sum for this meal: 
+0058 Sum: 
+0059 Do you want to save changes in the current food record?
+0060 Analysis of the food record for
+0061 Food
+0062  Amount
+0063 Picture for food/recipe
+0064 Meal analysis: 
+0065 Should the food in the current line be replaced with the food in the clipboard?
+0066 Comment to the food record
+0067 % over
+0068 % below
+0069 Comment to your body weight and energy requirement 
+0070 With
+0071  kg you are
+0072  your normal weight of
+0073 Normal weight is calculated as height minus 100. A better indicator for overweight is the BMI (body mass index) which is
+0074 The BMI is calculated as weight/(height*height). The optimum BMI is age dependent and would be
+0075 . In general a value below 18.5 is regarded as underweight, a value above 25 as overweight and a value above 30 as obesity. More important for the assessment of overweight is the distribution of body fat. The negative effect of overweight is mainly due to fat depots at the belly. Elsewhere fat depots are not so important.
+0076  year old woman
+0077  year old man
+0078 As
+0079 you have approximately an energy requirement of
+0080 /day.
+0081 If you consume a diet with
+0082 kcal/day, you can get your optimum BMI in approximately
+0083 weeks. 
+0084 Desired weight
+0085 Since the basal metabolic rate is usually reduced more than expected these values should only be regarded as approximated values.
+0086 The recommended and the current distribution of your main nutrients per day is:
+0087  recommended
+0088  actual
+0089 For babys and children it is not possible to make a comment for each nutrient. Therefore it will be skipped.
+0090 Deficit in
+0091    Recommended:
+0092 With the following foods you can fullfill the deficits
+0093 Distribution of the foods to the food groups
+0094  Amount
+0095
+0096 Sum of this food group:
+0097 Adjusting of energy
+0098 Please enter the
+0099
+0100 The current food record is not saved. Do you want to save it?
+0101 It's not possible to integrate a recipe into a recipe or the amount of the recipe is more than 10000 g.
+0102
+0103 Adding a recipe
+0104 Please enter the name of the recipe: 
+0105 Tabulated listing of all foods
+0106 Foods
+0107 Foods have been saved in the file lebensmittel.txt!
+0108 Do you want to save the changes in the current food record?
+0109 Recipe
+0110 Do you want to recalculate the recipes?
+0111 Foods
+0112 Recommendation|*.lpr
+0113 Foods|*.lpf
+0114 Creating a meal is not possible! Should errors be shown again?
+0115 Adjustment not possible! Should errors be shown again?
+0116 Your shopping list
+0117 Should changes be saved?
+0118
+0119 The current weight is already below the optimum BMI
+0120 Please mark the foods for the transfer into the standard database
+0121 Reading of additional database: 
+0122  of
+0123 Comparison with foods from the general data base
+0124 Comparison with foods for deficit spending
+0125 Comparison with foods from recipes
+0126 Comparison with foods of the automatic diet creation
+0127 Comparison with foods of the diets
+0128 Comparison with foods of the diet history
+0129 Include more foods
+0130 Searching
+0131 Please enter the food for searching
+0132 % fulfillment of the recommended nutrient intake for
+0133 Expected weight reduction calculated for two diets
+0134 Weeks
+0135
+0136
+0137 The current interview is not saved! Do you want to save it?
+0138 Nutrient content per 100 g of
+0139 Add food
+0140 Please enter part of the foodname
+0141 Do you want to save modifications?
+0142 Should
+0143  be deleted?
+0144  is part of a recipe and could therefore not deleted
+0145 No.
+0146 Food
+0147 Tabulated evaluation of several food records
+0148 Energy consumption
+0149 Distribution of the foods to the following food groups:
+0150 Total analysis of several food records
+0151 Food
+0152 Amount
+0153 Processing of food record
+0154
+0155 no
+0156 Portion sizes
+0157 Standard portion:
+0158 Kitchen waste
+0159 Portion size
+0160 Expected weight gain calculated for two diets
+0161 The value for eating or sitting will be reduced to 0. Otherwise the calculated value for the energy expenditure would be too high!
+0162 Foods sorted according to the nutrient density of
+0163 Food amounts for
+0164 Searching of several nutrients
+0165 Nutrient
+0166 Cond.
+0167 Amount
+0168 Please enter the amount of the nutrient
+0169 If you do a diet with
+0170 kcal/day you can reach your optimum BMI in approximately
+0171 weeks. With this weight your estimated energy requirement would be
+0172 kcal/day.
+0173 Fat %
+0174
+0175 (B) Bread and rolls
+0176 (C) Cereals, milled products
+0177 (D) Cakes, pastries, biscuits
+0178 (E) Eggs and egg products, noodles
+0179 (F) Fruits and fruit products
+0180 (G) Vegetables and vegetable products
+0181 (H) Legumes (mature), pulses, nuts, seeds
+0182 (J) Vegetarian foods
+0183 (K) Potatoes, starchy roots, mushrooms
+0184 (L) Foods for special needs
+0185 (M) Milk, dairy products, cheese
+0186 (N) Non-alcoholic beverages
+0187 (P) Alcoholic beverages
+0188 (Q) Oils, fats, butter, lard
+0189 (R) Spices, Food additives
+0190 (S) Sweets, candies, chocolate, icecream
+0191 (T) Fish and fish products
+0192 (U) Meat
+0193 (V) Venison, poultry, offals
+0194 (W) Sausage and other meat products
+0195 (X) Dishes mainly vegetarian
+0196 (Y) Dishes mainly animal
+0197 (Z) Additional foods
+0198 (_) Recipes
+0199 . food record with 
+0200 group
+0201 Foods with 
+0202 Foods have been imported from file lebensmittel.txt
+0203 /day
+0204 New food record
+0205 Open food record
+0206 Save food record
+0207 Cut lines
+0208 Copy lines
+0209 Insert lines
+0210 Insert empty line
+0211 Delete content of line
+0212 Headings
+0213 Calculation of energy requirement
+0214 Report
+0215 Chart
+0216 Food Search
+0217 Nutrient selection
+0218 Help
+0219 Print
+0220 Total analysis
+0221 % of recommendation
+0222 Food analysis
+0223 Meal analysis
+0224 Display of nutrient content
+0225 Automatic diet creation
+0226 Shopping list
+0227 Reading and changing of recommendations
+0228 Energy requirement
+0229
+0230 % not calculated
+0231 Do you want to discard all changes in the view files?
+0232
+0233 Diet History
+0234 Food
+0235 Food selection
+0236 Analysis of several food records
+0237 Nutrient selection
+0238 Options
+0239 Portion sizes
+0240 Selection of portions
+0241
+0242
+0243
+0244
+0245 Reading and changing of recipes
+0246 Food search
+0247 Headings
+0248 Additional information for the food record
+0249 Please enter the additional information
+0250 Calculation only possible for age 0-18 years
+0251 Use
+0252 Foods
+0253 Should the following file taken as recommendation?
+0254 Do you want to save changes in the database?
+0255 New database
+0256 Open database
+0257 Save database
+0258 Fix grid
+0259 Unfix grid
+0260 Please enter the text for search
+0261 Please enter the old and new text e.g.: old;new
+0262  replacements have been performed!
+0263 Please enter old and new text separated by a semicola
+0264 Please enter the filter criteria
+0265 Standard
+0266 Main nutrients
+0267 Fats
+0268 Amino acids
+0269 Vitamins
+0270 Minerals
+0271 All
+0272 To enter portions please double click in the column of portions or enter p in the same column and afterwards the number of portions
+0273 To change the food frequency please enter in the normal way foods (portions must be 0). Afterwards press the Save Button.
+0274 Do you want to replace the current database with the foods from the file lebensmittel.txt?
+0275 File lebensmittel.txt can not be imported. Probably the structure of the file (variable names,..) has been changed.
+0276 Activities (kJ/(kg*h))
+0277 Activity
+0278 Sport
+0279 kJ/(kg*h)
+0280 Modification of nutrient description, headings and groups for energy values
+0281 Number
+0282 Name long
+0283 Name short
+0284 Unit
+0285 Abbr.
+0286 Decimal points
+0287 Should changes be saved? To activate the changes please restart the program.
+0288 Do you want to get back the original settings?
+0289 Please restart the program to reactivate the old settings!
+0290 Import data from other food record
+0291 Please select a food record for taking over the settings
+0292
+0293
+0294 Nutrients
+0295 Headings
+0296 Activities for energy requirement
+0297
+0298
+0299 Foods for compensation of nutrient deficits
+0300 Adding food
+0301 Please enter part of the food name
+0302
+0303 Weight gain diagram
+0304 Kcal of both diets
+0305 Should the food record be saved before performing this function?
+0306 MS-Excel will be closed (please save the data before clicking on OK if there is a file open with changes)!
+0307 Sex
+0308 Entered data:
+0309 Comment:
+0310 For the optimum BMI the recommended energy intake would be approx.
+0311 min
+0312 energy costs:
+0313 If you change the food code all connections are lost for this food to existing food records and recipes!
+0314 missing in
+0315 % of Foods which couldn't be calculated
+0316 Comparison with recommendations
+0317 absolut
+0318 Please check file rezfehler.txt for errors in the recipe database!
+0319
+0320
+0321
+0322
+0323
+0324
+0325
+0326
+0327
+0328
+0329
+0330 The body fat content is with
+0331 a little bit too low and therefore not in the range which is considered to be healthy.
+0332 in a healthy range.
+0333 is a little bit too high. A reduction would be useful.
+0334 very high. You should try to reduce it.
+0335 Yield
+0336 detailed
+0337 compiled
+0338
+0339
+0340
+0341
+0342
+0343
+0344
+0345
+0346
+0347
+0348
+0349
+0350
+0351
+0352
+0353
+0354
+0355
+0356
+0357
+0358
+0359
+0360
+0361
+0362
+0363
+0364
+0365
+0366
+0367 Months
+0368
+0369
+0370 Text for comments
+0371
+0372
+0373
+0374
+0375
+0376
+0377
+0378
+0379
+0380
+0381
+0382
+0383
+0384 Calculating values for normal portion
+0385 Sorting results according to food groups
+0386 Waist/Hip ratio
+0387 As indicator for this risk the ratio from Waist to Hip can be calculated. A value of > 0.85 for women and > 1.0 for men is considered to be critical.
+0388 The Waist/Hip ratio is:
+0389 Please select first a template (extension .dot)!
+0390
+0391
+0392 No food found with this letters
+0393
+0394 Food database selection
+0395 Explanation for kind of work:
+0396 very light: only sitting or staying in bed
+0397 light: only sitting work with less leisure activity
+0398 medium: partly standing or walking work
+0399 heavy: mainly standing or walking work
+0400 very heavy: strenous work
+0401
+0402
+0403 F O O D   F R E Q U E N C Y
+0404 Please mark the number of portions for the usual daily, weekly or monthly intake of the following foods. You can sum up foods in one meal, e.g. all beverages in the break. If you do not find some foods please enter them with the common portions and frequency in the empty lines between the meals.
+0405 Frequency
+0406              daily         weekly    monthly
+0407 For calculation of the energy requirement we need the following data:
+0408 Age:            Height:            Sex:            Weight:
+0409 Activity (sport, occupation,..):
+0410
+0411 recom.%
+0412 actual%
+0413 Food
+0414 Min. amount
+0415 Max. amount
+0416
+0417 Nutrient requirements
+0418 is the maximum number of foods which can be optimized!
+0419 An optimal solution has been found. Do you like to save the following changes in the actual food record?
+0420 No optimal solution could be found. However, do you like to make the following changes in the actual food record?
+0421 Nutrients have been changed. Do you like to save it in the database?
+0422 Print preview
+0423
+0424 Back
+0425 days
+0426 Printout of recipe
+0427 Food records:
+0428 Please enter here the part of a
+0429 foodname and then press Enter
+0430 
+0431 For the following nutrients the requirements could not be fullfilled: 
+0432 Portions
+0433
+0434
+0435
+0436
+0437
+0438
+0439 Food groups which were checked:
+0440
+0441
+0442
+0443
+0444
+0445
+0446
+0447
+0448
+0449 Delete
+0450
+0451
+0452
+0453
+0454
+0455
+0456
+0457
+0458
+0459
+0460 Report
+0461 Save and Close
+0462 The diagram is saved in the clipboard and can be integrated in another application.
+0463 Do you want to sort the food record for this nutrient (the structure of the food record will be lost)?
+0464 Options for printout
+0465 Additional texts for printout
+0466
+0467 Sorting the food record for nutrient content
+0468 Food record sorted for:
+0469 Calculated for
+0470 Foods
+0471 Food groups
+0472
+0473
+0474
+0475 Food Constraints
+0476 Recommendations
+0477 Method for optimization
+0478 Additional Information
+0479 Linear Programming
+0480 Save as
+0481 Several food records sorted for:
+0482 Instead of the current food record select here other food records
+0483 Yield and Retention during the preparation of the recipe
+0484 Yield
+0485 Retention-schemes
+0486 With cooking liquid
+0487 Without cooking liquid
+0488 Breaded heated in
+0489 Boiled
+0490 Steamed
+0491 Braised
+0492 Fried pan
+0493 Fried oven
+0494 Friteuse
+0495 Pan
+0496 Oven
+0497 Baked oven
+0498 Recipe is already in with the same name in the dabase! Please change the name.
+0499 Synonyms
+0500
+0501 &File
+0502 &New
+0503 &Open...
+0504 &Save
+0505 S&ave as...
+0506
+0507 &Exit
+0508 &Edit
+0509 &Cut
+0510 C&opy
+0511 &Paste
+0512 &Delete contents
+0513 Insert &line
+0514 &Headings...
+0515 &Calculations
+0516 &Energy requirement...
+0517 &Printout of the current food record
+0518 Analysis of &several food records...
+0519 Di&agram
+0520 &Individual printout of current food record
+0521 Foods for &deficit supply
+0522 F&ood group distribution
+0523 Ad&justing the energy of the current food record
+0524 Sho&pping list...
+0525 &Choose a diet
+0526
+0527
+0528
+0529 A&utomatic diet creation...
+0530 Diet &history...
+0531 F&ood
+0532 &Search foods for nutrients...
+0533 &Modify food database...
+0534 Add food
+0535 Delete food
+0536 &Include more foods from other databases...
+0537 Change &portion sizes...
+0538 Sa&ve food record as recipe
+0539 Change a &recipe...
+0540 Recalculate
+0541 Save &foods in a file
+0542 Ex&tras
+0543 &Options...
+0544 &Choose nutrients...
+0545 &Read and change recommendations...
+0546
+0547 &Repeat search
+0548 Picture
+0549
+0550
+0551 &Help
+0552 &Contents...
+0553 &Nutrition information...
+0554 &Interaction between drugs and nutrition...
+0555 &Info
+0556 Days
+0557 Portion
+0558 Display options
+0559 Import of data from a previous version of NutriSurvey
+0560 W&eight reduction diagram
+0561 Personal data
+0562 Age
+0563 Height (cm)
+0564 Weight (kg)
+0565 &female
+0566 &male
+0567 Basal
+0568 Additional
+0569 Sum
+0570 Optional data
+0571 The modified energy costs will be deleted?
+0572 [kJ/(kg*h)] Energy costs
+0573 [0] Sleeping
+0574 [2] Eating or sitting
+0575 [4] Light work
+0576 [8] Walking
+0577 [15] Cycling 15 km/h
+0578 [25] Swimming light
+0579 [35] Running 8 km/h
+0580 [45] Running 10 km/h
+0581 [60] Running 14 km/h
+0582 Frequency
+0583 per week
+0584 &Add
+0585 &Replace
+0586 &Contents
+0587 R&ecipe
+0588 &Open
+0589 &Save
+0590 &Transfer
+0591 Fix column
+0592 Unfix column
+0593 Please choose files for analysis of several food records
+0594 Please choose a diet
+0595 With nutrient analysis
+0596 Selection of a diet
+0597
+0598 Energy content of the diet
+0599 Diabetes bread units
+0600 Other nutrient
+0601 Amount
+0602 Number of food records
+0603 Kind of diet
+0604 &without restrictions
+0605 o&ptimal
+0606 &mediocre
+0607 &common
+0608 &vegetarian
+0609 c&holesterol reduced
+0610 &free of animal protein
+0611 free of gluten
+0612 Printout as
+0613 D&aily food records
+0614 Mea&ls
+0615
+0616 Please select the files for a shopping list
+0617
+0618
+0619 &Search
+0620 &Mark
+0621 &Print
+0622 Please select the directory of the old NutriSurvey version
+0623 and select then the things which should be imported
+0624 Foods and recipes
+0625
+0626
+0627 Foods for deficit supply
+0628 Recommendation files
+0629 Food Frequency
+0630 &Fix
+0631 not anymore available in the new food table!
+0632 Food records
+0633 Comment
+0634 The selected directory doesn't contain an old version of NutriSurvey or is identical with the new version of NutriSurvey!
+0635 Please make first a selection
+0636
+0637 Available nutrients
+0638 Order of selected nutrients
+0639
+0640 View files
+0641
+0642
+0643 Printout
+0644 &Word processing
+0645 with Introduction
+0646
+0647 with Co&mment on nutrient supply
+0648 with C&omment on body weight
+0649 with &Foods for deficit supply
+0650 w&ith dietary food record
+0651
+0652 Kcal of both diets
+0653 Comparing macro nutrients
+0654 Fi&x values
+0655 C&alculated
+0656 Unit of energy
+0657
+0658
+0659
+0660
+0661 &Insert
+0662 &Delete
+0663
+0664 Factor
+0665 &other amount
+0666
+0667 Please select a recipe and change it in the right spreadsheets
+0668 Annotations
+0669
+0670 Copy to main spreadsheet
+0671
+0672
+0673 Please select in the column Crit. for the desired nutrient the criterium (<, >, =, density)
+0674
+0675 and then the amount
+0676 
+0677 Portion sizes
+0678 Recipe composition
+0679 (&B) Bread and rolls
+0680 (&C) Cereals, milled products
+0681 (&D) Cakes, pastries, biscuits
+0682 (&E) Eggs and egg products, noodles
+0683 (&F) Fruits and fruit products
+0684 (&G) Vegetables and vegetable products
+0685 (&H) Legumes (mature), nuts, oilseeds
+0686 (&J) Vegetarian foods
+0687 (&K) Potatoes, starchy roots, mushrooms
+0688 (&L) Foods for special needs
+0689 (&M) Milk, dairy products, cheese
+0690 (&N) Non-alcoholic beverages
+0691 (&P) Alcoholic beverages
+0692 (&Q) Oils, fats, butter, lard
+0693 (&R) Spices, Food additives
+0694 (&S) Sweets, candy, chocolate, ice-cream
+0695 (&T) Fish and fish products
+0696 (&U) Meat
+0697 (&V) Venison, poultry, offals
+0698 (&W) Sausage and other meat products
+0699 (&X) Dishes mainly vegetarian
+0700 (&Y) Dishes mainly animal
+0701 (&Z) Additional food
+0702 (&_) Recipes
+0703 Import foods from file
+0704 Waist cm
+0705 Hip cm
+0706 Density
+0707
+0708
+0709
+0710
+0711 Length (cm) < 2 years
+0712
+0713
+0714
+0715
+0716
+0717 &Only diagram
+0718 I&nformation for the food record
+0719 TA
+0720 A%
+0721 FA
+0722 MA
+0723 NC
+0724 D&elete column
+0725 Delete &row
+0726 Sor&t
+0727 &Rows
+0728 &Columns
+0729 &Window
+0730 &Fix grid
+0731 &Unfix grid
+0732 Delete &empty lines
+0733 &Search
+0734 &Replace
+0735 &Filter Data
+0736 Re&move Filter
+0737 &Enter data
+0738 &Change structure
+0739 &Print
+0740
+0741
+0742
+0743 Recommended:
+0744 (Height-100)*0.9
+0745 &daily
+0746 &weekly
+0747 &monthly
+0748 &Pictures
+0749 &All
+0750 Please select a database
+0751 from which you want to import foods
+0752 Height (cm) > 2 years
+0753 Template for MS-Word
+0754
+0755 Kind of work
+0756 light
+0757 medium
+0758 heavy
+0759
+0760 Please change with drag and drop the number and order of nutrients
+0761 &Sort
+0762 very light
+0763 very heavy
+0764 Insert
+0765
+0766 Name
+0767 Print with diagram
+0768 This function calculates the food amounts of the current food record to get an optimized value for the selected nutrient by fulfilling the requirements.
+0769 Please select the nutrient (price) to be optimized, the optimization procedure, the minimum/maximum amount of each food and if necessary change
+0770 the requirements. After clicking Calculate the data are saved and the optimal food amounts calculated and integrated into the current food record.
+0771 Nutrient to be optimized
+0772 minimize
+0773 maximize
+0774 Close
+0775 Calculate
+0776 Linear programming of the food record
+0777 Change view
+0778 Client database
+0779 Nutrients in printout
+0780 Cancel
+0781 &Help
+0782 Column for portion measures
+0783
+0784
+0785
+0786
+0787
+0788
+0789
+0790
+0791
+0792
+0793
+0794
+0795
+0796
+0797
+0798
+0799
+0800 Additional Information
+0801 Please select a child
+0802
+0803 Charts one time point
+0804 Charts anthropometric development
+0805
+0806
+0807
+0808
+0809
+0810
+0811
+0812
+0813
+0814
+0815
+0816
+0817
+0818
+0819
+0820 Anthropometry child
+0821 Date of Birth
+0822 Examination date
+0823 Weight (kg)
+0824 Length/ Height (cm)
+0825
+0826 % of median
+0827 Months
+0828 &Girl
+0829 &Boy
+0830 Individual anthropometric assessment
+0831 First name
+0832 Family name
+0833 Result
+0834 Should
+0835  be deleted?
+0836 Filter
+0837 Filter more
+0838 The diagram is saved in the clipboard and can be integrated in another application.
+0839 Weight-for-Age
+0840 Height-for-Age
+0841 Weight-for-Height
+0842 years
+0843 Diagram
+0844 &Print
+0845 underweight
+0846 stunted
+0847 wasted
+0848 Data not saved. Should it be saved?
+0849 Please select first a name in the list
+0850 Please enter a name for saving the data of the subject
+0851 
+0852 
+0853 
+0854 
+0855 
+0856 
+0857 
+0858 
+0859 
+0860 
+0861 
+0862 
+0863 
+0864
+0865 
+0866 
+0867 
+0868 
+0869 
+0870 
+0871 
+0872 
+0873 
+0874 
+0875 
+0876 
+0877 
+0878 
+0879 
+0880 
+0881 
+0882
+0883 
+0884 
+0885 
+0886 
+0887
+0888
+0889 
+0890 
+0891 
+0892 
+0893 
+0894 
+0895 
+0896 
+0897 
+0898 
+0899 
+0900 
+0901 
+0902 
+0903
+0904 
+0905 
+0906 
+0907 
+0908 
+0909 
+0910 
+0911 
+0912 
+0913 
+0914 
+0915 
+0916 
+0917 
+0918 
+0919 
+0920 
+0921
+0922 
+0923 
+0924 
+0925 
+0926 
+0927 
+0928 
+0929 
+0930 
+0931 
+0932 
+0933 
+0934 
+0935 
+0936 
+0937 
+0938 
+0939 
+0940 
+0941 
+0942
+0943 
+0944 
+0945 
+0946 
+0947 
+0948 
+0949 
+0950 
+0951 
+0952 
+0953 
+0954 
+0955 
+0956 
+0957 
+0958 
+0959 
+0960
+0961 
+0962 
+0963 
+0964 
+0965 
+0966
+0967 
+0968 
+0969 
+0970 
+0971 
+0972 
+0973 
+0974 
+0975 
+0976 
+0977 
+0978 
+0979 
+0980 
+0981
+0982 
+0983 
+0984 
+0985 
+0986 
+0987 
+0988 
+0989 
+0990 
+0991 
+0992 
+0993 
+0994 
+0995 
+0996 
+0997 
+0998 
+0999
+1000 
+1001 
+1002 
+1003 
+1004 
+1005 
+1006 
+1007 
+1008 
+1009 
+1010 
+1011 
+1012 
+1013 
+1014 
+1015 
+1016 
+1017
+1018 
+1019 
+1020
+1021 
+1022 
+1023 
+1024 
+1025 
+1026 
+1027 
+1028 
+1029 
+1030 
+1031 
+1032 
+1033 
+1034 
+1035 
+1036 
+1037 
+1038
+1039 
+1040 
+1041 
+1042 
+1043 
+1044 
+1045 
+1046 
+1047
+1048 
+1049
+1050 
+1051 
+1052 
+1053 
+1054 
+1055 
+1056 
+1057 
+1058 
+1059
+1060 
+1061 
+1062 
+1063 
+1064 
+1065 
+1066 
+1067 
+1068 
+1069 
+1070 
+1071 
+1072 
+1073 
+1074 
+1075 
+1076 
+1077
+1078 
+1079 
+1080 
+1081 
+1082 
+1083 
+1084 
+1085 
+1086 
+1087 
+1088 
+1089 
+1090 
+1091 
+1092 
+1093 
+1094 
+1095 
+1096 
+1097
+1098
+1099
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

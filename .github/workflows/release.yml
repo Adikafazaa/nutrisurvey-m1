@@ -110,7 +110,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex"
           ```
 
-          > **Catatan Dataset:** Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel; pilih folder datanya lewat tombol **Select data folder...** setelah aplikasi dibuka.
+          > **Catatan Dataset:** NutriSurvey M1 kini sudah menyertakan **dataset default bawaan (*built-in*)** (`bls.dat` dengan makanan Indonesia `indo.fta`, `sprache.dat`, `*.rcd`, resep, dan antropometri) yang otomatis disalin ke folder data user (*writable*) saat pertama kali dibuka — langsung siap pakai. Anda tetap dapat memilih folder dataset kustom lain lewat tombol folder di pojok kanan atas atau menu `File -> Select data folder...`.
           EOF
           sed -i "s|__TAG__|${TAG}|g" release_notes.md
 

@@ -1,0 +1,50 @@
+		BREAKFAST
+		
+300	N600100	Tea (beverage)	
+50	M111111	Cow's milk liquid milk skimmed	
+15	C133001	Oat flakes	
+5	F601600	Lemon juice	
+75	M141211	Yoghurt partially skimmed	
+100	F130114	Pear fresh whole	
+15	B601011	Crispbread	
+5	Q610000	Butter	
+20	M300411	Hard cheese min. 30% fat (dry matter)	
+		
+		1. BREAK
+		
+150	F110111	Apple fresh	
+		
+		LUNCH
+		
+100	V416111	Chicken fryer, breast fresh (white meat)	
+5	Q260000	Maize germ oil	
+125	G620121	Carrot fresh cooked	
+125	G331121	Kohlrabi fresh cooked	
+15	M172500	Sour cream 10 % fat	
+150	K110121	Potatoes peeled fresh cooked	
+75	F110111	Apple fresh	
+75	F130111	Pear fresh	
+		
+		2. BREAK
+		
+300	N600100	Tea (beverage)	
+50	M111111	Cow's milk liquid milk skimmed	
+10	B601011	Crispbread	
+3	Q610000	Butter	
+10	S130000	Preserves Jellies Marmalades	
+		
+		DINNER
+		
+300	N600100	Tea (beverage)	
+30	B101000	Wholemeal bread	
+200	G470121	Leek fresh cooked	
+50	E110121	Chicken egg fresh cooked	
+5	Q320000	Sunflower seed oil	
+150	F110121	Apple fresh cooked	
+		
+		BETWEEN
+		
+10	H810000	Mixture of nuts and dried fruit	
+a 1 1170 6537w# 420 0[0] Sleeping#1020 2[2] Eating or sitting#   0 4[4] Light work#   0 8[8] Walking#   015[15] Cycling 15 km/h#   025[25] Swimming light#   035[35] Running 8 km/h#   045[45] Running 10 km/h#   060[60] Running 14 km/h#100## 0#  0#  0
+20	10	2003	20	10	2007	102000	16000	w	   0	
+

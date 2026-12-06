@@ -1,0 +1,1740 @@
+1825	_014800	Apple sauce (R)
+Zusammensetzung:
+1500	F110121	Apple fresh cooked
+250	N110000	Drinking water
+75	S110000	Sugar
+
+
+
+405	_023700	Bechamel sauce (R)
+Zusammensetzung:
+30	C214111	Wheat flour fine Type 405
+300	N110000	Drinking water
+50	R830011	Bouillon cube fatty
+20	Q610000	Butter
+5	R111011	Table salt
+
+
+
+162	_024400	Lettuce salad with dressing (R)
+Zusammensetzung:
+100	G105111	Garden lettuce fresh
+40	M141311	Yoghurt min. 45% fat (dry matter)
+10	Q200000	Vegetable oils linoleic acid 30% - 60%
+10	R120000	Vinegar
+2	R111011	Table salt
+
+
+
+58	_024401	Lettuce salad with oil (R)
+Zusammensetzung:
+50	G105111	Garden lettuce fresh
+5	Q320000	Sunflower seed oil
+2	R120000	Vinegar
+1	R111011	Table salt
+
+
+
+71	_024402	Lettuce salad with joghurt (R)
+Zusammensetzung:
+50	G105111	Garden lettuce fresh
+20	M141311	Yoghurt min. 45% fat (dry matter)
+1	R111011	Table salt
+
+
+
+3040	_024700	Bean stew mexican (R)
+Zusammensetzung:
+500	H742911	Kidney beans tinned
+500	G560121	Tomatoes fresh cooked
+500	G480121	Onions fresh cooked
+500	G540121	Sweet pepper fresh cooked
+500	G470121	Leek fresh cooked
+500	U050021	Beef/Pork minced cooked
+10	R111011	Table salt
+30	R141100	Tomato ketchup
+
+
+
+123	_024701	Bean salad green cooked with oil (R)
+Zusammensetzung:
+100	G710021	Beans green cooked
+8	R120000	Vinegar
+12	Q200000	Vegetable oils linoleic acid 30% - 60%
+3	R111011	Table salt
+
+
+
+
+100	_025000	Gravy (R)
+Zusammensetzung:
+10	R910000	Roast gravy (dehydrated powder)
+90	N110000	Drinking water
+
+
+
+123	_025001	Fried potatoes (R)
+Zusammensetzung:
+100	K110121	Potatoes peeled fresh cooked
+15	Q920000	Frying fat
+5	G480121	Onions fresh cooked
+3	R111011	Table salt
+
+
+
+105	_025002	Fried sausage (R)
+Zusammensetzung:
+100	W221311	Fried sausage with curry
+5	Q920000	Frying fat
+
+
+
+105	_025003	Roll with sausage (R)
+Zusammensetzung:
+45	B501000	Rolls
+10	Q610000	Butter
+30	W234000	Meat sausage/Stadtwurst simple
+20	M402000	Gouda
+
+
+
+1375	_025004	Fried potatoes with bacon and onions (R)
+Zusammensetzung:
+1000	K110121	Potatoes peeled fresh cooked
+125	W411011	Pork bacon marbled (breakfast bacon)
+200	G480121	Onions fresh cooked
+50	Q920000	Frying fat
+
+
+
+1300	_033300	Cannelloni (R)
+Zusammensetzung:
+600	E420022	Noodles egg-free cooked
+200	G210021	Spinach leaves cooked
+80	W411011	Pork bacon marbled (breakfast bacon)
+50	G480121	Onions fresh cooked
+10	G490111	Garlic fresh
+250	U050021	Beef/Pork minced cooked
+40	M400000	Cheese (max.0.2g CaCl2/l milk added)
+60	E110121	Chicken egg fresh cooked
+10	R111011	Table salt
+
+
+
+125	_034000	Cheeseburger (R)
+Zusammensetzung:
+45	B501000	Rolls
+40	U050021	Beef/Pork minced cooked
+40	M400000	Cheese (max.0.2g CaCl2/l milk added)
+
+
+
+
+1815	_043300	Steamed noodles (R)
+Zusammensetzung:
+250	M110030	Cow's milk boiled
+50	R422000	Yeast
+750	C200011	Flour/meal
+120	E110121	Chicken egg fresh cooked
+120	S110000	Sugar
+50	Q610000	Butter
+300	M110030	Cow's milk boiled
+75	Q610000	Butter
+100	S110000	Sugar
+
+
+
+2160	_054100	Eggs in mustard sauce (R)
+Zusammensetzung:
+1200	E110121	Chicken egg fresh cooked
+10	R810000	Bouillon cubes
+600	N110000	Drinking water
+20	Q610000	Butter
+100	R130000	Mustard
+200	M173800	Whipping cream 30 % fat
+30	R111011	Table salt
+
+
+
+1720	_054101	Egg pancake (R)
+Zusammensetzung:
+250	C214111	Wheat flour fine Type 405
+750	M110030	Cow's milk boiled
+600	E110121	Chicken egg fresh cooked
+80	Q920000	Frying fat
+40	R111011	Table salt
+
+
+
+126	_054102	Egg salad
+Zusammensetzung:
+100	E110121	Chicken egg fresh cooked
+12	Q200000	Vegetable oils linoleic acid 30% - 60%
+12	R120000	Vinegar
+2	R111011	Table salt
+
+
+
+365	_054103	Stew (R)
+Zusammensetzung:
+100	H730922	Lentils ripe tinned cooked
+100	K110121	Potatoes peeled fresh cooked
+50	G620121	Carrot fresh cooked
+30	G660121	Celeriac fresh cooked
+50	N110000	Drinking water
+30	W411011	Pork bacon marbled (breakfast bacon)
+5	R111011	Table salt
+
+
+
+200	_054104	Ice, Sorbet (R)
+Zusammensetzung:
+100	S210000	Cream ice cream
+100	S201011	Sorbet
+
+
+
+1375	_054105	Ice cream with cream and fruits (R)
+Zusammensetzung:
+120	E110111	Chicken egg fresh
+100	S110000	Sugar
+350	M111311	Cow's milk liquid milk, min. 45% fat (dry matter)
+125	M173800	Whipping cream 30 % fat
+250	F203902	Peach tinned
+60	S472211	Cherries candied
+100	F514111	Kiwi fresh
+100	F501902	Pineapple tinned
+100	F310111	Grapes fresh
+70	P500000	Liqueurs
+
+
+
+845	_054106	Ice cream with fruits (R)
+Zusammensetzung:
+120	E110111	Chicken egg fresh
+100	S110000	Sugar
+350	M111311	Cow's milk liquid milk, min. 45% fat (dry matter)
+125	M173800	Whipping cream 30 % fat
+150	F090111	Mixed fruit fresh
+
+
+
+810	_054107	Ice cream with cream (R)
+Zusammensetzung:
+300	S210000	Cream ice cream
+300	S220000	Fruit ice cream
+200	M173800	Whipping cream 30 % fat
+10	S110000	Sugar
+
+
+
+4570	_054108	Stew with beef (R)
+Zusammensetzung:
+1000	U102121	Beef medium fat fresh cooked
+2000	K110121	Potatoes peeled fresh cooked
+250	G620121	Carrot fresh cooked
+200	G660121	Celeriac fresh cooked
+100	G480121	Onions fresh cooked
+1000	N110000	Drinking water
+20	R830011	Bouillon cube fatty
+
+
+
+223	_055000	Peas and carrots (R)
+Zusammensetzung:
+100	G760121	Peas green fresh cooked
+100	G620121	Carrot fresh cooked
+20	Q610000	Butter
+3	R111011	Table salt
+
+
+
+3160	_055001	Pea stew with sausage (R)
+Zusammensetzung:
+250	G760121	Peas green fresh cooked
+1500	N110000	Drinking water
+50	G480121	Onions fresh cooked
+200	G620121	Carrot fresh cooked
+100	G660121	Celeriac fresh cooked
+400	K110121	Potatoes peeled fresh cooked
+360	W211000	Wiener
+100	W411011	Pork bacon marbled (breakfast bacon)
+200	G480121	Onions fresh cooked
+
+
+
+79	_055100	Vinegar marinade (R)
+Zusammensetzung:
+30	R120000	Vinegar
+45	Q200000	Vegetable oils linoleic acid 30% - 60%
+4	R111011	Table salt
+
+
+
+300	_064100	Fish tinned (R)
+Zusammensetzung:
+100	T105701	Sardine tinned in oil
+200	T822911	Herring filet in Tomato sauce
+
+
+
+110	_064101	Fish fingers (sticks) breaded deep fried (R)
+Zusammensetzung:
+100	T930111	Fish fingers (sticks) breaded deep-frozen
+10	Q920000	Frying fat
+
+
+
+635	_064102	Fish filet fried (R)
+Zusammensetzung:
+500	T204221	Cod deep-frozen cooked
+100	G480121	Onions fresh cooked
+30	Q920000	Frying fat
+5	R111011	Table salt
+
+
+
+995	_064104	Fish patty (R)
+Zusammensetzung:
+700	T000021	Fishes cooked
+100	G480121	Onions fresh cooked
+45	B501000	Rolls
+10	R111011	Table salt
+120	E110121	Chicken egg fresh cooked
+20	B821000	Breading
+
+
+
+1680	_064105	Fish in herb sauce (R)
+Zusammensetzung:
+1000	T000021	Fishes cooked
+20	Q420000	Margarine vegetable linoleic acid 30-50%
+100	G480121	Onions fresh cooked
+10	R111011	Table salt
+200	P216000	White wine Auslese (from fully ripened selected grapes)
+20	F601600	Lemon juice
+40	Q420000	Margarine vegetable linoleic acid 30-50%
+40	C200011	Flour/meal
+250	M110030	Cow's milk boiled
+
+
+
+1115	_064106	Fish fricassee (R)
+Zusammensetzung:
+600	T000021	Fishes cooked
+20	F601600	Lemon juice
+50	Q200000	Vegetable oils linoleic acid 30% - 60%
+100	G480121	Onions fresh cooked
+40	C200011	Flour/meal
+20	R830011	Bouillon cube fatty
+125	M172700	Sour cream 20 % fat
+10	R111011	Table salt
+150	G560121	Tomatoes fresh cooked
+
+
+
+980	_064107	Fish breaded (R)
+Zusammensetzung:
+800	T000021	Fishes cooked
+30	F601600	Lemon juice
+10	R111011	Table salt
+60	E110121	Chicken egg fresh cooked
+40	B821000	Breading
+40	Q920000	Frying fat
+
+
+
+580	_064400	Frits pudding, pudding (R)
+Zusammensetzung:
+40	R480000	Pudding /Sauce /Creams powder
+500	M110030	Cow's milk boiled
+40	S110000	Sugar
+
+
+
+910	_064401	Meat salad (R)
+Zusammensetzung:
+750	U102121	Beef medium fat fresh cooked
+45	R120000	Vinegar
+45	Q200000	Vegetable oils linoleic acid 30% - 60%
+50	G480111	Onions fresh
+10	R130000	Mustard
+10	R111011	Table salt
+
+
+
+110	_064402	Meat bouillon (R)
+Zusammensetzung:
+100	N110000	Drinking water
+10	R830011	Bouillon cube fatty
+
+
+
+
+265	_064403	Luncheon meat (R)
+Zusammensetzung:
+250	W233000	Luncheon meat
+15	Q920000	Frying fat
+
+
+
+698	_065000	Minced patty (R)
+Zusammensetzung:
+450	U050021	Beef/Pork minced cooked
+90	B501000	Rolls
+120	E110121	Chicken egg fresh cooked
+8	R111011	Table salt
+30	Q920000	Frying fat
+
+
+
+935	_065001	Spring roll (Chinese) (R)
+Zusammensetzung:
+90	E110121	Chicken egg fresh cooked
+125	N110000	Drinking water
+125	C200011	Flour/meal
+50	Q610000	Butter
+100	G480121	Onions fresh cooked
+20	Q200000	Vegetable oils linoleic acid 30% - 60%
+200	H650011	Mung bean sprouts
+200	C359022	Rice parboiled cooked
+19	E112000	Chicken egg yoke
+6	R111011	Table salt
+
+
+
+1150	_073700	Soups thickened (R)
+Zusammensetzung:
+40	Q610000	Butter
+40	C116001	Wheat semolina
+1000	N110000	Drinking water
+20	R810000	Bouillon cubes
+50	G090121	Mixed vegetables fresh cooked
+
+
+
+900	_073701	Vegetables diverse (R)
+Zusammensetzung:
+100	G311121	Cauliflower fresh cooked
+100	G620121	Carrot fresh cooked
+100	G660121	Celeriac fresh cooked
+100	G710021	Beans green cooked
+100	G760121	Peas green fresh cooked
+100	G331121	Kohlrabi fresh cooked
+100	G560121	Tomatoes fresh cooked
+50	G210221	Spinach deep-frozen cooked
+50	G342121	White cabbage fresh cooked
+50	Q610000	Butter
+50	C214111	Wheat flour fine Type 405
+
+
+
+650	_073702	Vegetable broth rice (R)
+Zusammensetzung:
+100	G760121	Peas green fresh cooked
+100	G620121	Carrot fresh cooked
+100	G560121	Tomatoes fresh cooked
+40	Q610000	Butter
+300	C352022	Rice hulled cooked
+10	R111011	Table salt
+
+
+
+607	_073703	Vegetable salad cooked with dressing (R)
+Zusammensetzung:
+100	G620121	Carrot fresh cooked
+100	G710021	Beans green cooked
+100	G311121	Cauliflower fresh cooked
+100	G760121	Peas green fresh cooked
+100	G660121	Celeriac fresh cooked
+100	Q993011	Mayonnaise for salads 50% fat
+7	R111011	Table salt
+
+
+
+2830	_073704	Vegetable soup (R)
+Zusammensetzung:
+30	R810000	Bouillon cubes
+1500	N110000	Drinking water
+800	G090121	Mixed vegetables fresh cooked
+500	K110121	Potatoes peeled fresh cooked
+
+
+
+3330	_073705	Vegetable soup with sausage (R)
+Zusammensetzung:
+1500	N110000	Drinking water
+30	R810000	Bouillon cubes
+800	G090121	Mixed vegetables fresh cooked
+500	K110121	Potatoes peeled fresh cooked
+500	W211000	Wiener
+
+
+
+600	_073706	Mixed vegetables raw (R)
+Zusammensetzung:
+100	G620111	Carrot fresh
+100	G543111	Red pepper fresh
+200	G561111	Tomato red fresh
+100	G520111	Cucumber fresh
+50	G680111	Radish white fresh
+50	G331111	Kohlrabi fresh
+
+
+
+785	_073707	Poultry salads (R)
+Zusammensetzung:
+250	V415121	Chicken fryer, legs fresh cooked
+80	F501902	Pineapple tinned
+150	F110111	Apple fresh
+100	G221111	Celery fresh
+200	M172700	Sour cream 20 % fat
+5	R111011	Table salt
+
+
+
+1695	_073708	Vegetable souffle (R)
+Zusammensetzung:
+400	K110121	Potatoes peeled fresh cooked
+200	G331121	Kohlrabi fresh cooked
+200	G620121	Carrot fresh cooked
+200	G480121	Onions fresh cooked
+200	G760121	Peas green fresh cooked
+200	M172900	Sour cream 40 % fat
+180	E110121	Chicken egg fresh cooked
+15	R111011	Table salt
+50	B821000	Breading
+50	M304600	Emmenthal min. 45% fat (dry matter)
+
+
+
+120	_073709	Vegetable boullion (R)
+Zusammensetzung:
+100	N110000	Drinking water
+10	R810000	Bouillon cubes
+10	G090121	Mixed vegetables fresh cooked
+
+
+
+
+1235	_075000	Semolina mush (R)
+Zusammensetzung:
+125	C116001	Wheat semolina
+1000	M110030	Cow's milk boiled
+100	S110000	Sugar
+10	Q610000	Butter
+
+
+
+785	_075001	Basic sauce white (R)
+Zusammensetzung:
+30	C214111	Wheat flour fine Type 405
+700	N110000	Drinking water
+20	R810000	Bouillon cubes
+35	Q610000	Butter
+
+
+
+1618	_075002	Peasant salad Greek (R)
+Zusammensetzung:
+600	G561111	Tomato red fresh
+150	G520111	Cucumber fresh
+250	G541111	Green pepper fresh
+150	G480111	Onions fresh
+250	M012000	Sheep's cheese
+120	E110121	Chicken egg fresh cooked
+50	H510811	Olives green pickled
+8	R111011	Table salt
+40	Q120000	Olive oil
+
+
+
+865	_075003	Basic sauce with mustard (R)
+Zusammensetzung:
+30	C214111	Wheat flour fine Type 405
+700	N110000	Drinking water
+20	R810000	Bouillon cubes
+35	Q610000	Butter
+80	R130000	Mustard
+
+
+
+
+142	_075300	Cucumber salad (R)
+Zusammensetzung:
+100	G520111	Cucumber fresh
+30	M141311	Yoghurt min. 45% fat (dry matter)
+10	R120000	Vinegar
+2	R111011	Table salt
+
+
+
+585	_079900	Gelatin dessert (R)
+Zusammensetzung:
+10	R468000	Gelatine
+500	N110000	Drinking water
+75	S110000	Sugar
+
+
+
+1250	_083300	Minced loaf (R)
+Zusammensetzung:
+750	U050021	Beef/Pork minced cooked
+135	B311000	White wheaten bread
+150	E110121	Chicken egg fresh cooked
+150	G480121	Onions fresh cooked
+50	Q920000	Frying fat
+15	R111011	Table salt
+
+
+
+150	_083301	Hamburger (R)
+Zusammensetzung:
+100	U010021	Beef minced cooked
+45	B501000	Rolls
+5	G105111	Garden lettuce fresh
+
+
+
+1550	_089900	Chicken fricassee (R)
+Zusammensetzung:
+1000	V434011	Chicken stewing, meat with skin
+100	G480121	Onions fresh cooked
+100	G660121	Celeriac fresh cooked
+10	Q420000	Margarine vegetable linoleic acid 30-50%
+20	C200011	Flour/meal
+250	M110030	Cow's milk boiled
+20	F601600	Lemon juice
+40	M173800	Whipping cream 30 % fat
+10	R111011	Table salt
+
+
+
+2925	_095000	Irish Stew (R)
+Zusammensetzung:
+500	U772121	Mutton roast medium fat fresh cooked
+15	Q200000	Vegetable oils linoleic acid 30% - 60%
+250	G480121	Onions fresh cooked
+750	N110000	Drinking water
+1000	G342121	White cabbage fresh cooked
+400	K110121	Potatoes peeled fresh cooked
+10	R111011	Table salt
+
+
+
+2150	_113300	Potato mash (R)
+Zusammensetzung:
+1500	K110121	Potatoes peeled fresh cooked
+600	M110030	Cow's milk boiled
+25	Q610000	Butter
+25	Q420000	Margarine vegetable linoleic acid 30-50%
+
+
+
+300	_113301	Potato dumplings (R)
+Zusammensetzung:
+100	K240511	Potato dumpling cooked dehydrated
+200	N110000	Drinking water
+
+
+
+1550	_113302	Potato croquettes (R)
+Zusammensetzung:
+1000	K110121	Potatoes peeled fresh cooked
+25	Q610000	Butter
+60	E112000	Chicken egg yoke
+200	B821000	Breading
+100	C214111	Wheat flour fine Type 405
+150	Q960011	Deep-frying fat
+15	R111011	Table salt
+
+
+
+153	_113303	Potato pancakes (R)
+Zusammensetzung:
+100	K110121	Potatoes peeled fresh cooked
+30	E110121	Chicken egg fresh cooked
+10	C214111	Wheat flour fine Type 405
+10	Q920000	Frying fat
+3	R111011	Table salt
+
+
+
+300	_113304	Potato salad (R)
+Zusammensetzung:
+250	K110121	Potatoes peeled fresh cooked
+20	Q200000	Vegetable oils linoleic acid 30% - 60%
+5	R130000	Mustard
+20	R120000	Vinegar
+5	R111011	Table salt
+
+
+
+2630	_113305	Potato stew with meat (R)
+Zusammensetzung:
+375	U000021	Meat cooked
+45	Q420000	Margarine vegetable linoleic acid 30-50%
+100	G480121	Onions fresh cooked
+250	G620121	Carrot fresh cooked
+600	K110121	Potatoes peeled fresh cooked
+250	G470121	Leek fresh cooked
+10	R111011	Table salt
+1000	N110000	Drinking water
+
+
+
+1330	_113306	Potato gratin (R)
+Zusammensetzung:
+1000	K110121	Potatoes peeled fresh cooked
+100	M400000	Cheese (max.0.2g CaCl2/l milk added)
+200	M173800	Whipping cream 30 % fat
+20	Q610000	Butter
+10	R111011	Table salt
+
+
+
+200	_113307	Potato soup (R)
+Zusammensetzung:
+100	K110121	Potatoes peeled fresh cooked
+50	N110000	Drinking water
+20	M173800	Whipping cream 30 % fat
+10	R830011	Bouillon cube fatty
+20	G620121	Carrot fresh cooked
+
+
+
+
+140	_113700	Kebab, Gyros (R)
+Zusammensetzung:
+40	U102121	Beef medium fat fresh cooked
+40	U722121	Mutton chop medium fat fresh cooked
+60	B311000	White wheaten bread
+
+
+
+108	_114400	Clear soup with noodles (R)
+Zusammensetzung:
+3	R810000	Bouillon cubes
+100	N110000	Drinking water
+5	E430022	Egg noodles cooked
+
+
+
+1625	_114700	Cabbage roll (R)
+Zusammensetzung:
+500	G342121	White cabbage fresh cooked
+45	B501000	Rolls
+150	W411011	Pork bacon marbled (breakfast bacon)
+300	U050021	Beef/Pork minced cooked
+60	E110121	Chicken egg fresh cooked
+30	G250111	Parsley leaf fresh
+100	G480121	Onions fresh cooked
+10	R111011	Table salt
+20	Q420000	Margarine vegetable linoleic acid 30-50%
+300	N110000	Drinking water
+10	R830011	Bouillon cube fatty
+100	M172700	Sour cream 20 % fat
+
+
+
+200	_114701	Compote mixed (R)
+Zusammensetzung:
+100	F090902	Mixed fruit tinned
+100	F090111	Mixed fruit fresh
+
+
+
+
+117	_115000	Coleslaw, Cabbage salad (R)
+Zusammensetzung:
+100	G342111	White cabbage fresh
+5	R120000	Vinegar
+10	Q200000	Vegetable oils linoleic acid 30% - 60%
+2	R111011	Table salt
+
+
+
+160	_115001	Doughnuts (R)
+Zusammensetzung:
+100	C200011	Flour/meal
+20	E110121	Chicken egg fresh cooked
+30	Q420000	Margarine vegetable linoleic acid 30-50%
+10	Q920000	Frying fat
+
+
+
+
+170	_119900	Cheese fondue (R)
+Zusammensetzung:
+100	M302611	Alpine cheese min. 45% fat (dry matter)
+70	B311000	White wheaten bread
+
+
+
+1000	_119901	Cheese plate (R)
+Zusammensetzung:
+200	M300000	Hard cheese
+200	M400000	Cheese (max.0.2g CaCl2/l milk added)
+200	M500000	Cheese (max.0.2g CaCl2/l milk added) semihard
+100	M600000	Soft cheese
+100	M601700	Brie min. 50% fat (dry matter)
+100	M513711	Blue cheese min. 50% fat (dry matter)
+50	M730100	Curdled-milk cheese with at most 10% fat (dry matter)
+50	M770000	Processed cheese
+
+
+
+313	_119902	Cheese salad (R)
+Zusammensetzung:
+100	M400000	Cheese (max.0.2g CaCl2/l milk added)
+100	M300000	Hard cheese
+20	Q200000	Vegetable oils linoleic acid 30% - 60%
+10	R120000	Vinegar
+3	R111011	Table salt
+30	G480111	Onions fresh
+50	G890711	Cucumber in aromatic vinegar pickled
+
+
+
+1055	_119903	Cheese spätzle (R)
+Zusammensetzung:
+375	C200011	Flour/meal
+180	E110121	Chicken egg fresh cooked
+125	N110000	Drinking water
+125	M110030	Cow's milk boiled
+10	R111011	Table salt
+180	M400000	Cheese (max.0.2g CaCl2/l milk added)
+60	Q610000	Butter
+
+
+
+1425	_119904	Meat balls with sauce (R)
+Zusammensetzung:
+375	U050021	Beef/Pork minced cooked
+70	B501000	Rolls
+60	E110121	Chicken egg fresh cooked
+60	T820802	Herring vinegar cured, called as "Bismarck herring"
+40	Q420000	Margarine vegetable linoleic acid 30-50%
+60	C200011	Flour/meal
+750	N110000	Drinking water
+10	R111011	Table salt
+
+
+
+2062	_123300	Lasagne with vegetables (R)
+Zusammensetzung:
+250	E401011	Noodles (general) vermicelli
+100	G480121	Onions fresh cooked
+300	G470121	Leek fresh cooked
+250	G620121	Carrot fresh cooked
+200	G660121	Celeriac fresh cooked
+60	Q610000	Butter
+200	G570902	Sweet corn tinned
+300	M172700	Sour cream 20 % fat
+180	E110121	Chicken egg fresh cooked
+12	R111011	Table salt
+200	M402000	Gouda
+10	G250111	Parsley leaf fresh
+
+
+
+1836	_123301	Lasagne with minced meat (R)
+Zusammensetzung:
+250	E401011	Noodles (general) vermicelli
+50	Q610000	Butter
+50	C200011	Flour/meal
+500	M110030	Cow's milk boiled
+200	M402000	Gouda
+6	R111011	Table salt
+100	G480121	Onions fresh cooked
+15	Q200000	Vegetable oils linoleic acid 30% - 60%
+500	U050021	Beef/Pork minced cooked
+20	R160000	Tomato paste
+125	P210011	White wine dry
+20	G250111	Parsley leaf fresh
+
+
+
+1655	_123302	Leeks with sauce (R)
+Zusammensetzung:
+55	Q420000	Margarine vegetable linoleic acid 30-50%
+50	G480121	Onions fresh cooked
+1000	G470121	Leek fresh cooked
+40	C200011	Flour/meal
+500	M110030	Cow's milk boiled
+10	R111011	Table salt
+
+
+
+1072	_123303	Lamb chop (R)
+Zusammensetzung:
+1000	U722121	Mutton chop medium fat fresh cooked
+50	Q920000	Frying fat
+20	G490111	Garlic fresh
+2	R111011	Table salt
+
+
+
+1063	_123700	Liver spätzle (R)
+Zusammensetzung:
+375	C200011	Flour/meal
+180	E110121	Chicken egg fresh cooked
+125	N110000	Drinking water
+125	M110030	Cow's milk boiled
+8	R111011	Table salt
+250	V533021	Pork liver cooked
+
+
+
+481	_123701	Liver dumpling (R)
+Zusammensetzung:
+250	V531021	Beef liver cooked
+20	Q420000	Margarine vegetable linoleic acid 30-50%
+50	G480121	Onions fresh cooked
+90	B501000	Rolls
+60	E110121	Chicken egg fresh cooked
+6	R111011	Table salt
+5	G250111	Parsley leaf fresh
+
+
+
+520	_124100	Lentils (R)
+Zusammensetzung:
+350	H730922	Lentils ripe tinned cooked
+15	Q420000	Margarine vegetable linoleic acid 30-50%
+50	W411011	Pork bacon marbled (breakfast bacon)
+50	G480121	Onions fresh cooked
+20	C200011	Flour/meal
+20	R160000	Tomato paste
+10	R120000	Vinegar
+5	R111011	Table salt
+
+
+
+1820	_124101	Lentils with sausage (R)
+Zusammensetzung:
+250	H730922	Lentils ripe tinned cooked
+300	G480121	Onions fresh cooked
+200	G620121	Carrot fresh cooked
+200	G470121	Leek fresh cooked
+100	G660121	Celeriac fresh cooked
+400	K110121	Potatoes peeled fresh cooked
+10	R111011	Table salt
+360	W211000	Wiener
+
+
+
+1185	_133300	Mayonnaise (R)
+Zusammensetzung:
+1000	Q200000	Vegetable oils linoleic acid 30% - 60%
+150	E112000	Chicken egg yoke
+15	F601600	Lemon juice
+20	R111011	Table salt
+
+
+
+810	_133302	Macaroni with tomato sauce (R)
+Zusammensetzung:
+450	E430022	Egg noodles cooked
+40	Q920000	Frying fat
+40	C200011	Flour/meal
+100	N110000	Drinking water
+100	M110030	Cow's milk boiled
+30	M173800	Whipping cream 30 % fat
+50	R160000	Tomato paste
+
+
+
+695	_133303	Maultaschen (R)
+Zusammensetzung:
+250	C200011	Flour/meal
+120	E110121	Chicken egg fresh cooked
+50	N110000	Drinking water
+175	U050021	Beef/Pork minced cooked
+50	Q610000	Butter
+50	G480121	Onions fresh cooked
+
+
+
+2683	_133304	Maultaschen in soup (R)
+Zusammensetzung:
+400	C200011	Flour/meal
+240	E110121	Chicken egg fresh cooked
+5	R111011	Table salt
+40	N110000	Drinking water
+100	G480121	Onions fresh cooked
+100	W411011	Pork bacon marbled (breakfast bacon)
+500	U050021	Beef/Pork minced cooked
+180	E110121	Chicken egg fresh cooked
+20	B821000	Breading
+30	G250111	Parsley leaf fresh
+38	E113000	Chicken egg white
+1000	N110000	Drinking water
+20	R830011	Bouillon cube fatty
+10	G081111	Chives fresh
+
+
+
+1370	_134100	Milk rice (R)
+Zusammensetzung:
+250	C352001	Rice hulled
+1000	M110030	Cow's milk boiled
+20	Q610000	Butter
+20	Q420000	Margarine vegetable linoleic acid 30-50%
+80	S110000	Sugar
+
+
+
+2720	_134101	Minestrone (R)
+Zusammensetzung:
+50	Q200000	Vegetable oils linoleic acid 30% - 60%
+100	G480121	Onions fresh cooked
+100	G620121	Carrot fresh cooked
+50	G660121	Celeriac fresh cooked
+200	G343121	Savoy cabbage fresh cooked
+100	G311121	Cauliflower fresh cooked
+100	G331121	Kohlrabi fresh cooked
+100	G760121	Peas green fresh cooked
+100	G470121	Leek fresh cooked
+100	G710021	Beans green cooked
+100	G560121	Tomatoes fresh cooked
+1500	N110000	Drinking water
+100	C359022	Rice parboiled cooked
+20	R111011	Table salt
+
+
+
+122	_134700	Carrot salad with oil (R)
+Zusammensetzung:
+100	G620111	Carrot fresh
+8	R120000	Vinegar
+12	Q200000	Vegetable oils linoleic acid 30% - 60%
+2	R111011	Table salt
+
+
+
+115	_134701	Mocha cream (R)
+Zusammensetzung:
+100	M110030	Cow's milk boiled
+5	R470000	Starch
+10	S560011	Bittersweet chocolate
+
+
+
+
+480	_139900	Muesli with milk/sugar/fruit (R)
+Zusammensetzung:
+50	C520011	Grain flakes
+250	M111311	Cow's milk liquid milk, min. 45% fat (dry matter)
+30	S110000	Sugar
+150	F090111	Mixed fruit fresh
+
+
+
+123	_139901	Carrot salad cooked with oil (R)
+Zusammensetzung:
+100	G620121	Carrot fresh cooked
+8	Q200000	Vegetable oils linoleic acid 30% - 60%
+12	R120000	Vinegar
+3	R111011	Table salt
+
+
+
+
+455	_143300	Nasi Goreng (R)
+Zusammensetzung:
+100	C359022	Rice parboiled cooked
+150	V434011	Chicken stewing, meat with skin
+100	H650011	Mung bean sprouts
+100	G090121	Mixed vegetables fresh cooked
+5	R111011	Table salt
+
+
+
+435	_145300	Noodle dish with meat (R)
+Zusammensetzung:
+300	E430022	Egg noodles cooked
+100	U000021	Meat cooked
+10	Q610000	Butter
+20	Q420000	Margarine vegetable linoleic acid 30-50%
+5	R111011	Table salt
+
+
+
+217	_145301	Noodle dish with vegetables (R)
+Zusammensetzung:
+100	E430022	Egg noodles cooked
+100	G090121	Mixed vegetables fresh cooked
+7	Q420000	Margarine vegetable linoleic acid 30-50%
+7	Q610000	Butter
+3	R111011	Table salt
+
+
+
+100	_145302	Noodles, spätzle (R)
+Zusammensetzung:
+100	E430022	Egg noodles cooked
+
+
+
+628	_145303	Noodle dish with vegetables (R)
+Zusammensetzung:
+50	G480111	Onions fresh
+100	G540121	Sweet pepper fresh cooked
+100	G620121	Carrot fresh cooked
+100	G470121	Leek fresh cooked
+10	Q610000	Butter
+200	E430022	Egg noodles cooked
+60	M172700	Sour cream 20 % fat
+8	R111011	Table salt
+
+
+
+594	_145304	Noodle salad with mayonaise (R)
+Zusammensetzung:
+250	E430022	Egg noodles cooked
+100	W234000	Meat sausage/Stadtwurst simple
+50	M402000	Gouda
+50	G890711	Cucumber in aromatic vinegar pickled
+50	G543911	Red pepper tinned
+8	E112000	Chicken egg yoke
+40	Q200000	Vegetable oils linoleic acid 30% - 60%
+30	F601600	Lemon juice
+10	R130000	Mustard
+6	R111011	Table salt
+
+
+
+125	_145305	Noodle soup (R)
+Zusammensetzung:
+20	E430022	Egg noodles cooked
+100	N110000	Drinking water
+5	R830011	Bouillon cube fatty
+
+
+
+100	_153400	Fruit, compot (R)
+Zusammensetzung:
+100	F090902	Mixed fruit tinned
+
+
+
+1870	_153401	Fruit mixed (R)
+Zusammensetzung:
+700	F110111	Apple fresh
+100	F130111	Pear fresh
+50	F220111	Plums fresh
+20	F211111	Sweet cherry fresh
+500	F603111	Orange fresh
+50	F301111	Strawberry fresh
+100	F310111	Grapes fresh
+300	F503111	Banana fresh
+50	F514111	Kiwi fresh
+
+
+
+115	_153402	Fruit salad (R)
+Zusammensetzung:
+100	F090111	Mixed fruit fresh
+10	S110000	Sugar
+5	H100111	Nuts fresh
+
+
+
+133	_154500	Omelet (R)
+Zusammensetzung:
+100	E110121	Chicken egg fresh cooked
+20	M110030	Cow's milk boiled
+10	Q610000	Butter
+3	R111011	Table salt
+
+
+
+1190	_163300	Paela (R)
+Zusammensetzung:
+100	G480121	Onions fresh cooked
+200	G540121	Sweet pepper fresh cooked
+50	G570902	Sweet corn tinned
+50	G760121	Peas green fresh cooked
+300	C359022	Rice parboiled cooked
+40	P210011	White wine dry
+10	R830011	Bouillon cube fatty
+10	Q610000	Butter
+160	G560121	Tomatoes fresh cooked
+50	T792121	Edible mussel fresh cooked
+50	T751021	Shrimp small cooked
+50	T020221	Cuttle-fish deep-frozen cooked
+50	W424011	Pork ham boiled not smoked
+50	M501000	Bel Paese (German)
+20	G250111	Parsley leaf fresh
+
+
+
+1113	_163301	Sweet pepper with minced meat (R)
+Zusammensetzung:
+375	U050021	Beef/Pork minced cooked
+70	B501000	Rolls
+60	E110121	Chicken egg fresh cooked
+600	G540121	Sweet pepper fresh cooked
+8	R111011	Table salt
+
+
+
+100	_163700	Boiled potatoes with peeling (R)
+Zusammensetzung:
+100	K110121	Potatoes peeled fresh cooked
+
+
+
+1980	_163800	Pancake sweet (R)
+Zusammensetzung:
+250	C214111	Wheat flour fine Type 405
+750	M110030	Cow's milk boiled
+600	E110121	Chicken egg fresh cooked
+80	Q920000	Frying fat
+300	S135000	Marmalade
+
+
+
+1290	_164100	Pizza (R)
+Zusammensetzung:
+500	C214111	Wheat flour fine Type 405
+30	R422000	Yeast
+150	N110000	Drinking water
+70	Q200000	Vegetable oils linoleic acid 30% - 60%
+10	R111011	Table salt
+300	G560311	Tomato concentrate
+150	W140000	Salami
+80	M302611	Alpine cheese min. 45% fat (dry matter)
+
+
+
+180	_164700	Chips (French-fried potatoes) (R)
+Zusammensetzung:
+80	K280111	Potato crisps
+100	K110121	Potatoes peeled fresh cooked
+
+
+
+190	_165300	Turkey schnitzel (R)
+Zusammensetzung:
+180	V485121	Turkey, legs fresh cooked
+10	Q920000	Frying fat
+
+
+
+330	_175300	Curds dishes, joghurt (R)
+Zusammensetzung:
+100	M713300	Curds min. 20% fat (dry matter)
+100	M141311	Yoghurt min. 45% fat (dry matter)
+100	F090902	Mixed fruit tinned
+30	S110000	Sugar
+
+
+
+770	_175301	Curds dishes with fruit (R)
+Zusammensetzung:
+250	M713300	Curds min. 20% fat (dry matter)
+20	R468000	Gelatine
+100	S110000	Sugar
+150	M173800	Whipping cream 30 % fat
+250	F090111	Mixed fruit fresh
+
+
+
+1610	_175302	Curds soufflé with apples (R)
+Zusammensetzung:
+750	M713300	Curds min. 20% fat (dry matter)
+20	F601600	Lemon juice
+80	Q610000	Butter
+80	S110000	Sugar
+180	E110121	Chicken egg fresh cooked
+500	F110121	Apple fresh cooked
+
+
+
+2155	_183300	Ravioli with tomato sauce (R)
+Zusammensetzung:
+500	C200011	Flour/meal
+120	E110121	Chicken egg fresh cooked
+45	Q200000	Vegetable oils linoleic acid 30% - 60%
+100	N110000	Drinking water
+250	U000021	Meat cooked
+350	G210221	Spinach deep-frozen cooked
+100	G480121	Onions fresh cooked
+40	M400000	Cheese (max.0.2g CaCl2/l milk added)
+60	E110121	Chicken egg fresh cooked
+40	Q920000	Frying fat
+40	C200011	Flour/meal
+200	M110030	Cow's milk boiled
+200	N110000	Drinking water
+100	R160000	Tomato paste
+10	R111011	Table salt
+
+
+
+1731	_183301	Ratatouille (R)
+Zusammensetzung:
+300	G510121	Aubergine fresh cooked
+300	G582121	Courgette fresh cooked
+50	F601600	Lemon juice
+500	G560121	Tomatoes fresh cooked
+150	G480121	Onions fresh cooked
+40	Q120000	Olive oil
+300	G540121	Sweet pepper fresh cooked
+60	N110000	Drinking water
+20	G088011	Mixed herbs
+6	R111011	Table salt
+5	G490111	Garlic fresh
+
+
+
+303	_183700	Rice salad (R)
+Zusammensetzung:
+150	C352022	Rice hulled cooked
+20	G760121	Peas green fresh cooked
+20	G543911	Red pepper tinned
+20	G890711	Cucumber in aromatic vinegar pickled
+50	W424011	Pork ham boiled not smoked
+20	Q200000	Vegetable oils linoleic acid 30% - 60%
+20	R120000	Vinegar
+3	R111011	Table salt
+
+
+
+1950	_184100	Beef roll (R)
+Zusammensetzung:
+1000	U102121	Beef medium fat fresh cooked
+100	G480111	Onions fresh
+40	Q200000	Vegetable oils linoleic acid 30% - 60%
+100	W411011	Pork bacon marbled (breakfast bacon)
+20	R160000	Tomato paste
+375	N110000	Drinking water
+160	G890711	Cucumber in aromatic vinegar pickled
+125	M173800	Whipping cream 30 % fat
+20	R470000	Starch
+5	R111011	Table salt
+5	G250111	Parsley leaf fresh
+
+
+
+2273	_184101	Beef goulash (R)
+Zusammensetzung:
+600	U102121	Beef medium fat fresh cooked
+30	Q200000	Vegetable oils linoleic acid 30% - 60%
+400	G540121	Sweet pepper fresh cooked
+300	G480121	Onions fresh cooked
+250	N110000	Drinking water
+60	R160000	Tomato paste
+500	P253011	Red wine medium quality
+125	M172700	Sour cream 20 % fat
+8	R111011	Table salt
+
+
+
+758	_184700	Raw vegetable salad (R)
+Zusammensetzung:
+100	G620111	Carrot fresh
+100	G660111	Celeriac fresh
+100	G680111	Radish white fresh
+100	G520111	Cucumber fresh
+100	G561111	Tomato red fresh
+100	G543111	Red pepper fresh
+150	M141311	Yoghurt min. 45% fat (dry matter)
+8	R111011	Table salt
+
+
+
+678	_184701	Raw vegetable salad with oil (R)
+Zusammensetzung:
+100	G620111	Carrot fresh
+100	G660111	Celeriac fresh
+100	G520111	Cucumber fresh
+100	G561111	Tomato red fresh
+100	G543111	Red pepper fresh
+100	G680111	Radish white fresh
+50	Q200000	Vegetable oils linoleic acid 30% - 60%
+20	R120000	Vinegar
+8	R111011	Table salt
+
+
+
+2000	_184702	Red-berry sauce (R)
+Zusammensetzung:
+250	F301111	Strawberry fresh
+250	F302111	Raspberry fresh
+250	F323700	Currant  black drink
+250	F321700	Currant  red drink
+250	P253011	Red wine medium quality
+250	F302700	Raspberry drink
+100	R470000	Starch
+75	N110000	Drinking water
+250	F212111	Sour cherry fresh
+75	S110000	Sugar
+
+
+
+1095	_185300	Rump steak (R)
+Zusammensetzung:
+1000	U102121	Beef medium fat fresh cooked
+45	Q200000	Vegetable oils linoleic acid 30% - 60%
+50	Q610000	Butter
+
+
+
+142	_189900	Scramble eggs with bacon/ham (R)
+Zusammensetzung:
+100	E110121	Chicken egg fresh cooked
+30	W421000	Pork ham raw smoked
+10	Q920000	Frying fat
+2	R111011	Table salt
+
+
+
+112	_189901	Scramble eggs (R)
+Zusammensetzung:
+100	E110121	Chicken egg fresh cooked
+10	Q920000	Frying fat
+2	R111011	Table salt
+
+
+
+1560	_189902	Fried grated potatoes (R)
+Zusammensetzung:
+1500	K110121	Potatoes peeled fresh cooked
+50	Q920000	Frying fat
+10	R111011	Table salt
+
+
+
+486	_193300	Salads (R)
+Zusammensetzung:
+200	G105111	Garden lettuce fresh
+50	G620111	Carrot fresh
+50	G680111	Radish white fresh
+50	G710021	Beans green cooked
+50	G660121	Celeriac fresh cooked
+30	Q200000	Vegetable oils linoleic acid 30% - 60%
+50	Q993011	Mayonnaise for salads 50% fat
+6	R111011	Table salt
+
+
+
+102	_193301	Boiled potatoes (R)
+Zusammensetzung:
+100	K110121	Potatoes peeled fresh cooked
+2	R111011	Table salt
+
+
+
+650	_193302	Ice cream with fruits (R)
+Zusammensetzung:
+300	F090111	Mixed fruit fresh
+130	S110000	Sugar
+20	F601600	Lemon juice
+150	M173800	Whipping cream 30 % fat
+50	M111311	Cow's milk liquid milk, min. 45% fat (dry matter)
+
+
+
+1250	_193500	Chocolate sauce (R)
+Zusammensetzung:
+1000	M110030	Cow's milk boiled
+80	S500000	Chocolate
+30	R470000	Starch
+50	S110000	Sugar
+90	E110121	Chicken egg fresh cooked
+
+
+
+1960	_193501	Shashlik/skewer dish (R)
+Zusammensetzung:
+500	U102121	Beef medium fat fresh cooked
+100	G480121	Onions fresh cooked
+300	G540121	Sweet pepper fresh cooked
+300	G560121	Tomatoes fresh cooked
+30	F601600	Lemon juice
+60	Q200000	Vegetable oils linoleic acid 30% - 60%
+100	G480121	Onions fresh cooked
+30	Q200000	Vegetable oils linoleic acid 30% - 60%
+40	R141100	Tomato ketchup
+500	N110000	Drinking water
+
+
+
+1170	_193502	Pork chop (R)
+Zusammensetzung:
+1000	U522121	Pork chop medium fat fresh cooked
+60	E110121	Chicken egg fresh cooked
+60	B821000	Breading
+45	Q920000	Frying fat
+5	R111011	Table salt
+
+
+
+770	_193503	Pork chop breaded (R)
+Zusammensetzung:
+600	U540011	Pork schnitzel
+60	E110121	Chicken egg fresh cooked
+60	B821000	Breading
+45	Q920000	Frying fat
+5	R111011	Table salt
+
+
+
+665	_193504	Pork chop unbreaded (R)
+Zusammensetzung:
+600	U540011	Pork schnitzel
+30	C200011	Flour/meal
+30	Q920000	Frying fat
+5	R111011	Table salt
+
+
+
+4325	_193505	Butcher's platter (R)
+Zusammensetzung:
+500	W610011	Salt-cured meat ribs
+100	G480121	Onions fresh cooked
+75	F110111	Apple fresh
+25	Q683011	Butter fat
+900	G345902	Sauerkraut tinned
+125	P216000	White wine Auslese (from fully ripened selected grapes)
+800	W343411	Homemade blood sausage
+800	W327000	Liver sausage simple
+1000	K110121	Potatoes peeled fresh cooked
+
+
+
+312	_193506	Schupfnudeln (R)
+Zusammensetzung:
+100	C200011	Flour/meal
+100	N110000	Drinking water
+100	K110121	Potatoes peeled fresh cooked
+7	Q420000	Margarine vegetable linoleic acid 30-50%
+5	R111011	Table salt
+
+
+
+881	_193700	Bread-crumb dumpling (R)
+Zusammensetzung:
+225	B501000	Rolls
+250	M110030	Cow's milk boiled
+50	W411011	Pork bacon marbled (breakfast bacon)
+100	G480121	Onions fresh cooked
+240	E110121	Chicken egg fresh cooked
+10	G250111	Parsley leaf fresh
+6	R111011	Table salt
+
+
+
+2246	_193702	Serbian rice with meat (R)
+Zusammensetzung:
+100	G480121	Onions fresh cooked
+60	Q200000	Vegetable oils linoleic acid 30% - 60%
+400	U302121	Veal medium fat fresh cooked
+300	G540121	Sweet pepper fresh cooked
+600	G560121	Tomatoes fresh cooked
+150	C359011	Rice parboiled
+600	N110000	Drinking water
+30	M400000	Cheese (max.0.2g CaCl2/l milk added)
+6	R111011	Table salt
+
+
+
+690	_194700	Sauce hollandaise (R)
+Zusammensetzung:
+30	C214111	Wheat flour fine Type 405
+300	N110000	Drinking water
+50	R830011	Bouillon cube fatty
+300	Q610000	Butter
+10	R111011	Table salt
+
+
+
+67	_194800	Fried egg (R)
+Zusammensetzung:
+55	E110121	Chicken egg fresh cooked
+10	Q920000	Frying fat
+2	R111011	Table salt
+
+
+
+637	_194801	Spaghetti Bolognese (R)
+Zusammensetzung:
+250	E430022	Egg noodles cooked
+250	U050021	Beef/Pork minced cooked
+40	Q420000	Margarine vegetable linoleic acid 30-50%
+40	C200011	Flour/meal
+40	R160000	Tomato paste
+10	G480121	Onions fresh cooked
+7	R111011	Table salt
+
+
+
+1705	_194802	Asparagus cream soup (R)
+Zusammensetzung:
+45	Q610000	Butter
+50	C200011	Flour/meal
+1500	N110000	Drinking water
+100	G450121	Asparagus fresh cooked
+10	R111011	Table salt
+
+
+
+130	_195301	Soup with noodles thickened (R)
+Zusammensetzung:
+15	E430022	Egg noodles cooked
+100	N110000	Drinking water
+5	R830011	Bouillon cube fatty
+10	C200011	Flour/meal
+
+
+
+1210	_204700	Tomato sauce (R)
+Zusammensetzung:
+1000	G560922	Tomatoes tinned cooked
+100	G560311	Tomato concentrate
+50	Q200000	Vegetable oils linoleic acid 30% - 60%
+50	C214111	Wheat flour fine Type 405
+10	R111011	Table salt
+
+
+
+120	_204701	Toast with cheese and ham (R)
+Zusammensetzung:
+30	B304000	White bread for toasting
+10	Q610000	Butter
+40	W424011	Pork ham boiled not smoked
+40	M400000	Cheese (max.0.2g CaCl2/l milk added)
+
+
+
+122	_204702	Tomato salad (R)
+Zusammensetzung:
+100	G561111	Tomato red fresh
+8	R120000	Vinegar
+12	Q200000	Vegetable oils linoleic acid 30% - 60%
+2	R111011	Table salt
+
+
+
+135	_204703	Tomato cream soup (R)
+Zusammensetzung:
+100	N110000	Drinking water
+20	R160000	Tomato paste
+10	C200011	Flour/meal
+5	Q420000	Margarine vegetable linoleic acid 30-50%
+
+
+
+
+160	_204704	Cheese toast (R)
+Zusammensetzung:
+30	B304000	White bread for toasting
+40	W424011	Pork ham boiled not smoked
+40	M400000	Cheese (max.0.2g CaCl2/l milk added)
+50	F501902	Pineapple tinned
+
+
+
+
+1170	_223300	Vanilla sauce (R)
+Zusammensetzung:
+1000	M110030	Cow's milk boiled
+30	R470000	Starch
+50	S110000	Sugar
+90	E110121	Chicken egg fresh cooked
+
+
+
+695	_223301	Vanilla ice (R)
+Zusammensetzung:
+120	E110111	Chicken egg fresh
+100	S110000	Sugar
+350	M111311	Cow's milk liquid milk, min. 45% fat (dry matter)
+125	M173800	Whipping cream 30 % fat
+
+
+
+166	_233700	Wine cream (R)
+Zusammensetzung:
+76	E112000	Chicken egg yoke
+40	S110000	Sugar
+50	P210011	White wine dry
+
+
+
+520	_233701	Wine froth sauce (R)
+Zusammensetzung:
+120	E110111	Chicken egg fresh
+100	S110000	Sugar
+250	P220000	White wine semidry
+40	F601600	Lemon juice
+10	R470000	Starch
+
+
+
+149	_234100	Wiener schnitzel (R)
+Zusammensetzung:
+120	U540011	Pork schnitzel
+10	Q920000	Frying fat
+10	B821000	Breading
+5	E110111	Chicken egg fresh
+2	C200011	Flour/meal
+2	R111011	Table salt
+
+
+
+670	_235300	Sausage mixed (R)
+Zusammensetzung:
+100	W424011	Pork ham boiled not smoked
+50	W256100	Luncheon meat slabs
+100	W234000	Meat sausage/Stadtwurst simple
+100	W255411	"Bierwurst" (coarse heat-treated sausage in bladder and smo
+30	W343411	Homemade blood sausage
+80	W327000	Liver sausage simple
+80	W110000	Raw beef and pork sausage spreadable
+80	W140000	Salami
+50	W288111	Poultry mortadella
+
+
+
+503	_235301	Sausage/Cheese salad (R)
+Zusammensetzung:
+250	W234000	Meat sausage/Stadtwurst simple
+125	M402000	Gouda
+50	G480111	Onions fresh
+30	R120000	Vinegar
+40	Q200000	Vegetable oils linoleic acid 30% - 60%
+5	R111011	Table salt
+3	R130000	Mustard
+
+
+
+
+
+220	_263300	Zaziki (R)
+Zusammensetzung:
+20	G480111	Onions fresh
+50	G520111	Cucumber fresh
+100	M141311	Yoghurt min. 45% fat (dry matter)
+50	M713300	Curds min. 20% fat (dry matter)
+
+
+
+2245	_265500	Dumplings filled with plums (R)
+Zusammensetzung:
+1000	F223111	Plum fresh
+1000	K110121	Potatoes peeled fresh cooked
+120	E110121	Chicken egg fresh cooked
+120	C200011	Flour/meal
+5	R111011	Table salt
+
+
+
+
+
+
+
+
+

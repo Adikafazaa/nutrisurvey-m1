@@ -24,3 +24,9 @@
 *.jpeg binary
 *.docx binary
 *.rtf binary
+
+# Bundled NutriSurvey database files (preserve exact bytes across Windows/macOS)
+src-tauri/resources/data/*.dat binary
+src-tauri/resources/data/*.DAT binary
+src-tauri/resources/data/*.rcd binary
+src-tauri/resources/data/*.fta binary

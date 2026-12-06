@@ -1786,33 +1786,115 @@ fn push_dataset_subcandidates(out: &mut Vec<PathBuf>, base: PathBuf, subdirs: &[
     }
 }
 
+fn ensure_owner_writable(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            let mut perms = meta.permissions();
+            let mode = perms.mode();
+            if (mode & 0o200) == 0 {
+                perms.set_mode(mode | 0o200);
+                let _ = fs::set_permissions(path, perms);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        #[allow(clippy::permissions_set_readonly_false)]
+        if let Ok(meta) = fs::metadata(path) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(path, perms);
+            }
+        }
+    }
+}
+
+fn seed_dataset_dir_if_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<bool, String> {
+    if !has_dataset_files(src) {
+        return Ok(false);
+    }
+    if has_dataset_files(dst) {
+        return Ok(true);
+    }
+    fs::create_dir_all(dst)
+        .map_err(|e| format!("Failed creating dataset directory {}: {e}", dst.display()))?;
+    let entries = fs::read_dir(src)
+        .map_err(|e| format!("Failed reading bundled dataset {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry
+            .map_err(|e| format!("Failed iterating bundled dataset {}: {e}", src.display()))?;
+        let file_name = entry.file_name();
+        if file_name.to_str().is_some_and(|n| n.starts_with('.')) {
+            continue;
+        }
+        let src_path = entry.path();
+        if !src_path.is_file() {
+            continue;
+        }
+        let target_file = dst.join(&file_name);
+        if !target_file.exists() {
+            fs::copy(&src_path, &target_file).map_err(|e| {
+                format!(
+                    "Failed copying dataset file {} -> {}: {e}",
+                    src_path.display(),
+                    target_file.display()
+                )
+            })?;
+            ensure_owner_writable(&target_file);
+        }
+    }
+    Ok(has_dataset_files(dst))
+}
+
 #[tauri::command]
 fn detect_default_data_dir_cmd(app: tauri::AppHandle) -> Option<String> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        push_dataset_subcandidates(&mut candidates, res_dir, &["data", "nutrisurvey", "NUTRISURVEY"]);
-    }
+    let mut writable_candidates: Vec<PathBuf> = Vec::new();
     if let Ok(app_dir) = app.path().app_data_dir() {
-        push_dataset_subcandidates(&mut candidates, app_dir, &["data", "nutrisurvey", "NUTRISURVEY"]);
+        writable_candidates.push(app_dir.join("data"));
+        push_dataset_subcandidates(&mut writable_candidates, app_dir, &["nutrisurvey", "NUTRISURVEY"]);
+    }
+    if let Ok(doc_dir) = app.path().document_dir() {
+        writable_candidates.push(doc_dir.join("NutriSurvey"));
+        writable_candidates.push(doc_dir.join("NUTRISURVEY"));
+    }
+    if let Ok(home_dir) = app.path().home_dir() {
+        writable_candidates.push(home_dir.join("NutriSurvey"));
+        writable_candidates.push(home_dir.join("NUTRISURVEY"));
+    }
+    if let Some(existing) = writable_candidates.into_iter().find(|cand| has_dataset_files(cand)) {
+        return Some(existing.to_string_lossy().to_string());
+    }
+
+    let mut bundled_candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        bundled_candidates.push(res_dir.join("data"));
+        bundled_candidates.push(res_dir.clone());
+        bundled_candidates.push(res_dir.join("resources").join("data"));
+        bundled_candidates.push(res_dir.join("nutrisurvey"));
+        bundled_candidates.push(res_dir.join("NUTRISURVEY"));
     }
     if let Some(exe_dir) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
     {
-        push_dataset_subcandidates(&mut candidates, exe_dir, &["data", "NUTRISURVEY"]);
+        bundled_candidates.push(exe_dir.join("data"));
+        bundled_candidates.push(exe_dir.clone());
+        bundled_candidates.push(exe_dir.join("resources").join("data"));
+        bundled_candidates.push(exe_dir.join("NUTRISURVEY"));
     }
-    if let Ok(doc_dir) = app.path().document_dir() {
-        candidates.push(doc_dir.join("NutriSurvey"));
-        candidates.push(doc_dir.join("NUTRISURVEY"));
+    if let Some(bundled_dir) = bundled_candidates.into_iter().find(|cand| has_dataset_files(cand)) {
+        if let Ok(app_dir) = app.path().app_data_dir() {
+            let target = app_dir.join("data");
+            if seed_dataset_dir_if_missing(&bundled_dir, &target).unwrap_or(false) {
+                return Some(target.to_string_lossy().to_string());
+            }
+        }
+        return Some(bundled_dir.to_string_lossy().to_string());
     }
-    if let Ok(home_dir) = app.path().home_dir() {
-        candidates.push(home_dir.join("NutriSurvey"));
-        candidates.push(home_dir.join("NUTRISURVEY"));
-    }
-    candidates
-        .into_iter()
-        .find(|cand| has_dataset_files(cand))
-        .map(|cand| cand.to_string_lossy().to_string())
+    None
 }
 
 #[tauri::command]
@@ -2152,5 +2234,54 @@ mod context_menu_tests {
         assert!(has_dataset_files(&base));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn seed_dataset_dir_if_missing_copies_once_and_preserves_existing_files() {
+        let root = std::env::temp_dir().join(format!("ns_m1_seed_dir_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("src");
+        let dst = root.join("dst");
+        let missing_src = root.join("missing");
+        fs::create_dir_all(&src).unwrap();
+
+        assert_eq!(seed_dataset_dir_if_missing(&missing_src, &dst), Ok(false));
+
+        fs::write(src.join("bls.dat"), b"bundled-bls").unwrap();
+        fs::write(src.join("sprache.dat"), b"bundled-sprache").unwrap();
+        fs::write(src.join("extra.rcd"), b"bundled-rcd").unwrap();
+        fs::write(src.join(".DS_Store"), b"ignored").unwrap();
+
+        assert_eq!(seed_dataset_dir_if_missing(&src, &dst), Ok(true));
+        assert_eq!(fs::read(dst.join("bls.dat")).unwrap(), b"bundled-bls");
+        assert_eq!(fs::read(dst.join("sprache.dat")).unwrap(), b"bundled-sprache");
+        assert_eq!(fs::read(dst.join("extra.rcd")).unwrap(), b"bundled-rcd");
+        assert!(!dst.join(".DS_Store").exists());
+
+        // Existing user dataset must never be overwritten on subsequent launches
+        fs::write(dst.join("bls.dat"), b"user-modified-bls").unwrap();
+        assert_eq!(seed_dataset_dir_if_missing(&src, &dst), Ok(true));
+        assert_eq!(fs::read(dst.join("bls.dat")).unwrap(), b"user-modified-bls");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundled_resources_dataset_is_valid_and_parses() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("data");
+        assert!(
+            has_dataset_files(&dir),
+            "bundled dataset dir missing bls.dat or sprache.dat: {}",
+            dir.display()
+        );
+        let (_meta, units) = parse_sprache(&resolve_data_file(&dir, "sprache.dat")).expect("parse_sprache");
+        let foods = parse_bls(&resolve_data_file(&dir, "bls.dat"), &units).expect("parse_bls");
+        assert!(
+            foods.len() > 2000,
+            "expected > 2000 foods in bundled bls.dat, got {}",
+            foods.len()
+        );
     }
 }

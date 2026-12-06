@@ -1,0 +1,299 @@
+(B) Bread and rolls
+
+B0 Other and unspecified
+B1 Whole grain bread
+B2 Bread (grey bread,black bread, mixed bread)
+B3 White bread
+B4 Rolls of whole grain
+B5 Rolls
+B6 Crispbread
+B7 Special bread
+B8 Bread products
+B9 Convenience foods of bread
+
+(C) Cereal products, grains
+
+C0 Other and unspecified
+C1 Grains
+C2 Flour
+C3 Special grains
+C4 Flour of special grains
+C5 Products of grains
+C6 Convenience foods of grains
+C7 Convenience foods of special grains
+C8 Convenience foods of maize
+C9 Convenience foods of rice
+
+(D) Cakes pastries and biscuits
+
+D0 Other and unspecified
+D1 Fruitcake
+D2 Fruittart
+D3 Tarts
+D4 Cakes
+D5 Tarts and cakesof special pastes
+D6 Little cakesof special pastes
+D7 Little cakes, biscuits crackers
+D8 Pastry products
+D9 Convenience foods of pastries
+
+(E) Eggs and egg products
+
+E0 Other and unspecified
+E1 Eggs
+E2 Egg products
+E3 Convenience foods of eggs
+E4 Pastas
+E5 Pastas of whole grain
+E6 Special pastas
+E7 Special pastas of whole grain
+E8 Pasta products
+E9 Convenience foods of pastas
+
+(F) Fruits
+
+F0 Other and unspecified
+F1 Malaceous fruits
+F2 Stone fruits
+F3 Berries
+F4 Wild fruits
+F5 Tropical fruits
+F6 Citrus fruits
+F7
+F8 Fruit products
+F9 Convenience foods of fruits
+
+(G) Vegetables
+
+G0 Other and unspecified
+G1 Salad vegetables
+G2 Leaf vegetables
+G3 Cabbages
+G4 Sprouts and leeks
+G5 Fruiting vegetables
+G6 Root and tuberous vegetables (excl. potatoes)
+G7 Leguminous vegetables
+G8 Vegetable products
+G9 Convenience foods of vegetable
+
+(H) Pulses nuts, oil- and other seeds
+
+H0 Other and unspecified
+H1 Nuts
+H2 Other nuts
+H3 Kernels
+H4 Oil seeds
+H5 Oil fruits
+H6 Sprouts, germs
+H7 Pulses (ripe)
+H8 Nut and oil seeds products
+H9 Puls dishes
+
+(J) Vegetarian food
+
+J0 Other and unspecified
+J1 Grain products
+J2 Soja products
+J3 Soja milk and soja products
+J4 Meat substitutes
+J5 Bread- and fat spreads
+J6 Vegetarian products with fruits
+J7 Dry preparations, seasonings, stocks
+J8 Vegetarian products
+J9 Vegetarian convenience foods
+
+(K) Potatoes, funghis
+
+K0 Other and unspecified
+K1 Potatoes
+K2 Potatoes products
+K3 Convenience foods of potatoes
+K4 Starchy plants
+K5 Products of starchy plants
+K6 Convenience foods of starchy plants
+K7 Cultivated mushrooms/wild mushrooms
+K8 Mushrooms products
+K9 Convenience foods of mushrooms
+
+(L) Dietetic foods
+
+L0 Food for different diets
+L1 Protein modified food
+L2 Foods high in energy and dietary fibre
+L3 Diabetic foods
+L4 Reducing diet
+L5 Foods poor in sodium/rich in minerals
+L6 Formula diets
+L7 Food while disorder in fat metabolism
+L8 Dietetic products
+L9 Dietetic convenience foods
+
+(M) Dairy products, cheese
+
+M0 Other and unspecified
+M1 Milk and curdled milk
+M2 Milk mix products
+M3 Hard cheese
+M4 Semi-hard cheese
+M5 Semi-hard cheese, others
+M6 Soft cheese
+M7 Fresh cheese, curdled milk cheese, processed cheese
+M8 Milk- and cheese- products
+M9 Milk- and cheese- dishes
+
+(N) Non-alcoholic beverages, coffee, tea and water
+
+N0 Other and unspecified
+N1 Mineral water, drinking water
+N2 Fruit juice beverages
+N3 Carbonated drinks/lemonade
+N4 Coffee
+N5 Coffee substitutes
+N6 Tea
+N7 Fruit tea, herb tea
+N8 Non alcoholic beverages products
+N9 Non alcoholic mixed drinks
+
+(P) Alcoholic beverages
+
+P0 Other and unspecified
+P1 Beer (average 3,5%)
+P2 Wine, red, white, rose wines
+P3 Sparkling wine
+P4 Fortified wine (15-22%)
+P5 Liqueurs (average 32%)
+P6 Spirits of wine
+P7 Spirits
+P8 Alcoholic products
+P9 Cocktails
+
+(Q) Oils, fats, butter
+
+Q0 Other and unspecified
+Q1 Vegetable oils <30% content of linolenic acid
+Q2 Vegetable oils 30-60% content of linolenic acid
+Q3 Vegetable oils >60% content of linolenic acid
+Q4 Margarine
+Q5 Vegetable fats
+Q6 Butter
+Q7 Animal oils
+Q8 Animal fats
+Q9 Oil-based sauces, mayonnaise
+
+(R) Recipe ingredients
+
+R0 Other and unspecified
+R1 Seasonings
+R2 Spices
+R3 Essences, flavourings
+R4 Raising agents, gelling and thicking agents
+R5 Additives, artificial sweetener
+R6 Additives: preservatives
+R7 Additives, vitamin prepara- tions, mineral preparations
+R8 Beef-cubes, meat extracts
+R9 Additives products
+
+(S) Sugar and confectionery chocolate, ice-cream
+
+S0 Other and unspecified
+S1 Sugar, honey, sweet spreads
+S2 Ice-cream
+S3 Confectionery, sweets
+S4 Marzipan, liquorice, croquant, nougat
+S5 Chocolate
+S6 Chocolate confectioneries, pralines
+S7 Cacao/Cacao beverages
+S8 Sweet products
+S9 Sweet convenience foods
+
+(T) Fish and fish products shellfish, etc.
+
+T0 Other and unspecified
+T1 Herrings, mackerel, tunafish
+T2 Gadoid fish, cod, pollack, redfish, whiting
+T3 Flatfish, flounder, plaice, sole
+T4 Salmonidae, (salmon, trouts)
+T5 Cyprinidae (carps)
+T6 Percoid fish
+T7 Crustaceans, shellfish
+T8 Fish products
+T9 Convenience foods of fishes
+
+(U) Meat
+
+U0 Other and unspecified
+U1 Beef
+U2 Cuts of beef
+U3 Veal
+U4 Cuts of veal
+U5 Pork
+U6 Cuts of pork
+U7 Mutton/lamb
+U8 Cuts of mutton/lamb
+U9 Convenience foods of meat basis
+
+(V) Poultry, game, feathered game, offals
+
+V0 Other and unspecified
+V1 Domestic animals (excl. beef, veal, pork, mutton)
+V2 Game animals
+V3 Winged games
+V4 Poultry
+V5 Offals of domestic animals
+V6 Offals of poultry
+V7 
+V8 Animal products
+V9 Venison convenience foods
+
+(W) Sausages meat products
+
+W0 Other and unspecified
+W1 Dry sausages
+W2 Scalded sausages
+W3 Cooked sausages
+W4 Bacon, ham
+W5 Meat products
+W6 Cured meat
+W7 
+W8 Meat products
+W9 Convenience foods of meat
+
+(X) Composite dishes, containing mainly vegetable products
+
+X0 Sandwiches, toasts, breakfast cereals
+X1 Salads, done
+X2 Salads, crudes
+X3 Sauces
+X4 Soups
+X5 Vegetable dishes
+X6 Potato dishes
+X7 Noodle dishes, pasta dishes, pizzas
+X8 Rice dishes
+X9 Cereal dishes, alimentary pastas, pancakes
+
+(Y) Composite dishes containing mainly animal products
+
+Y0 Meat dishes of other animals
+Y1 Meat dishes of beef
+Y2 Meat dishes of veal
+Y3 Meat dishes of pork
+Y4 Meat dishes of mutton and lamb
+Y5 Meat dishes of venison and poultry
+Y6 Fish dishes
+Y7 Egg, milk and cheese dishes
+Y8 Sweet dishes, desserts
+Y9 Fast food, ices
+
+(Z) Added Foods
+
+Z0 Added Foods
+Z1 
+Z2 
+Z3 
+Z4 
+Z5 
+Z6 
+Z7 
+Z8 
+Z9 
+
