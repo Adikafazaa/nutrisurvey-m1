@@ -24,3 +24,8 @@ Thumbs.db
 # Local agent memory & test RTF artifacts
 .commandcode/
 docs/testing/*.rtf
+
+# Local secrets & AI config (never commit)
+.env
+.env.*
+ai_config.json

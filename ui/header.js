@@ -515,6 +515,7 @@ function buildToolbar() {
       gapBefore: 31, // Native hidden SpeedButton2 slot gap (425..455 px) before Help
       items: [
         { id: "tb-help", icon: "help", title: "Help", fn: () => handlers.openHelp?.("contents"), allowUnloaded: true },
+        { id: "tb-ai-settings", icon: "gear", title: "AI Settings (OpenRouter API)", fn: () => handlers.openAiSettings?.(), allowUnloaded: true },
       ],
     },
   ];
@@ -547,6 +548,10 @@ function buildToolbar() {
       if (b.requiresHandler) btn.dataset.requiresHandler = b.requiresHandler;
       btn.disabled = !b.allowUnloaded;
       btn.onclick = () => {
+        if (b.id === "tb-ai-settings") {
+          b.fn?.();
+          return;
+        }
         const res = b.fn?.();
         if (b.id !== "tb-history" || !handlers.isHistorySidebarOpen?.()) {
           restoreGridFocus();
@@ -594,6 +599,27 @@ function buildDisplayOptions() {
       b.onclick = () => handlers.setDisplayMode?.(m);
     }
     row.appendChild(b);
+  }
+
+  const displayBox = row.closest?.(".display-options-box");
+  const hdrParent = displayBox?.parentElement;
+  if (hdrParent) {
+    hdrParent.querySelector("#btn-ai-toggle")?.remove();
+    const aiBtn = document.createElement("button");
+    aiBtn.type = "button";
+    aiBtn.id = "btn-ai-toggle";
+    aiBtn.className = "icon-btn ai-toggle-btn";
+    aiBtn.tabIndex = -1;
+    aiBtn.title = "AI Assistant (Toggle)";
+    aiBtn.setAttribute?.("aria-label", "AI Assistant (Toggle)");
+    aiBtn.setAttribute?.("aria-pressed", "false");
+    aiBtn.innerHTML = ICONS.robot;
+    aiBtn.onclick = () => {
+      handlers.toggleAiSidebar?.();
+    };
+    if (typeof displayBox.after === "function") displayBox.after(aiBtn);
+    else if (typeof displayBox.insertAdjacentElement === "function") displayBox.insertAdjacentElement("afterend", aiBtn);
+    else hdrParent.appendChild(aiBtn);
   }
 }
 
@@ -692,6 +718,14 @@ export function updateHeaderUI() {
     b.disabled = !state.loaded;
     b.classList.toggle("active", b.dataset.mode === state.displayMode);
   });
+
+  const aiBtn = document.getElementById("btn-ai-toggle");
+  if (aiBtn) {
+    const aiOpen = Boolean(handlers.isAiSidebarOpen?.());
+    aiBtn.disabled = false;
+    aiBtn.classList?.toggle?.("active", aiOpen);
+    aiBtn.setAttribute?.("aria-pressed", aiOpen ? "true" : "false");
+  }
 }
 
 function mealAnalysisTitle(rows, activeRow) {

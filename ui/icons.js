@@ -22,4 +22,7 @@ export const ICONS = {
   nutrients: svg(`<circle cx="10.5" cy="5.5" r="3"/><path d="M8.5 7.5L2.5 13.5M4.5 11.5l1.5 1.5"/>`),
   anthro: svg(`<circle cx="8" cy="4" r="1.7"/><path d="M5 13l1.5-5h3L11 13M4 7.5h8"/>`),
   help: svg(`<circle cx="8" cy="8" r="5.5"/><path d="M6.4 6.2a1.7 1.7 0 0 1 3.2.6c0 1.2-1.6 1.4-1.6 2.5"/><circle cx="8" cy="11.6" r="0.5" fill="currentColor"/>`),
+  robot: svg(`<path d="M8 2v2M5.5 4h5A2.5 2.5 0 0 1 13 6.5v4A2.5 2.5 0 0 1 10.5 13h-5A2.5 2.5 0 0 1 3 10.5v-4A2.5 2.5 0 0 1 5.5 4z"/><circle cx="6.2" cy="8" r="0.65" fill="currentColor"/><circle cx="9.8" cy="8" r="0.65" fill="currentColor"/><path d="M6.2 10.5h3.6"/>`),
+  gear: svg(`<circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="8" r="4.3"/><path d="M8 2v1.7M8 12.3V14M2 8h1.7M12.3 8H14M3.75 3.75l1.2 1.2M11.05 11.05l1.2 1.2M12.25 3.75l-1.2 1.2M4.95 11.05l-1.2 1.2"/>`),
+  arrowUp: svg(`<path d="M8 12.5V3.5M4.2 7.3L8 3.5l3.8 3.8"/>`),
 };

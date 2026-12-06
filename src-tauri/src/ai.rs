@@ -1,0 +1,1302 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const DEFAULT_MODEL_ID: &str = "deepseek/deepseek-v4.1-flash";
+pub const DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
+
+const AI_CONFIG_FILE: &str = "ai_config.json";
+const HASH_ROUNDS: u32 = 10_000;
+const MIN_PASSWORD_LEN: usize = 4;
+const MAX_HISTORY_MESSAGES: usize = 20;
+const MAX_RESP_BYTES: usize = 4 * 1024 * 1024;
+const OPENROUTER_REFERER: &str = "https://github.com/Adikafazaa/nutrisurvey-m1";
+const OPENROUTER_TITLE: &str = "NutriSurvey-M1";
+
+static AI_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiStoredConfig {
+    password_hash: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default = "default_model_id")]
+    model_id: String,
+    #[serde(default = "default_base_url")]
+    base_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStatus {
+    pub has_password: bool,
+    pub has_api_key: bool,
+    pub model_id: String,
+    pub base_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUnlockedConfig {
+    pub api_key: String,
+    pub model_id: String,
+    pub base_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatReply {
+    pub content: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTestResult {
+    pub ok: bool,
+    pub model: String,
+    pub message: String,
+}
+
+fn default_model_id() -> String {
+    DEFAULT_MODEL_ID.to_string()
+}
+
+fn default_base_url() -> String {
+    DEFAULT_BASE_URL.to_string()
+}
+
+fn config_path(dir: &Path) -> PathBuf {
+    dir.join(AI_CONFIG_FILE)
+}
+
+pub fn validate_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(default_base_url());
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|e| format!("Base URL tidak valid ({e})."))?;
+    let host = parsed.host_str().unwrap_or("");
+    if host.is_empty() {
+        return Err("Base URL harus memiliki host yang valid.".to_string());
+    }
+    let is_local = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_string()),
+        "http" if is_local => Ok(trimmed.to_string()),
+        _ => Err("Base URL harus memakai https:// (kecuali localhost/127.0.0.1 untuk pengujian lokal).".to_string()),
+    }
+}
+
+fn derive_salted_sha256(salt: &[u8], pw: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(pw);
+    let mut acc = [0u8; 32];
+    acc.copy_from_slice(&hasher.finalize());
+    for _ in 1..HASH_ROUNDS {
+        let mut round = Sha256::new();
+        round.update(acc);
+        round.update(salt);
+        round.update(pw);
+        acc.copy_from_slice(&round.finalize());
+    }
+    acc
+}
+
+pub fn hash_password(password: &str) -> Result<String, String> {
+    let len = password.chars().count();
+    if len < MIN_PASSWORD_LEN {
+        return Err(format!("Password minimal {MIN_PASSWORD_LEN} karakter."));
+    }
+    if len > 256 {
+        return Err("Password terlalu panjang (maksimal 256 karakter).".to_string());
+    }
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| format!("Gagal membuat salt acak: {e}"))?;
+    let digest = derive_salted_sha256(&salt, password.as_bytes());
+    Ok(format!("sha256${}${}", hex::encode(salt), hex::encode(digest)))
+}
+
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    let mut parts = stored.split('$');
+    let Some("sha256") = parts.next() else {
+        return false;
+    };
+    let (Some(salt_hex), Some(digest_hex), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let (Ok(salt), Ok(expected)) = (hex::decode(salt_hex), hex::decode(digest_hex)) else {
+        return false;
+    };
+    if salt.len() != 16 || expected.len() != 32 {
+        return false;
+    }
+    let actual = derive_salted_sha256(&salt, password.as_bytes());
+    let mut diff = 0u8;
+    for (&a, &b) in actual.iter().zip(expected.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn write_config_atomic(target: &Path, cfg: &AiStoredConfig) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Direktori konfigurasi AI tidak valid.".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Gagal membuat direktori data aplikasi: {e}"))?;
+
+    let bytes = serde_json::to_vec_pretty(cfg)
+        .map_err(|e| format!("Gagal menserialisasikan konfigurasi AI: {e}"))?;
+
+    let seq = AI_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let tmp_path = parent.join(format!("{AI_CONFIG_FILE}.tmp.{pid}.{seq}"));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp_path)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Gagal menulis konfigurasi AI sementara: {e}"));
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        #[cfg(target_os = "windows")]
+        {
+            if target.exists() {
+                let _ = fs::remove_file(target);
+                if fs::rename(&tmp_path, target).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Gagal menyimpan konfigurasi AI: {err}"));
+    }
+
+    Ok(())
+}
+
+fn read_stored_config(dir: &Path) -> Result<Option<AiStoredConfig>, String> {
+    let path = config_path(dir);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("Gagal membaca ai_config.json: {e}"))?;
+    let mut cfg: AiStoredConfig = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Format ai_config.json rusak ({e}). Gunakan Reset Config untuk membuat ulang."))?;
+    if cfg.model_id.trim().is_empty() {
+        cfg.model_id = default_model_id();
+    }
+    if cfg.base_url.trim().is_empty() {
+        cfg.base_url = default_base_url();
+    }
+    Ok(Some(cfg))
+}
+
+fn require_verified_config(dir: &Path, password: &str) -> Result<AiStoredConfig, String> {
+    let cfg = read_stored_config(dir)?
+        .ok_or_else(|| "Password belum diatur. Buat password terlebih dahulu.".to_string())?;
+    if !verify_password(password, &cfg.password_hash) {
+        return Err("Password salah.".to_string());
+    }
+    Ok(cfg)
+}
+
+fn status_from_stored(cfg: Option<&AiStoredConfig>) -> AiStatus {
+    match cfg {
+        Some(c) => AiStatus {
+            has_password: !c.password_hash.is_empty(),
+            has_api_key: !c.api_key.trim().is_empty(),
+            model_id: if c.model_id.trim().is_empty() {
+                default_model_id()
+            } else {
+                c.model_id.trim().to_string()
+            },
+            base_url: if c.base_url.trim().is_empty() {
+                default_base_url()
+            } else {
+                c.base_url.trim().to_string()
+            },
+        },
+        None => AiStatus {
+            has_password: false,
+            has_api_key: false,
+            model_id: default_model_id(),
+            base_url: default_base_url(),
+        },
+    }
+}
+
+pub fn get_status_in_dir(dir: &Path) -> AiStatus {
+    let cfg = read_stored_config(dir).ok().flatten();
+    status_from_stored(cfg.as_ref())
+}
+
+pub fn set_password_in_dir(
+    dir: &Path,
+    current_password: Option<&str>,
+    new_password: &str,
+) -> Result<AiStatus, String> {
+    let existing = read_stored_config(dir)?;
+    let next_hash = hash_password(new_password)?;
+    let updated = match existing {
+        Some(mut cfg) => {
+            let cur = current_password.unwrap_or("");
+            if !verify_password(cur, &cfg.password_hash) {
+                return Err("Password lama salah.".to_string());
+            }
+            cfg.password_hash = next_hash;
+            cfg
+        }
+        None => AiStoredConfig {
+            password_hash: next_hash,
+            api_key: String::new(),
+            model_id: default_model_id(),
+            base_url: default_base_url(),
+        },
+    };
+    write_config_atomic(&config_path(dir), &updated)?;
+    Ok(status_from_stored(Some(&updated)))
+}
+
+pub fn unlock_config_in_dir(dir: &Path, password: &str) -> Result<AiUnlockedConfig, String> {
+    let cfg = require_verified_config(dir, password)?;
+    Ok(AiUnlockedConfig {
+        api_key: cfg.api_key,
+        model_id: cfg.model_id,
+        base_url: cfg.base_url,
+    })
+}
+
+pub fn save_config_in_dir(
+    dir: &Path,
+    password: &str,
+    api_key: &str,
+    model_id: &str,
+    base_url: Option<&str>,
+) -> Result<AiStatus, String> {
+    let mut cfg = require_verified_config(dir, password)?;
+    let clean_key = api_key.trim();
+    if clean_key.contains('\r') || clean_key.contains('\n') {
+        return Err("API Key tidak boleh mengandung karakter baris baru.".to_string());
+    }
+    let clean_model = model_id.trim();
+    cfg.api_key = clean_key.to_string();
+    cfg.model_id = if clean_model.is_empty() {
+        default_model_id()
+    } else {
+        clean_model.to_string()
+    };
+    if let Some(url) = base_url {
+        cfg.base_url = validate_base_url(url)?;
+    }
+    write_config_atomic(&config_path(dir), &cfg)?;
+    Ok(status_from_stored(Some(&cfg)))
+}
+
+pub fn reset_config_in_dir(dir: &Path) -> Result<AiStatus, String> {
+    let path = config_path(dir);
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("Gagal menghapus ai_config.json: {e}"))?;
+    }
+    Ok(status_from_stored(None))
+}
+
+pub fn build_openrouter_payload(
+    messages: &[AiChatMessage],
+    include_context: bool,
+    nutrition_summary: Option<&str>,
+    model_id: &str,
+) -> serde_json::Value {
+    let mut system_prompt = String::from(
+        "Anda adalah asisten AI nutrisi terintegrasi di aplikasi NutriSurvey-M1. \
+         Jawab ringkas, terstruktur, dan jelas mengikuti bahasa pengguna (Bahasa Indonesia atau Inggris). \
+         Panel tampilan mendukung format kaya: heading (#, ##, ###), tebal (**teks**), miring (*teks*), garis bawah (<u>teks</u> atau __teks__), coret (~~teks~~), pangkat atas/bawah (<sup>/<sub> atau ^/~), rumus LaTeX inline ($...$) dan blok ($$...$$), daftar angka (1.), daftar bulat (*), daftar strip (-), perataan (<div align=\"left|center|right|justify\">), serta tabel Markdown dengan perataan kolom (:--- kiri, :---: tengah, ---: kanan; gunakan ---: untuk kolom angka zat gizi). \
+         Jika ringkasan asupan gizi disertakan, gunakan angka aktual tersebut secara akurat dan jangan mengarang nilai zat gizi di luar data yang diberikan. \
+         Sertakan pengingat singkat bahwa saran AI ini bersifat informatif dan tidak menggantikan konsultasi ahli gizi atau dokter.",
+    );
+
+    if include_context {
+        if let Some(summary) = nutrition_summary.map(str::trim).filter(|s| !s.is_empty()) {
+            system_prompt.push_str("\n\nRingkasan data gizi worksheet pengguna saat ini:\n");
+            system_prompt.push_str(summary);
+        }
+    }
+
+    let mut api_msgs = vec![serde_json::json!({
+        "role": "system",
+        "content": system_prompt,
+    })];
+
+    let sanitized: Vec<&AiChatMessage> = messages
+        .iter()
+        .filter(|m| {
+            let role = m.role.trim();
+            (role == "user" || role == "assistant") && !m.content.trim().is_empty()
+        })
+        .collect();
+    let skip = sanitized.len().saturating_sub(MAX_HISTORY_MESSAGES);
+    for msg in sanitized.into_iter().skip(skip) {
+        api_msgs.push(serde_json::json!({
+            "role": msg.role.trim(),
+            "content": msg.content.trim(),
+        }));
+    }
+
+    serde_json::json!({
+        "model": model_id,
+        "messages": api_msgs,
+    })
+}
+
+fn extract_array_text_parts(arr: &[serde_json::Value], keys: &[&str]) -> Option<String> {
+    let joined: Vec<&str> = arr
+        .iter()
+        .filter_map(|part| {
+            keys.iter()
+                .find_map(|k| part.get(*k).and_then(|v| v.as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    let text = joined.join("\n").trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+fn extract_reasoning_text(msg: &serde_json::Value) -> Option<String> {
+    for key in ["reasoning", "reasoning_content"] {
+        if let Some(s) = msg.get(key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    if let Some(arr) = msg.get("reasoning_details").and_then(|v| v.as_array()) {
+        return extract_array_text_parts(arr, &["text", "summary", "content"]);
+    }
+    None
+}
+
+pub fn extract_reply_content(body: &serde_json::Value, allow_reasoning_fallback: bool) -> Option<String> {
+    let choice = body.get("choices")?.get(0)?;
+    if let Some(msg) = choice.get("message") {
+        if let Some(content) = msg.get("content") {
+            if let Some(s) = content.as_str() {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            } else if let Some(arr) = content.as_array() {
+                if let Some(text) = extract_array_text_parts(arr, &["text", "content"]) {
+                    return Some(text);
+                }
+            }
+        }
+        if allow_reasoning_fallback {
+            if let Some(reason) = extract_reasoning_text(msg) {
+                return Some(reason);
+            }
+        }
+    }
+    if let Some(s) = choice.get("text").and_then(|v| v.as_str()) {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+fn has_valid_choice_without_error(body: &serde_json::Value) -> bool {
+    body.get("error").is_none()
+        && body
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .is_some_and(|arr| !arr.is_empty())
+}
+
+fn format_openrouter_http_error(status: u16, body: &serde_json::Value, raw_text: &str) -> String {
+    let api_msg = body
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(|m| m.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    match status {
+        401 => format!(
+            "API Key OpenRouter tidak valid atau sudah kedaluwarsa (HTTP 401). Periksa kembali API Key di AI Settings.{}",
+            api_msg.map(|m| format!(" Detail: {m}")).unwrap_or_default()
+        ),
+        402 => format!(
+            "Saldo/kredit OpenRouter tidak mencukupi (HTTP 402).{}",
+            api_msg.map(|m| format!(" Detail: {m}")).unwrap_or_default()
+        ),
+        404 => format!(
+            "Model OpenRouter tidak ditemukan atau tidak tersedia (HTTP 404).{}",
+            api_msg.map(|m| format!(" Detail: {m}")).unwrap_or_default()
+        ),
+        429 => format!(
+            "Batas request (rate limit) OpenRouter tercapai (HTTP 429). Coba lagi beberapa saat.{}",
+            api_msg.map(|m| format!(" Detail: {m}")).unwrap_or_default()
+        ),
+        _ => {
+            if let Some(m) = api_msg {
+                format!("OpenRouter mengembalikan error (HTTP {status}): {m}")
+            } else {
+                let snippet: String = raw_text.trim().chars().take(220).collect();
+                if snippet.is_empty() {
+                    format!("OpenRouter mengembalikan status HTTP {status}.")
+                } else {
+                    format!("OpenRouter mengembalikan HTTP {status}: {snippet}")
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn http_post_json_blocking(
+    endpoint: &str,
+    api_key: &str,
+    body_bytes: &[u8],
+    timeout_secs: u64,
+) -> Result<(u16, String), String> {
+    use std::ffi::c_void;
+
+    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
+    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
+    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+    const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+    const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+    const ERROR_WINHTTP_TIMEOUT: u32 = 12002;
+
+    #[link(name = "winhttp")]
+    extern "system" {
+        fn WinHttpOpen(
+            agent: *const u16,
+            access_type: u32,
+            proxy_name: *const u16,
+            proxy_bypass: *const u16,
+            flags: u32,
+        ) -> *mut c_void;
+        fn WinHttpSetTimeouts(
+            handle: *mut c_void,
+            resolve_ms: i32,
+            connect_ms: i32,
+            send_ms: i32,
+            receive_ms: i32,
+        ) -> i32;
+        fn WinHttpConnect(
+            session: *mut c_void,
+            server_name: *const u16,
+            server_port: u16,
+            reserved: u32,
+        ) -> *mut c_void;
+        fn WinHttpOpenRequest(
+            connect: *mut c_void,
+            verb: *const u16,
+            object_name: *const u16,
+            version: *const u16,
+            referrer: *const u16,
+            accept_types: *const *const u16,
+            flags: u32,
+        ) -> *mut c_void;
+        fn WinHttpSendRequest(
+            request: *mut c_void,
+            headers: *const u16,
+            headers_len: u32,
+            optional: *const c_void,
+            optional_len: u32,
+            total_len: u32,
+            context: usize,
+        ) -> i32;
+        fn WinHttpReceiveResponse(request: *mut c_void, reserved: *mut c_void) -> i32;
+        fn WinHttpQueryHeaders(
+            request: *mut c_void,
+            info_level: u32,
+            name: *const u16,
+            buffer: *mut c_void,
+            buffer_len: *mut u32,
+            index: *mut u32,
+        ) -> i32;
+        fn WinHttpQueryDataAvailable(request: *mut c_void, available: *mut u32) -> i32;
+        fn WinHttpReadData(
+            request: *mut c_void,
+            buffer: *mut c_void,
+            to_read: u32,
+            read: *mut u32,
+        ) -> i32;
+        fn WinHttpCloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLastError() -> u32;
+    }
+
+    struct WinHttpHandle(*mut c_void);
+    impl Drop for WinHttpHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn to_wide_nul(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn format_winhttp_err(context: &str) -> String {
+        let code = unsafe { GetLastError() };
+        if code == ERROR_WINHTTP_TIMEOUT {
+            "Permintaan ke OpenRouter timeout. Periksa koneksi internet Anda lalu coba lagi.".to_string()
+        } else {
+            format!("Gagal menghubungi OpenRouter ({context}, WinHTTP error {code}).")
+        }
+    }
+
+    let parsed = url::Url::parse(endpoint)
+        .map_err(|e| format!("URL endpoint OpenRouter tidak valid ({e})."))?;
+    let is_https = parsed.scheme() == "https";
+    let host_raw = parsed
+        .host_str()
+        .ok_or_else(|| "Host endpoint tidak ditemukan.".to_string())?;
+    let host = host_raw.trim_start_matches('[').trim_end_matches(']');
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "Port endpoint tidak valid.".to_string())?;
+    let path_and_query = match parsed.query() {
+        Some(q) => format!("{}?{q}", parsed.path()),
+        None => parsed.path().to_string(),
+    };
+
+    let clean_key = api_key.trim();
+    if clean_key.contains('\r') || clean_key.contains('\n') {
+        return Err("API Key mengandung karakter tidak valid.".to_string());
+    }
+
+    let agent_w = to_wide_nul("NutriSurvey-M1/1.0");
+    let session_ptr = unsafe {
+        let p = WinHttpOpen(
+            agent_w.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        );
+        if p.is_null() {
+            WinHttpOpen(
+                agent_w.as_ptr(),
+                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            )
+        } else {
+            p
+        }
+    };
+    if session_ptr.is_null() {
+        return Err(format_winhttp_err("WinHttpOpen"));
+    }
+    let session = WinHttpHandle(session_ptr);
+
+    let timeout_ms = i32::try_from(timeout_secs.min(300) * 1000).unwrap_or(60_000);
+    let _ = unsafe { WinHttpSetTimeouts(session.0, timeout_ms, timeout_ms, timeout_ms, timeout_ms) };
+
+    let host_w = to_wide_nul(host);
+    let conn_ptr = unsafe { WinHttpConnect(session.0, host_w.as_ptr(), port, 0) };
+    if conn_ptr.is_null() {
+        return Err(format_winhttp_err("WinHttpConnect"));
+    }
+    let conn = WinHttpHandle(conn_ptr);
+
+    let verb_w = to_wide_nul("POST");
+    let path_w = to_wide_nul(&path_and_query);
+    let req_flags = if is_https { WINHTTP_FLAG_SECURE } else { 0 };
+    let req_ptr = unsafe {
+        WinHttpOpenRequest(
+            conn.0,
+            verb_w.as_ptr(),
+            path_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            req_flags,
+        )
+    };
+    if req_ptr.is_null() {
+        return Err(format_winhttp_err("WinHttpOpenRequest"));
+    }
+    let req = WinHttpHandle(req_ptr);
+
+    let headers_str = format!(
+        "Content-Type: application/json\r\nAuthorization: Bearer {clean_key}\r\nHTTP-Referer: {OPENROUTER_REFERER}\r\nX-Title: {OPENROUTER_TITLE}\r\n"
+    );
+    let headers_w = to_wide_nul(&headers_str);
+    let headers_len = u32::try_from(headers_w.len().saturating_sub(1))
+        .map_err(|_| "Header request terlalu panjang.".to_string())?;
+    let body_len = u32::try_from(body_bytes.len())
+        .map_err(|_| "Payload chat terlalu besar.".to_string())?;
+    let body_ptr = if body_bytes.is_empty() {
+        std::ptr::null()
+    } else {
+        body_bytes.as_ptr().cast::<c_void>()
+    };
+
+    let sent = unsafe {
+        WinHttpSendRequest(
+            req.0,
+            headers_w.as_ptr(),
+            headers_len,
+            body_ptr,
+            body_len,
+            body_len,
+            0,
+        )
+    };
+    if sent == 0 {
+        return Err(format_winhttp_err("WinHttpSendRequest"));
+    }
+
+    let recv = unsafe { WinHttpReceiveResponse(req.0, std::ptr::null_mut()) };
+    if recv == 0 {
+        return Err(format_winhttp_err("WinHttpReceiveResponse"));
+    }
+
+    let mut status_code: u32 = 0;
+    let mut status_len = u32::try_from(std::mem::size_of::<u32>()).unwrap_or(4);
+    let got_status = unsafe {
+        WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            std::ptr::null(),
+            (&mut status_code as *mut u32).cast::<c_void>(),
+            &mut status_len,
+            std::ptr::null_mut(),
+        )
+    };
+    if got_status == 0 {
+        return Err(format_winhttp_err("WinHttpQueryHeaders"));
+    }
+
+    let mut out = Vec::new();
+    loop {
+        let mut avail: u32 = 0;
+        if unsafe { WinHttpQueryDataAvailable(req.0, &mut avail) } == 0 {
+            return Err(format_winhttp_err("WinHttpQueryDataAvailable"));
+        }
+        if avail == 0 {
+            break;
+        }
+        let chunk_len = (avail as usize).min(64 * 1024);
+        if out.len().saturating_add(chunk_len) > MAX_RESP_BYTES {
+            return Err("Respons dari OpenRouter melebihi batas ukuran 4 MiB.".to_string());
+        }
+        let mut buf = vec![0u8; chunk_len];
+        let mut read_n: u32 = 0;
+        let to_read = u32::try_from(chunk_len).unwrap_or(65536);
+        if unsafe { WinHttpReadData(req.0, buf.as_mut_ptr().cast::<c_void>(), to_read, &mut read_n) } == 0 {
+            return Err(format_winhttp_err("WinHttpReadData"));
+        }
+        if read_n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..read_n as usize]);
+    }
+
+    let code = u16::try_from(status_code).unwrap_or(500);
+    let text = String::from_utf8_lossy(&out).into_owned();
+    Ok((code, text))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn http_post_json_blocking(
+    endpoint: &str,
+    api_key: &str,
+    body_bytes: &[u8],
+    timeout_secs: u64,
+) -> Result<(u16, String), String> {
+    use std::process::{Command, Stdio};
+
+    struct TempPayloadFile(PathBuf);
+    impl Drop for TempPayloadFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    fn esc_curl_cfg(val: &str) -> String {
+        val.replace('\\', "\\\\").replace('"', "\\\"")
+    }
+
+    let clean_key = api_key.trim();
+    if clean_key.contains('\r') || clean_key.contains('\n') {
+        return Err("API Key mengandung karakter tidak valid.".to_string());
+    }
+
+    let seq = AI_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = std::env::temp_dir().join(format!("ns_ai_req_{}_{seq}.json", std::process::id()));
+    {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts
+            .open(&tmp_path)
+            .map_err(|e| format!("Gagal membuat payload sementara: {e}"))?;
+        f.write_all(body_bytes)
+            .map_err(|e| format!("Gagal menulis payload sementara: {e}"))?;
+    }
+    let _guard = TempPayloadFile(tmp_path.clone());
+
+    let cfg_body = format!(
+        "silent\n\
+         show-error\n\
+         request = \"POST\"\n\
+         max-time = {max_t}\n\
+         url = \"{url}\"\n\
+         header = \"Content-Type: application/json\"\n\
+         header = \"Authorization: Bearer {key}\"\n\
+         header = \"HTTP-Referer: {OPENROUTER_REFERER}\"\n\
+         header = \"X-Title: {OPENROUTER_TITLE}\"\n\
+         data-binary = \"@{file}\"\n\
+         write-out = \"\\n%{{http_code}}\"\n",
+        max_t = timeout_secs.min(300),
+        url = esc_curl_cfg(endpoint),
+        key = esc_curl_cfg(clean_key),
+        file = esc_curl_cfg(&tmp_path.to_string_lossy()),
+    );
+
+    #[cfg(target_os = "macos")]
+    let curl_bin = "/usr/bin/curl";
+    #[cfg(not(target_os = "macos"))]
+    let curl_bin = "curl";
+
+    let mut child = Command::new(curl_bin)
+        .args(["--config", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Gagal menjalankan curl sistem untuk menghubungi OpenRouter: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(cfg_body.as_bytes())
+            .map_err(|e| format!("Gagal mengirim konfigurasi request ke curl: {e}"))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Gagal membaca hasil curl: {e}"))?;
+
+    if !output.status.success() {
+        let code = output.status.code();
+        if code == Some(28) {
+            return Err("Permintaan ke OpenRouter timeout. Periksa koneksi internet Anda lalu coba lagi.".to_string());
+        }
+        let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err_msg.is_empty() {
+            format!("Gagal menghubungi OpenRouter (curl status {}).", output.status)
+        } else {
+            format!("Gagal menghubungi OpenRouter: {err_msg}")
+        });
+    }
+
+    if output.stdout.len() > MAX_RESP_BYTES {
+        return Err("Respons dari OpenRouter melebihi batas ukuran 4 MiB.".to_string());
+    }
+    let full = String::from_utf8_lossy(&output.stdout).into_owned();
+    let (body_part, status_part) = full
+        .rsplit_once('\n')
+        .ok_or_else(|| "Format respons HTTP curl tidak lengkap.".to_string())?;
+    let status_code: u16 = status_part
+        .trim()
+        .parse()
+        .map_err(|_| "Kode status HTTP tidak valid dari curl.".to_string())?;
+    Ok((status_code, body_part.to_string()))
+}
+
+async fn send_openrouter_raw(
+    base_url: &str,
+    api_key: &str,
+    payload: &serde_json::Value,
+    timeout_secs: u64,
+) -> Result<(serde_json::Value, String), String> {
+    let endpoint = format!("{}/chat/completions", validate_base_url(base_url)?);
+    let body_bytes = serde_json::to_vec(payload)
+        .map_err(|e| format!("Gagal menserialisasikan payload chat: {e}"))?;
+    let owned_key = api_key.to_string();
+    let fallback_model = payload
+        .get("model")
+        .and_then(|m| m.as_str())
+        .unwrap_or(DEFAULT_MODEL_ID)
+        .to_string();
+
+    let (status_code, raw_text) = tauri::async_runtime::spawn_blocking(move || {
+        http_post_json_blocking(&endpoint, &owned_key, &body_bytes, timeout_secs)
+    })
+    .await
+    .map_err(|e| format!("Task jaringan AI terhenti: {e}"))??;
+
+    let parsed: serde_json::Value = serde_json::from_str(&raw_text).unwrap_or(serde_json::Value::Null);
+    if !(200..300).contains(&status_code) || parsed.get("error").is_some() {
+        return Err(format_openrouter_http_error(status_code, &parsed, &raw_text));
+    }
+
+    let model = parsed
+        .get("model")
+        .and_then(|m| m.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback_model)
+        .to_string();
+
+    Ok((parsed, model))
+}
+
+async fn send_openrouter_request(
+    base_url: &str,
+    api_key: &str,
+    payload: &serde_json::Value,
+    timeout_secs: u64,
+) -> Result<(String, String), String> {
+    let (parsed, model) = send_openrouter_raw(base_url, api_key, payload, timeout_secs).await?;
+    let content = extract_reply_content(&parsed, true)
+        .ok_or_else(|| "Respons OpenRouter tidak berisi teks balasan yang valid.".to_string())?;
+    Ok((content, model))
+}
+
+pub async fn chat_openrouter_in_dir(
+    dir: &Path,
+    messages: Vec<AiChatMessage>,
+    include_context: bool,
+    nutrition_summary: Option<String>,
+) -> Result<AiChatReply, String> {
+    let cfg = read_stored_config(dir)?.ok_or_else(|| {
+        "Konfigurasi AI belum diatur. Klik ikon Settings (gerigi) untuk mengatur password dan OpenRouter API Key."
+            .to_string()
+    })?;
+    if cfg.api_key.trim().is_empty() {
+        return Err(
+            "OpenRouter API Key belum diisi. Klik ikon Settings (gerigi) untuk memasukkan API Key."
+                .to_string(),
+        );
+    }
+    if !messages
+        .iter()
+        .any(|m| m.role.trim() == "user" && !m.content.trim().is_empty())
+    {
+        return Err("Pesan tidak boleh kosong.".to_string());
+    }
+
+    let model_id = if cfg.model_id.trim().is_empty() {
+        default_model_id()
+    } else {
+        cfg.model_id.trim().to_string()
+    };
+    let payload = build_openrouter_payload(
+        &messages,
+        include_context,
+        nutrition_summary.as_deref(),
+        &model_id,
+    );
+
+    let (content, resolved_model) =
+        send_openrouter_request(&cfg.base_url, &cfg.api_key, &payload, 60).await?;
+
+    Ok(AiChatReply {
+        content,
+        model: resolved_model,
+    })
+}
+
+pub async fn test_connection_in_dir(
+    dir: &Path,
+    password: &str,
+    api_key_override: Option<String>,
+    model_id_override: Option<String>,
+) -> Result<AiTestResult, String> {
+    let cfg = require_verified_config(dir, password)?;
+    let effective_key = api_key_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| cfg.api_key.trim().to_string());
+    if effective_key.is_empty() {
+        return Err("Masukkan OpenRouter API Key terlebih dahulu sebelum melakukan tes koneksi.".to_string());
+    }
+
+    let effective_model = model_id_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if cfg.model_id.trim().is_empty() {
+                default_model_id()
+            } else {
+                cfg.model_id.trim().to_string()
+            }
+        });
+
+    let payload = serde_json::json!({
+        "model": effective_model,
+        "messages": [{ "role": "user", "content": "Reply with OK." }],
+        "max_tokens": 128,
+        "temperature": 0,
+    });
+
+    let started = std::time::Instant::now();
+    let (parsed, resolved_model) =
+        send_openrouter_raw(&cfg.base_url, &effective_key, &payload, 20).await?;
+    let elapsed_ms = started.elapsed().as_millis();
+
+    if extract_reply_content(&parsed, true).is_none() && !has_valid_choice_without_error(&parsed) {
+        return Err("Respons OpenRouter tidak memuat choices yang valid.".to_string());
+    }
+
+    Ok(AiTestResult {
+        ok: true,
+        model: resolved_model.clone(),
+        message: format!("Koneksi berhasil! Terhubung ke OpenRouter ({resolved_model}) · {elapsed_ms} ms"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ns_m1_ai_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn salted_sha256_hash_and_verify_uniqueness() {
+        assert!(hash_password("abc").is_err());
+        let h1 = hash_password("secret123").unwrap();
+        let h2 = hash_password("secret123").unwrap();
+        assert_ne!(h1, h2, "each hash must generate a unique random salt");
+        assert!(verify_password("secret123", &h1));
+        assert!(verify_password("secret123", &h2));
+        assert!(!verify_password("wrongpass", &h1));
+        assert!(!verify_password("secret123", "bad$format"));
+    }
+
+    #[test]
+    fn password_gate_lifecycle_unlock_save_change_and_reset() {
+        let dir = temp_test_dir("lifecycle");
+
+        let st0 = get_status_in_dir(&dir);
+        assert!(!st0.has_password);
+        assert!(!st0.has_api_key);
+        assert_eq!(st0.model_id, DEFAULT_MODEL_ID);
+        assert!(unlock_config_in_dir(&dir, "pass1234").is_err());
+
+        let st1 = set_password_in_dir(&dir, None, "pass1234").unwrap();
+        assert!(st1.has_password);
+        assert!(!st1.has_api_key);
+
+        assert!(unlock_config_in_dir(&dir, "wrong").is_err());
+        assert!(save_config_in_dir(
+            &dir,
+            "wrong",
+            "sk-or-v1-secret",
+            "deepseek/deepseek-v4.1-flash",
+            None
+        )
+        .is_err());
+
+        let st2 = save_config_in_dir(
+            &dir,
+            "pass1234",
+            "sk-or-v1-secret-999",
+            "openai/gpt-4o-mini",
+            None,
+        )
+        .unwrap();
+        assert!(st2.has_password);
+        assert!(st2.has_api_key);
+        assert_eq!(st2.model_id, "openai/gpt-4o-mini");
+        let st2_json = serde_json::to_string(&st2).unwrap();
+        assert!(!st2_json.contains("sk-or-v1-secret-999"));
+
+        let unlocked = unlock_config_in_dir(&dir, "pass1234").unwrap();
+        assert_eq!(unlocked.api_key, "sk-or-v1-secret-999");
+        assert_eq!(unlocked.model_id, "openai/gpt-4o-mini");
+
+        assert!(set_password_in_dir(&dir, Some("wrong"), "newpass99").is_err());
+        set_password_in_dir(&dir, Some("pass1234"), "newpass99").unwrap();
+        assert!(unlock_config_in_dir(&dir, "pass1234").is_err());
+        let unlocked2 = unlock_config_in_dir(&dir, "newpass99").unwrap();
+        assert_eq!(unlocked2.api_key, "sk-or-v1-secret-999");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(config_path(&dir)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let st3 = reset_config_in_dir(&dir).unwrap();
+        assert!(!st3.has_password);
+        assert!(!st3.has_api_key);
+        assert!(!config_path(&dir).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn openrouter_payload_respects_context_and_drops_client_system_roles() {
+        let msgs = vec![
+            AiChatMessage {
+                role: "system".to_string(),
+                content: "INJECTED".to_string(),
+            },
+            AiChatMessage {
+                role: "user".to_string(),
+                content: "Analisis menu saya".to_string(),
+            },
+            AiChatMessage {
+                role: "assistant".to_string(),
+                content: "Energi 1800 kcal.".to_string(),
+            },
+            AiChatMessage {
+                role: "user".to_string(),
+                content: "Cukup protein?".to_string(),
+            },
+        ];
+        let payload_with =
+            build_openrouter_payload(&msgs, true, Some("Energy: 1800 kcal"), DEFAULT_MODEL_ID);
+        let arr = payload_with["messages"].as_array().unwrap();
+        assert_eq!(arr.len(), 4);
+        assert_eq!(arr[0]["role"], "system");
+        assert!(arr[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Energy: 1800 kcal"));
+        assert!(!arr[0]["content"].as_str().unwrap().contains("INJECTED"));
+
+        let payload_without =
+            build_openrouter_payload(&msgs, false, Some("Energy: 1800 kcal"), DEFAULT_MODEL_ID);
+        assert!(!payload_without["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Energy: 1800 kcal"));
+    }
+
+    #[test]
+    fn base_url_validator_blocks_plain_http_remote() {
+        assert_eq!(
+            validate_base_url("https://openrouter.ai/api/v1/").unwrap(),
+            "https://openrouter.ai/api/v1"
+        );
+        assert_eq!(
+            validate_base_url("http://127.0.0.1:8080/v1").unwrap(),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert!(validate_base_url("http://example.com/v1").is_err());
+    }
+
+    #[test]
+    fn local_loopback_http_client_sends_headers_and_handles_200_and_401() {
+        let dir = temp_test_dir("loopback");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}/api/v1");
+
+        set_password_in_dir(&dir, None, "pass1234").unwrap();
+        save_config_in_dir(&dir, "pass1234", "sk-test-local-key", DEFAULT_MODEL_ID, Some(&base_url))
+            .unwrap();
+
+        let srv = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req_buf = [0u8; 8192];
+                let n = stream.read(&mut req_buf).unwrap();
+                let req_text = String::from_utf8_lossy(&req_buf[..n]).to_string();
+                let req_lower = req_text.to_ascii_lowercase();
+                assert!(req_text.starts_with("POST /api/v1/chat/completions HTTP/1."));
+                assert!(req_lower.contains("authorization: bearer sk-test-local-key"));
+                assert!(req_lower.contains("x-title: nutrisurvey-m1"));
+                let (status, json_body) = if idx == 0 {
+                    (
+                        "200 OK",
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"Asupan energi 1850 kcal sudah baik."}}]}"#,
+                    )
+                } else {
+                    ("401 Unauthorized", r#"{"error":{"message":"Invalid key"}}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let rt = tauri::async_runtime::block_on(async {
+            let reply = chat_openrouter_in_dir(
+                &dir,
+                vec![AiChatMessage {
+                    role: "user".to_string(),
+                    content: "Cek menu".to_string(),
+                }],
+                true,
+                Some("Energy: 1850 kcal".to_string()),
+            )
+            .await
+            .expect("200 OK reply");
+            assert_eq!(reply.model, "deepseek/deepseek-v4.1-flash");
+            assert!(reply.content.contains("1850 kcal"));
+
+            let err = test_connection_in_dir(&dir, "pass1234", None, None)
+                .await
+                .unwrap_err();
+            assert!(err.contains("HTTP 401"), "unexpected error: {err}");
+        });
+        let _ = rt;
+        srv.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_reply_content_and_reasoning_model_test_connection() {
+        let v_str = serde_json::json!({ "choices": [{ "message": { "content": "Halo" } }] });
+        assert_eq!(extract_reply_content(&v_str, false).as_deref(), Some("Halo"));
+
+        let v_parts = serde_json::json!({
+            "choices": [{ "message": { "content": [{ "type": "text", "text": "Bagian 1" }, { "type": "text", "text": "Bagian 2" }] } }]
+        });
+        assert_eq!(extract_reply_content(&v_parts, false).as_deref(), Some("Bagian 1\nBagian 2"));
+
+        let v_reason = serde_json::json!({
+            "choices": [{ "message": { "content": "", "reasoning": "Thinking step OK" } }]
+        });
+        assert_eq!(extract_reply_content(&v_reason, false), None);
+        assert_eq!(extract_reply_content(&v_reason, true).as_deref(), Some("Thinking step OK"));
+
+        let v_details = serde_json::json!({
+            "choices": [{ "message": { "content": null, "reasoning_details": [{ "summary": "Detail ringkas" }] } }]
+        });
+        assert_eq!(extract_reply_content(&v_details, true).as_deref(), Some("Detail ringkas"));
+
+        // End-to-end test_connection_in_dir against reasoning-only reply & HTTP 200 JSON error
+        let dir = temp_test_dir("reasoning_test");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}/api/v1");
+        set_password_in_dir(&dir, None, "pass1234").unwrap();
+        save_config_in_dir(&dir, "pass1234", "sk-test-reason", DEFAULT_MODEL_ID, Some(&base_url)).unwrap();
+
+        fn read_full_http_request(stream: &mut std::net::TcpStream) -> String {
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 2048];
+            let mut expected_total: Option<usize> = None;
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if expected_total.is_none() {
+                    if let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let hdr_str = String::from_utf8_lossy(&buf[..hdr_end]);
+                        let content_len = hdr_str
+                            .lines()
+                            .find_map(|ln| {
+                                let (k, v) = ln.split_once(':')?;
+                                k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        expected_total = Some(hdr_end + 4 + content_len);
+                    }
+                }
+                if let Some(tot) = expected_total {
+                    if buf.len() >= tot {
+                        break;
+                    }
+                }
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        }
+
+        let srv = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req_text = read_full_http_request(&mut stream);
+                let body_start = req_text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(0);
+                let req_json: serde_json::Value =
+                    serde_json::from_str(&req_text[body_start..]).unwrap_or(serde_json::Value::Null);
+                assert!(req_json["max_tokens"].as_u64().unwrap_or(0) >= 64);
+
+                let json_body = if idx == 0 {
+                    r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"","reasoning":"Analyzing prompt..."}}]}"#
+                } else {
+                    r#"{"error":{"message":"Provider overloaded"}}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let _ = tauri::async_runtime::block_on(async {
+            let res = test_connection_in_dir(&dir, "pass1234", None, None).await.expect("reasoning reply must succeed");
+            assert!(res.ok);
+            assert!(res.message.contains("Koneksi berhasil! Terhubung ke OpenRouter"));
+            assert!(res.message.contains("deepseek/deepseek-v4.1-flash"));
+
+            let err = test_connection_in_dir(&dir, "pass1234", None, None).await.unwrap_err();
+            assert!(err.contains("HTTP 200") && err.contains("Provider overloaded"), "got: {err}");
+        });
+        srv.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

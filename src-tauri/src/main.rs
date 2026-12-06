@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub mod ai;
 pub mod autosave;
 pub mod core;
 
@@ -2006,6 +2007,77 @@ fn clear_autosave_snapshots_cmd(app: tauri::AppHandle) -> Result<usize, String> 
     autosave::clear_snapshots_in_dir(&dir)
 }
 
+fn resolve_ai_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed resolving app data dir: {e}"))
+}
+
+#[tauri::command]
+fn ai_get_status_cmd(app: tauri::AppHandle) -> Result<ai::AiStatus, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    Ok(ai::get_status_in_dir(&dir))
+}
+
+#[tauri::command]
+fn ai_set_password_cmd(
+    app: tauri::AppHandle,
+    new_password: String,
+    current_password: Option<String>,
+) -> Result<ai::AiStatus, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::set_password_in_dir(&dir, current_password.as_deref(), &new_password)
+}
+
+#[tauri::command]
+fn ai_unlock_config_cmd(
+    app: tauri::AppHandle,
+    password: String,
+) -> Result<ai::AiUnlockedConfig, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::unlock_config_in_dir(&dir, &password)
+}
+
+#[tauri::command]
+fn ai_save_config_cmd(
+    app: tauri::AppHandle,
+    password: String,
+    api_key: String,
+    model_id: String,
+    base_url: Option<String>,
+) -> Result<ai::AiStatus, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::save_config_in_dir(&dir, &password, &api_key, &model_id, base_url.as_deref())
+}
+
+#[tauri::command]
+fn ai_reset_config_cmd(app: tauri::AppHandle) -> Result<ai::AiStatus, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::reset_config_in_dir(&dir)
+}
+
+#[tauri::command]
+async fn ai_chat_cmd(
+    app: tauri::AppHandle,
+    messages: Vec<ai::AiChatMessage>,
+    include_context: bool,
+    nutrition_summary: Option<String>,
+) -> Result<ai::AiChatReply, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::chat_openrouter_in_dir(&dir, messages, include_context, nutrition_summary).await
+}
+
+#[tauri::command]
+async fn ai_test_connection_cmd(
+    app: tauri::AppHandle,
+    password: String,
+    api_key: Option<String>,
+    model_id: Option<String>,
+) -> Result<ai::AiTestResult, String> {
+    let dir = resolve_ai_config_dir(&app)?;
+    ai::test_connection_in_dir(&dir, &password, api_key, model_id).await
+}
+
 struct ExitGuard(AtomicBool);
 
 #[tauri::command]
@@ -2100,6 +2172,13 @@ fn main() {
             load_autosave_snapshot_cmd,
             delete_autosave_snapshot_cmd,
             clear_autosave_snapshots_cmd,
+            ai_get_status_cmd,
+            ai_set_password_cmd,
+            ai_unlock_config_cmd,
+            ai_save_config_cmd,
+            ai_reset_config_cmd,
+            ai_chat_cmd,
+            ai_test_connection_cmd,
             confirm_app_exit_cmd
         ])
         .build(tauri::generate_context!())

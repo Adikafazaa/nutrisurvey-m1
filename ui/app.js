@@ -51,7 +51,16 @@ import {
   renderHistorySidebar,
 } from "./autosave.js";
 import {
+  configureAiChatbot,
+  initAiChatbot,
+  toggleAiSidebar,
+  isAiSidebarOpen,
+  setAiSidebarOpen,
+  openAiSettingsModal,
+} from "./ai_chatbot.js";
+import {
   isModalOpen,
+  showModal,
   closeModal,
   handleTopModalUndoKeydown,
   openFoodSelectModal,
@@ -103,6 +112,26 @@ configureAutosave({
     populateRecGroups(false);
     syncWorkspace();
     restoreGridFocus();
+  },
+  onUiSync: () => updateHeaderUI(),
+});
+
+configureAiChatbot({
+  invoke,
+  showModal,
+  closeModal,
+  infoModal: openMessageModal,
+  onToggleSidebar: () => {
+    closeMenus();
+    updateHeaderUI();
+    requestAnimationFrame(() => {
+      if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
+    });
+  },
+  onResizeSidebar: () => {
+    requestAnimationFrame(() => {
+      if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
+    });
   },
   onUiSync: () => updateHeaderUI(),
 });
@@ -831,6 +860,9 @@ setHeaderHandlers({
     });
   },
   openHelp: openHelpModal,
+  toggleAiSidebar,
+  isAiSidebarOpen,
+  openAiSettings: openAiSettingsModal,
   recompute: syncWorkspace,
 });
 
@@ -886,6 +918,12 @@ window.addEventListener("keydown", (e) => {
       restoreGridFocus();
       return;
     }
+    if (isAiSidebarOpen()) {
+      e.preventDefault();
+      setAiSidebarOpen(false);
+      restoreGridFocus();
+      return;
+    }
   }
   const zoomMod = e.ctrlKey || e.metaKey;
   if (zoomMod && !e.altKey) {
@@ -915,6 +953,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (isEditingCell()) return;
+  if (e.target?.closest?.("#ai-chatbot-pane")) return;
   if (isGridContextMenuOpen() && handleGridContextMenuKeydown(e)) return;
 
   const ctrl = e.ctrlKey || e.metaKey;
@@ -1045,6 +1084,7 @@ updateHeaderUI();
 renderGrid();
 renderAnalysisPanel();
 renderHistorySidebar();
+initAiChatbot();
 refreshAutosaveList().catch(() => {});
 window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
   if (!state.dirty) {
