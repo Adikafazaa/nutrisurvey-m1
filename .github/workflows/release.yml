@@ -14,13 +14,73 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: true
+
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish or update Beta release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+        run: |
+          cat <<'EOF' > release_notes.md
+          ## NutriSurvey M1 __TAG__ — Beta Version
+
+          > **Status Rilis: Public Beta (`Pre-release`)**
+          > Ini adalah rilis **Beta publik** NutriSurvey M1 (porting NutriSurvey Native 1:1 berbasis Tauri v2 + Rust Core dengan optimasi produktivitas Gelombang 1–3, security hardening QC, serta dukungan awal macOS Apple Silicon M1).
+
+          ### Apa yang Sudah Siap & Teruji
+          - **Paritas Kalkulasi & Data 1:1:** Area A/B/C terverifikasi `0 [FAIL]` terhadap NutriSurvey Native (parser/eksport `.dat`/`.rcd`/`.epl`, panel TA/A%/FA/MA/NC, TEnergy, Anthropometry LMS/NCHS, Deficit Supply, Food Group Distribution, Shopping List, Adjusting Energy, Analysis Several Records, TSearch, Sorting).
+          - **Fitur Produktivitas (Gelombang 1–3):** Virtualisasi grid & tabel cepat, *Zoom* (`View`), Undo/Redo lintas grid & modal, kolom *Search* kontekstual di dialog tabel, *Unsaved File History* (*autosave*), **Auto SUM (`Σ SUM`)**, serta pemblokiran menu klik kanan bawaan WebView.
+          - **Keamanan & Kompatibilitas:** Content Security Policy (CSP) lokal, validasi anti-*path-traversal* untuk berkas `.rcd`/`.fta`/`autosave`, serta resolver dataset *case-insensitive* untuk filesystem macOS APFS.
+
+          ### Catatan Keterbatasan Versi Beta
+          - **Belum *Code-Signed* / *Notarized*:** Installer Windows (`.exe`/`.msi`) belum ditandatangani sertifikat komersial (*SmartScreen* dapat muncul -> **More info → Run anyway**), dan bundle macOS `.app`/`.dmg` belum dinotarisasi Apple Developer (skrip terminal macOS otomatis membersihkan flag karantina via `xattr -cr`).
+          - **Ikon Aplikasi macOS Sementara:** `icon.icns` pada versi Beta ini masih hasil *upscale* sementara sambil menunggu aset master HD.
+          - **Dukungan macOS M1:** Build macOS dikompilasi native untuk Apple Silicon (`aarch64-apple-darwin`) melalui runner `macos-15`; pengujian langsung pada perangkat macOS fisik masih berlangsung.
+          - **Backup Data:** Disarankan mencadangkan berkas `.epl` atau `.dat` penting Anda sebelum uji coba Beta.
+
+          ---
+
+          ### Instalasi Cepat via Terminal (1 Baris)
+
+          **macOS Apple Silicon (M1/M2/M3+ — Terminal / Bash / Zsh):**
+          ```bash
+          curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
+          ```
+
+          **Windows (PowerShell):**
+          ```powershell
+          irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex
+          ```
+
+          **Windows (Command Prompt / CMD):**
+          ```cmd
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex"
+          ```
+
+          > **Catatan Dataset:** Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel; pilih folder datanya lewat tombol **Select data folder...** setelah aplikasi dibuka.
+          *(Jika aset installer `.dmg`/`.exe`/`.msi` belum tampak di bawah, job build GitHub Actions sedang berjalan dan akan melampirkannya otomatis dalam beberapa menit.)*
+          EOF
+          sed -i "s|__TAG__|${TAG}|g" release_notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
+          else
+            gh release create "$TAG" --target "${GITHUB_SHA}" --title "NutriSurvey M1 ${TAG} (Beta)" --notes-file release_notes.md --prerelease
+          fi
+
   publish-tauri:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-14
+          - platform: macos-15
             target: aarch64-apple-darwin
             args: '--target aarch64-apple-darwin'
           - platform: windows-latest
@@ -48,30 +108,14 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Build and publish Tauri release
+      - name: Build and attach Tauri bundle
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: npx --yes @tauri-apps/cli@2
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
-          releaseName: "NutriSurvey M1 ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}"
-          releaseBody: |
-            ## NutriSurvey M1 (${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }})
-
-            ### Instalasi Cepat via Terminal (1 Baris)
-
-            **macOS Apple Silicon (M1/M2/M3+ — Terminal / Bash / Zsh):**
-            ```bash
-            curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
-            ```
-
-            **Windows (PowerShell):**
-            ```powershell
-            irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex
-            ```
-
-            > **Catatan:** Data NutriSurvey asli (`bls.dat`, `sprache.dat`, `*.rcd`) tidak dibundel; pilih folder datanya melalui tombol **Select data folder...** setelah aplikasi dibuka.
+          releaseName: "NutriSurvey M1 ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }} (Beta)"
           releaseDraft: false
-          prerelease: false
+          prerelease: true
           args: ${{ matrix.args }}

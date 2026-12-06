@@ -2,6 +2,9 @@
 
 Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bls.dat`, `sprache.dat`, `gruppen.dat`, `*.rcd`, `*.epl`) dengan core kalkulasi gizi 1:1 terverifikasi di Rust.
 
+> **Status Rilis Saat Ini: `v1.0.0 (Beta / Pre-release)`**
+> Versi ini merupakan rilis **Beta publik** (belum memiliki *code-signing*/*notarization* Windows & Apple Developer, ikon macOS `.icns` masih *upscale* sementara, dan dukungan Apple Silicon M1 terus diuji). Selalu cadangkan berkas `.epl`/`.dat` penting Anda sebelum menguji.
+
 ## Instalasi Cepat via Terminal (1 Baris)
 
 ### macOS Apple Silicon (M1/M2/M3+ — Terminal / Bash / Zsh)
@@ -10,7 +13,7 @@ Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bl
 curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
 ```
 
-Skrip di atas otomatis mengunduh installer `.dmg` terbaru dari [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest), menyalin `NutriSurvey M1.app` ke folder Applications, dan membersihkan atribut karantina Gatekeeper.
+Skrip di atas otomatis mengunduh installer `.dmg` terbaru (termasuk rilis Beta) dari [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases), menyalin `NutriSurvey M1.app` ke folder Applications, dan membersihkan atribut karantina Gatekeeper.
 
 ### Windows (PowerShell)
 
@@ -28,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 
 ## Download Installer Manual
 
-Unduh langsung berkas `.dmg` (macOS Apple Silicon) atau `.exe` / `.msi` (Windows x64) dari halaman [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest).
+Unduh langsung berkas `.dmg` (macOS Apple Silicon) atau `.exe` / `.msi` (Windows x64) dari halaman [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases).
 
 Jika macOS menampilkan peringatan aplikasi dari pengembang tak dikenal (*unidentified developer* / *damaged*) setelah salin manual dari `.dmg`, jalankan sekali di Terminal:
 

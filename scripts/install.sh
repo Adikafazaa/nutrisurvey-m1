@@ -23,7 +23,7 @@ if [ -n "$VERSION" ]; then
   esac
   API_URL="https://api.github.com/repos/${REPO}/releases/tags/${TAG}"
 else
-  API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+  API_URL="https://api.github.com/repos/${REPO}/releases?per_page=10"
 fi
 
 echo "==> Mengambil metadata rilis dari GitHub (${API_URL})..."
