@@ -111,7 +111,19 @@ function getMenuItems(key) {
       disabled: dis,
       fn: () => handlers.openRecent?.(p),
     }));
+    const setupItems = dis
+      ? [
+          {
+            label: "Select &data folder...",
+            title: "Pilih folder database NutriSurvey (bls.dat, sprache.dat) terlebih dahulu",
+            disabled: false,
+            fn: () => handlers.selectFolder?.(),
+          },
+          { sep: true },
+        ]
+      : [];
     return [
+      ...setupItems,
       { label: "&New", sc: `${mod}+N`, disabled: dis, fn: () => handlers.newPlan?.() },
       { label: "&Open...", sc: `${mod}+O`, disabled: dis, fn: () => handlers.openPlan?.() },
       { label: "&Save", sc: `${mod}+S`, disabled: dis, fn: () => handlers.savePlan?.(false) },
@@ -225,6 +237,7 @@ function renderPopupItem(it, onClose) {
   b.className = "popup-item";
   b.disabled = Boolean(it.disabled);
   if (it.title) b.title = it.title;
+  else if (it.disabled && !state.loaded) b.title = "Pilih data folder terlebih dahulu";
   const rightTag = it.submenu ? `<span class="sc">▸</span>` : it.sc ? `<span class="sc">${escHtml(it.sc)}</span>` : "";
   b.innerHTML = `<span>${mn.html}</span>${rightTag}`;
   if (!it.submenu) {
@@ -627,6 +640,17 @@ export function updateHeaderUI() {
   const fullTitle = state.currentFilePath ? `NutriSurvey - ${state.currentFilePath}` : "NutriSurvey";
   document.title = fullTitle;
   window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.(fullTitle)?.catch(() => {});
+
+  const statusEl = document.getElementById("status-text");
+  if (statusEl) {
+    statusEl.classList?.toggle?.("status-pill-attention", !state.loaded);
+    if (!state.loaded) {
+      statusEl.textContent = "⚠ Pilih data folder terlebih dahulu...";
+      statusEl.title = "Pilih folder database NutriSurvey (bls.dat, sprache.dat) untuk mengaktifkan menu File & kalkulasi";
+    } else {
+      statusEl.title = "Klik untuk mengganti folder database NutriSurvey";
+    }
+  }
 
   const recLabel = (state.recFile || "DGE2000").replace(/\.rcd$/i, "").toUpperCase();
   const rfl = document.getElementById("rec-file-label");

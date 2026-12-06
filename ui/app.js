@@ -733,8 +733,12 @@ function triggerAutoSum() {
 
 setHeaderHandlers({
   selectFolder: async () => {
-    const dir = await open({ directory: true, multiple: false });
-    if (dir) await loadFolder(dir);
+    try {
+      const dir = await open({ directory: true, multiple: false });
+      if (dir) await loadFolder(dir);
+    } catch (err) {
+      openMessageModal({ title: "Data Folder Error", message: String(err) });
+    }
   },
   newPlan,
   openPlan,
@@ -1052,6 +1056,20 @@ window.__TAURI__?.window?.getCurrentWindow?.()?.onCloseRequested?.((event) => {
 window.__TAURI__?.event?.listen?.("app-exit-requested", () => {
   exitApp(true);
 })?.catch?.(() => {});
-if (state.dataDir) {
-  loadFolder(state.dataDir).catch(() => {});
+async function initDataDirOnStartup() {
+  if (state.dataDir) {
+    try {
+      await loadFolder(state.dataDir);
+    } catch {}
+  }
+  if (!state.loaded) {
+    try {
+      const detected = await invoke("detect_default_data_dir_cmd");
+      if (typeof detected === "string" && detected) await loadFolder(detected);
+    } catch {}
+  }
+  if (!state.loaded) {
+    updateHeaderUI();
+  }
 }
+initDataDirOnStartup();

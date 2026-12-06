@@ -1773,6 +1773,48 @@ fn resolve_autosave_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(base.join("autosave"))
 }
 
+fn has_dataset_files(dir: &std::path::Path) -> bool {
+    dir.is_dir()
+        && resolve_data_file(dir, "bls.dat").is_file()
+        && resolve_data_file(dir, "sprache.dat").is_file()
+}
+
+fn push_dataset_subcandidates(out: &mut Vec<PathBuf>, base: PathBuf, subdirs: &[&str]) {
+    out.push(base.clone());
+    for sub in subdirs {
+        out.push(base.join(sub));
+    }
+}
+
+#[tauri::command]
+fn detect_default_data_dir_cmd(app: tauri::AppHandle) -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        push_dataset_subcandidates(&mut candidates, res_dir, &["data", "nutrisurvey", "NUTRISURVEY"]);
+    }
+    if let Ok(app_dir) = app.path().app_data_dir() {
+        push_dataset_subcandidates(&mut candidates, app_dir, &["data", "nutrisurvey", "NUTRISURVEY"]);
+    }
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        push_dataset_subcandidates(&mut candidates, exe_dir, &["data", "NUTRISURVEY"]);
+    }
+    if let Ok(doc_dir) = app.path().document_dir() {
+        candidates.push(doc_dir.join("NutriSurvey"));
+        candidates.push(doc_dir.join("NUTRISURVEY"));
+    }
+    if let Ok(home_dir) = app.path().home_dir() {
+        candidates.push(home_dir.join("NutriSurvey"));
+        candidates.push(home_dir.join("NUTRISURVEY"));
+    }
+    candidates
+        .into_iter()
+        .find(|cand| has_dataset_files(cand))
+        .map(|cand| cand.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn save_autosave_snapshot_cmd(
     app: tauri::AppHandle,
@@ -1843,6 +1885,7 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             load_dataset,
+            detect_default_data_dir_cmd,
             search_foods_advanced_cmd,
             compute_nutrient_stats_for_groups_cmd,
             search_foods_nutrients_cmd,
@@ -2093,5 +2136,21 @@ mod context_menu_tests {
         assert_eq!(clamp_ui_zoom(2.0), Ok(1.50));
         assert!(clamp_ui_zoom(f64::NAN).is_err());
         assert!(clamp_ui_zoom(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn has_dataset_files_checks_bls_and_sprache_case_insensitively() {
+        let base = std::env::temp_dir().join(format!("ns_m1_detect_dir_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        assert!(!has_dataset_files(&base));
+
+        fs::write(base.join("BLS.DAT"), b"x").unwrap();
+        assert!(!has_dataset_files(&base));
+
+        fs::write(base.join("SPRACHE.DAT"), b"y").unwrap();
+        assert!(has_dataset_files(&base));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

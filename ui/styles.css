@@ -1,95 +1,51 @@
 :root {
-  color-scheme: light dark;
-  --bg: #f5f5f7;
-  --card: #ffffff;
-  --surface-sub: #efeff2;
-  --surface-header: #f2f2f5;
-  --border: #d2d2d7;
-  --border-strong: #bdbdc4;
-  --text: #1d1d1f;
-  --muted: #6e6e73;
-  --accent: #0071e3;
-  --accent-soft: rgba(0, 113, 227, 0.12);
-  --selection-bg: rgba(0, 113, 227, 0.08);
-  --heading-row-bg: rgba(0, 113, 227, 0.06);
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --card: #2c2c2e;
+  --surface-sub: #242426;
+  --surface-header: #262629;
+  --border: #3a3a3c;
+  --border-strong: #4e4e52;
+  --text: #f5f5f7;
+  --muted: #98989d;
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.22);
+  --selection-bg: rgba(10, 132, 255, 0.14);
+  --heading-row-bg: rgba(10, 132, 255, 0.10);
   /* 100% opaque equivalents for sticky spreadsheet cells so scrolled layers never bleed through */
-  --grid-hdr-active-bg: #d5e3f3;
-  --grid-selection-bg: #ebf4fd;
-  --grid-heading-bg: #f0f6fd;
-  --grid-autosum-bg: #eef4fb;
-  --grid-autosum-border: rgba(0, 113, 227, 0.35);
-  --lf-sticky-bg: #ffffff;
-  --lf-sticky-hdr-bg: #f2f2f5;
-  --lf-sticky-hover-bg: #ebf4fd;
-  --lf-sticky-sel-bg: #e0eefc;
-  --lf-sticky-sel-hover-bg: #d4e8fc;
-  --scroll-track: #e9e9ee;
-  --scroll-thumb: #b4b4bd;
-  --scroll-thumb-hover: #8e8e98;
-  --danger: #d70015;
-  --ok: #1b8a3c;
-  --warn: #b26b00;
-  --btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.06);
-  --btn-shadow-hover: 0 1.5px 3px rgba(0, 0, 0, 0.12), 0 0.5px 1px rgba(0, 0, 0, 0.07);
-  --btn-shadow-active: inset 0 1px 2px rgba(0, 0, 0, 0.12);
-  --btn-shadow-primary: 0 1px 2px rgba(0, 113, 227, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.10);
-  --group-bg: #f1f2f5;
-  --group-bg-nested: #e7e9ee;
-  --group-border: rgba(0, 0, 0, 0.11);
-  --toolbar-sep: rgba(0, 0, 0, 0.14);
+  --grid-hdr-active-bg: #203b58;
+  --grid-selection-bg: #27384b;
+  --grid-heading-bg: #293543;
+  --grid-autosum-bg: #263240;
+  --grid-autosum-border: rgba(10, 132, 255, 0.42);
+  --lf-sticky-bg: #2c2c2e;
+  --lf-sticky-hdr-bg: #262629;
+  --lf-sticky-hover-bg: #27384b;
+  --lf-sticky-sel-bg: #253f5c;
+  --lf-sticky-sel-hover-bg: #214973;
+  --scroll-track: #232325;
+  --scroll-thumb: #55555a;
+  --scroll-thumb-hover: #74747b;
+  --danger: #ff453a;
+  --ok: #30d158;
+  --warn: #ffd60a;
+  --btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+  --btn-shadow-hover: 0 1.5px 3px rgba(0, 0, 0, 0.44), inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+  --btn-shadow-active: inset 0 1px 2px rgba(0, 0, 0, 0.48);
+  --btn-shadow-primary: 0 1px 2px rgba(0, 0, 0, 0.40), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --group-bg: #232326;
+  --group-bg-nested: #1c1c1f;
+  --group-border: rgba(255, 255, 255, 0.09);
+  --toolbar-sep: rgba(255, 255, 255, 0.16);
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   --font-xs: 11px;
   --font-sm: 11.5px;
   --font-base: 12px;
   --font-title: 12.5px;
-  --pg-zebra-bg: #f7f8fa;
-  --pg-col-border: rgba(0, 0, 0, 0.08);
-  --pg-sticky-shadow: 3px 0 6px -2px rgba(0, 0, 0, 0.10);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c1c1e;
-    --card: #2c2c2e;
-    --surface-sub: #242426;
-    --surface-header: #262629;
-    --border: #3a3a3c;
-    --border-strong: #4e4e52;
-    --text: #f5f5f7;
-    --muted: #98989d;
-    --accent: #0a84ff;
-    --accent-soft: rgba(10, 132, 255, 0.22);
-    --selection-bg: rgba(10, 132, 255, 0.14);
-    --heading-row-bg: rgba(10, 132, 255, 0.10);
-    --grid-hdr-active-bg: #203b58;
-    --grid-selection-bg: #27384b;
-    --grid-heading-bg: #293543;
-    --grid-autosum-bg: #263240;
-    --grid-autosum-border: rgba(10, 132, 255, 0.42);
-    --lf-sticky-bg: #2c2c2e;
-    --lf-sticky-hdr-bg: #262629;
-    --lf-sticky-hover-bg: #27384b;
-    --lf-sticky-sel-bg: #253f5c;
-    --lf-sticky-sel-hover-bg: #214973;
-    --scroll-track: #232325;
-    --scroll-thumb: #55555a;
-    --scroll-thumb-hover: #74747b;
-    --danger: #ff453a;
-    --ok: #30d158;
-    --warn: #ffd60a;
-    --btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
-    --btn-shadow-hover: 0 1.5px 3px rgba(0, 0, 0, 0.44), inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
-    --btn-shadow-active: inset 0 1px 2px rgba(0, 0, 0, 0.48);
-    --btn-shadow-primary: 0 1px 2px rgba(0, 0, 0, 0.40), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
-    --group-bg: #232326;
-    --group-bg-nested: #1c1c1f;
-    --group-border: rgba(255, 255, 255, 0.09);
-    --toolbar-sep: rgba(255, 255, 255, 0.16);
-    --pg-zebra-bg: #323235;
-    --pg-col-border: rgba(255, 255, 255, 0.08);
-    --pg-sticky-shadow: 3px 0 7px -2px rgba(0, 0, 0, 0.38);
-  }
+  --pg-zebra-bg: #323235;
+  --pg-col-border: rgba(255, 255, 255, 0.08);
+  --pg-sticky-shadow: 3px 0 7px -2px rgba(0, 0, 0, 0.38);
 }
 
 * {
@@ -184,6 +140,16 @@ select {
   white-space: nowrap;
 }
 .status-pill:hover { border-color: var(--accent); color: var(--text); }
+.status-pill.status-pill-attention {
+  color: var(--warn);
+  border-color: rgba(255, 214, 10, 0.55);
+  background: rgba(255, 214, 10, 0.10);
+  font-weight: 500;
+}
+.status-pill.status-pill-attention:hover {
+  border-color: var(--warn);
+  color: var(--text);
+}
 
 /* Menu Bar */
 .menubar {
@@ -2254,6 +2220,7 @@ fieldset.dlg-groupbox:has(#rz-schemes) > legend {
 
 @media print {
   :root {
+    color-scheme: light;
     --card: #ffffff !important;
     --surface: #ffffff !important;
     --surface-sub: #f3f4f6 !important;
