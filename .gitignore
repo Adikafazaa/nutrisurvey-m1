@@ -29,3 +29,6 @@ docs/testing/*.rtf
 .env
 .env.*
 ai_config.json
+*.key
+*.pem
+*secret*

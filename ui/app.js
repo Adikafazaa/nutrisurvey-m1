@@ -21,6 +21,8 @@ import {
   insertLineAtActiveRow,
   deleteSelectedContents,
   roundHalfEven,
+  formatNative,
+  tsvToHtmlTable,
   sanitizeDisplayIndices,
   clampUiZoom,
   UI_ZOOM_STEP,
@@ -120,7 +122,100 @@ function setDisplayMode(mode) {
   const prevMode = state.displayMode;
   if (prevMode === mode && getCachedWorkspaceResult(mode, state.activeCell.row)) return;
   state.displayMode = mode;
-  applyDisplayModeOrCursor(mode, { needGridRender: false, needFrozenSync: prevMode === "NC" || mode === "NC" });
+  return applyDisplayModeOrCursor(mode, { needGridRender: false, needFrozenSync: prevMode === "NC" || mode === "NC" });
+}
+
+async function copyReportToClipboard() {
+  if (!state.loaded) return false;
+  let analysis = state.displayMode === "TA" || state.displayMode === "AN"
+    ? state.workspaceResult?.analysis
+    : null;
+  if (!analysis) {
+    try {
+      const wsTa = await invoke("compute_workspace", {
+        rows: state.rows,
+        activeRow: state.activeCell.row,
+        displayIndices: state.displayIndices,
+        recFile: state.recFile,
+        recGroupIndex: state.recGroupIndex,
+        kcal: state.kcal,
+        days: state.days,
+        use123058: state.use123058,
+        targetEnergyKcal: state.targetEnergyKcal,
+        displayMode: "TA",
+      });
+      analysis = wsTa?.analysis || state.workspaceResult?.analysis || null;
+    } catch {}
+  }
+
+  const lines = [];
+  lines.push(`Food record: ${state.currentFilePath || "(Unsaved)"}`);
+  lines.push("Food\tAmount");
+  for (const r of state.rows) {
+    if (!r || r.kind === "empty") continue;
+    if (r.kind === "heading") {
+      lines.push(String(r.name || "").trim());
+    } else if (r.kind === "food") {
+      const g = r.gramsText && String(r.gramsText).trim() ? String(r.gramsText).trim() : formatNative(r.grams || 0, 1);
+      lines.push(`${r.name}\t${g} g`);
+    }
+  }
+  if (analysis?.rows?.length) {
+    lines.push("");
+    lines.push("Nutrient\tResult\tRecommended\t% Rec");
+    for (const nr of analysis.rows) {
+      if (!nr || !nr.name) continue;
+      const amt = nr.unavailable ? "-" : `${formatNative(nr.amount ?? 0, 1)} ${nr.unit || ""}`.trim();
+      const rec = nr.recommended != null ? `${formatNative(nr.recommended, 1)} ${nr.unit || ""}`.trim() : "-";
+      const pct = nr.pctOfRec != null ? `${Math.round(nr.pctOfRec)} %` : "-";
+      lines.push(`${nr.name}\t${amt}\t${rec}\t${pct}`);
+    }
+  }
+
+  const plain = lines.join("\r\n");
+  const isMac = /Mac|iPhone|iPad/i.test(typeof navigator !== "undefined" ? (navigator.platform || navigator.userAgent || "") : "");
+  if (isMac) {
+    const escRtfTxt = (s) => String(s ?? "").replace(/([\\{}])/g, "\\$1");
+    const rtfLines = lines.map((ln) => `${escRtfTxt(ln).replace(/\t/g, "\\tab ")}\\par `).join("");
+    const rtf = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\f0\\fs22\\tx4600\\tx6500\\tx8400 ${rtfLines}}`;
+    try {
+      const ok = await invoke("copy_rtf_to_clipboard", { rtf, plain });
+      if (ok) {
+        openMessageModal({ title: "Clipboard", message: "Laporan analisis gizi berhasil disalin ke clipboard." });
+        return true;
+      }
+    } catch {}
+  }
+
+  const html = tsvToHtmlTable(plain);
+  try {
+    if (html && navigator.clipboard?.write && typeof ClipboardItem !== "undefined" && typeof Blob !== "undefined") {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([plain], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        }),
+      ]);
+    } else if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(plain);
+    } else {
+      throw new Error("Clipboard API tidak tersedia.");
+    }
+    openMessageModal({ title: "Clipboard", message: "Laporan analisis gizi berhasil disalin ke clipboard." });
+    return true;
+  } catch (err) {
+    openMessageModal({ title: "Clipboard Error", message: String(err) });
+    return false;
+  }
+}
+
+async function selectDataFolder() {
+  try {
+    const dir = await open({ directory: true, multiple: false });
+    if (dir) await loadFolder(dir);
+  } catch (err) {
+    openMessageModal({ title: "Data Folder Error", message: String(err) });
+  }
 }
 
 configureAiChatbot({
@@ -141,6 +236,72 @@ configureAiChatbot({
     });
   },
   onSetDisplayMode: setDisplayMode,
+  onEditAction: (act) => {
+    if (act === "undo") return undoMutation();
+    if (act === "redo") return redoMutation();
+    if (act === "insert_empty_line") {
+      insertLineAtActiveRow();
+      return true;
+    }
+    return false;
+  },
+  onFileAction: (act) => {
+    if (act === "new") { newPlan(); return true; }
+    if (act === "open") { openPlan(); return true; }
+    if (act === "save") return savePlan(false);
+    if (act === "save_as") return savePlan(true);
+    return false;
+  },
+  onCalculationFeature: (feature) => {
+    if (feature === "energy_requirement" || feature === "bmi") {
+      openEnergyModal(() => syncWorkspace());
+      return true;
+    }
+    if (feature === "food_optimization") return openDeficitModal();
+    if (feature === "print_preview") return openPrintoutModal(true);
+    if (feature === "report_rtf") return openPrintoutModal(false);
+    if (feature === "chart") return openChartModal();
+    if (feature === "copy_report_clipboard") return copyReportToClipboard();
+    return false;
+  },
+  onFoodFeature: (feature) => {
+    if (feature === "food_selection") {
+      return openFoodSelectModal({ initialQuery: "", targetRow: state.activeCell.row });
+    }
+    if (feature === "include_new_food") {
+      return openIncludeFoodsModal(() => loadFolder(state.dataDir));
+    }
+    if (feature === "modify_food_database") {
+      return openModifyFoodDbModal(() => loadFolder(state.dataDir));
+    }
+    if (feature === "recipes") {
+      confirmDiscardOrSaveAs(() => {
+        doNewPlanReset();
+        openRecipesModal({ onDbChanged: () => loadFolder(state.dataDir) });
+      });
+      return true;
+    }
+    if (feature === "portion") {
+      if (state.rows[state.activeCell.row]?.kind === "food") {
+        return openPortionsModal(state.activeCell.row);
+      }
+      return openEditPortionSizesModal(() => loadFolder(state.dataDir));
+    }
+    return false;
+  },
+  onExtrasFeature: (feature) => {
+    if (feature === "options") {
+      openOptionsModal(() => syncWorkspace());
+      return true;
+    }
+    if (feature === "unsaved_history") {
+      setHistorySidebarOpen(true);
+      return true;
+    }
+    if (feature === "select_data_folder") return selectDataFolder();
+    return false;
+  },
+  onSyncWorkspace: syncWorkspace,
   onUiSync: () => updateHeaderUI(),
 });
 
@@ -769,14 +930,7 @@ function triggerAutoSum(mode = "auto") {
 }
 
 setHeaderHandlers({
-  selectFolder: async () => {
-    try {
-      const dir = await open({ directory: true, multiple: false });
-      if (dir) await loadFolder(dir);
-    } catch (err) {
-      openMessageModal({ title: "Data Folder Error", message: String(err) });
-    }
-  },
+  selectFolder: selectDataFolder,
   newPlan,
   openPlan,
   openRecent: openRecentPlan,

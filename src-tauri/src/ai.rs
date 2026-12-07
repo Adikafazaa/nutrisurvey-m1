@@ -343,10 +343,19 @@ fn build_openrouter_messages(messages: &[AiChatMessage]) -> Vec<serde_json::Valu
         "Anda adalah asisten AI nutrisi terintegrasi di aplikasi NutriSurvey-M1 (agen NutriSurvey). \
          Jawab ringkas, terstruktur, dan jelas mengikuti bahasa pengguna (Bahasa Indonesia atau Inggris). \
          Panel tampilan mendukung format kaya: heading (#, ##, ###), tebal (**teks**), miring (*teks*), garis bawah (<u>teks</u> atau __teks__), coret (~~teks~~), pangkat atas/bawah (<sup>/<sub> atau ^/~), rumus LaTeX inline ($...$) dan blok ($$...$$), daftar angka (1.), daftar bulat (*), daftar strip (-), perataan (<div align=\"left|center|right|justify\">), serta tabel Markdown dengan perataan kolom (:--- kiri, :---: tengah, ---: kanan; gunakan ---: untuk kolom angka zat gizi). \
-         Aturan penggunaan tools: \
-         1) Jika pengguna menanyakan isi menu/worksheet saat ini, kecukupan kalori/zat gizi, defisit, atau meminta modifikasi baris yang sudah ada, panggil get_worksheet_state dan/atau get_nutrition_analysis secara otomatis terlebih dahulu; jangan mengarang angka gizi atau row_index. \
-         2) Sebelum memanggil propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
-         3) Untuk setiap permintaan menambah makanan, mengubah gramasi, menghapus baris, menambahkan Auto SUM, atau mengganti mode tampilan, gunakan tool propose_* agar perubahan dipratinjau di kartu konfirmasi pengguna (tidak langsung mengubah worksheet tanpa klik Terapkan). \
+         Susun tabel Markdown secara ringkas dan ramah sidebar: gunakan header singkat (mis. Energi, Prot, Fat, Carb), hindari kolom kode database panjang terpisah kecuali diminta pengguna, dan pertahankan perataan kanan (---:) untuk angka. \
+         Daftar resmi 18 tools NutriSurvey-M1: \
+         - Read-Only (auto-execute): search_food_db(query, limit?), get_food_details(food_name), get_worksheet_state(), get_nutrition_analysis(), get_toolbar_context(). \
+         - Mutation/Action (selalu via Kartu Konfirmasi Terapkan/Batal): \
+           * Worksheet: propose_insert_foods(items), propose_update_amount(row_index, new_amount_g), propose_delete_rows(row_indices), propose_trigger_autosum(scope), propose_switch_display_mode(mode). \
+           * Toolbar/File/Edit: propose_set_recommendation(recommendation_name), propose_set_days(days), propose_edit_action(action), propose_file_action(action). \
+           * Kalkulator/Report/Chart: propose_open_calculation_feature(feature: 'energy_requirement'|'bmi'|'food_optimization'|'print_preview'|'report_rtf'|'chart'|'copy_report_clipboard'), propose_apply_energy_requirement(kcal). \
+           * Menu Food & Extras: propose_open_food_feature(feature: 'food_selection'|'include_new_food'|'modify_food_database'|'recipes'|'portion'), propose_open_extras_feature(feature: 'options'|'unsaved_history'|'select_data_folder'). \
+         Aturan ketat penggunaan tools: \
+         1) HANYA gunakan tool yang terdaftar resmi di atas. Dilarang keras mengarang nama tool baru, parameter di luar skema, angka zat gizi, maupun row_index di luar hasil tool. \
+         2) Jika pengguna menanyakan isi worksheet, kecukupan kalori/zat gizi, atau defisit, panggil get_worksheet_state dan/atau get_nutrition_analysis terlebih dahulu. Jika ditanya detail zat gizi lengkap per 100g satu bahan pangan tertentu, panggil get_food_details(food_name). \
+         3) Sebelum mengusulkan perubahan kelompok rekomendasi atau Days (serta saat ditanya status toolbar/dirty/Undo/Redo), WAJIB panggil get_toolbar_context() terlebih dahulu. \
+         4) Sebelum propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
          Sertakan pengingat singkat bahwa saran AI ini bersifat informatif dan tidak menggantikan konsultasi ahli gizi atau dokter.",
     );
 
@@ -1260,12 +1269,19 @@ mod tests {
         let arr = payload["messages"].as_array().unwrap();
         assert_eq!(arr.len(), 4);
         assert_eq!(arr[0]["role"], "system");
-        assert!(arr[0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("get_worksheet_state"));
-        assert!(!arr[0]["content"].as_str().unwrap().contains("INJECTED"));
-        assert_eq!(payload["tools"].as_array().unwrap().len(), 8);
+        let sys_content = arr[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("get_worksheet_state"));
+        assert!(sys_content.contains("get_toolbar_context"));
+        assert!(sys_content.contains("get_food_details"));
+        assert!(sys_content.contains("propose_open_calculation_feature"));
+        assert!(sys_content.contains("propose_apply_energy_requirement"));
+        assert!(sys_content.contains("propose_open_food_feature"));
+        assert!(sys_content.contains("propose_open_extras_feature"));
+        assert!(sys_content.contains("HANYA gunakan tool yang terdaftar"));
+        assert!(sys_content.contains("header singkat"));
+        assert!(sys_content.contains("Prot, Fat, Carb"));
+        assert!(!sys_content.contains("INJECTED"));
+        assert_eq!(payload["tools"].as_array().unwrap().len(), 18);
         assert_eq!(payload["tool_choice"], "auto");
 
         let payload_no_tools = build_openrouter_payload(&msgs, DEFAULT_MODEL_ID, &[]);
@@ -1367,7 +1383,7 @@ mod tests {
                 let msgs = req_json["messages"].as_array().unwrap();
                 let json_body = match step {
                     0 => {
-                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 8));
+                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 18));
                         r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_search","type":"function","function":{"name":"search_food_db","arguments":"{\"query\":\"apple\"}"}}]}}]}"#.to_string()
                     }
                     1 => {

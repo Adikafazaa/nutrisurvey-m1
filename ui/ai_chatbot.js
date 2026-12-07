@@ -1,4 +1,15 @@
-import { state, formatNative, commitMutation, emptyRow } from "./state.js";
+import {
+  state,
+  formatNative,
+  commitMutation,
+  emptyRow,
+  canUndo,
+  canRedo,
+  undoMutation,
+  redoMutation,
+  insertLineAtActiveRow,
+  storeCachedWorkspaceResult,
+} from "./state.js";
 import { ICONS } from "./icons.js";
 
 export const AI_WIDTH_STORAGE_KEY = "nutrisurvey_m1_ai_width";
@@ -14,6 +25,12 @@ let infoModalFn = null;
 let onToggleSidebarFn = null;
 let onResizeSidebarFn = null;
 let onSetDisplayModeFn = null;
+let onEditActionFn = null;
+let onFileActionFn = null;
+let onCalculationFeatureFn = null;
+let onFoodFeatureFn = null;
+let onExtrasFeatureFn = null;
+let onSyncWorkspaceFn = null;
 let onUiSyncFn = null;
 
 let aiSidebarOpen = false;
@@ -37,6 +54,12 @@ export function configureAiChatbot(opts = {}) {
   if ("onToggleSidebar" in opts) onToggleSidebarFn = opts.onToggleSidebar || null;
   if ("onResizeSidebar" in opts) onResizeSidebarFn = opts.onResizeSidebar || null;
   if ("onSetDisplayMode" in opts) onSetDisplayModeFn = opts.onSetDisplayMode || null;
+  if ("onEditAction" in opts) onEditActionFn = opts.onEditAction || null;
+  if ("onFileAction" in opts) onFileActionFn = opts.onFileAction || null;
+  if ("onCalculationFeature" in opts) onCalculationFeatureFn = opts.onCalculationFeature || null;
+  if ("onFoodFeature" in opts) onFoodFeatureFn = opts.onFoodFeature || null;
+  if ("onExtrasFeature" in opts) onExtrasFeatureFn = opts.onExtrasFeature || null;
+  if ("onSyncWorkspace" in opts) onSyncWorkspaceFn = opts.onSyncWorkspace || null;
   if ("onUiSync" in opts) onUiSyncFn = opts.onUiSync || null;
 }
 
@@ -308,6 +331,96 @@ function closeListTag(type) {
   return type === "ol" ? "</ol>" : "</ul>";
 }
 
+let activeTableModalCleanup = null;
+
+export function closeExpandedTableModal() {
+  activeTableModalCleanup?.();
+}
+
+export function openExpandedTableModal(tableEl) {
+  if (!tableEl || typeof document === "undefined" || !document.body) return;
+  closeExpandedTableModal();
+
+  const overlay = document.createElement("div");
+  overlay.id = "ai-table-modal-overlay";
+  overlay.className = "ai-table-modal-overlay";
+  overlay.setAttribute?.("role", "dialog");
+  overlay.setAttribute?.("aria-modal", "true");
+  overlay.setAttribute?.("aria-label", "Tabel Analisis Gizi");
+
+  const dialog = document.createElement("div");
+  dialog.className = "ai-table-modal-dialog";
+
+  const hdr = document.createElement("div");
+  hdr.className = "ai-table-modal-hdr";
+  hdr.innerHTML = `<span class="ai-table-modal-title">Tabel Analisis Gizi</span><button type="button" class="icon-btn ai-table-modal-close" title="Tutup (Esc)" aria-label="Tutup">✕</button>`;
+
+  const body = document.createElement("div");
+  body.className = "ai-table-modal-body";
+  const scrollWrap = document.createElement("div");
+  scrollWrap.className = "ai-table-scroll";
+
+  let cloned;
+  if (typeof tableEl.cloneNode === "function") {
+    cloned = tableEl.cloneNode(true);
+  } else {
+    cloned = document.createElement("table");
+    cloned.className = tableEl.className || "ai-table";
+    cloned.innerHTML = tableEl.innerHTML || "";
+  }
+  scrollWrap.appendChild(cloned);
+  body.appendChild(scrollWrap);
+
+  dialog.appendChild(hdr);
+  dialog.appendChild(body);
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      closeExpandedTableModal();
+    }
+  };
+  const cleanup = () => {
+    document.removeEventListener?.("keydown", onKeyDown, true);
+    overlay.remove?.();
+    if (activeTableModalCleanup === cleanup) activeTableModalCleanup = null;
+  };
+  activeTableModalCleanup = cleanup;
+
+  const closeBtn = hdr.querySelector?.(".ai-table-modal-close");
+  if (closeBtn) closeBtn.onclick = cleanup;
+  overlay.onclick = (e) => {
+    if (e.target === overlay) cleanup();
+  };
+  document.addEventListener?.("keydown", onKeyDown, true);
+  closeBtn?.focus?.();
+}
+
+function stripTableTextTokens(raw) {
+  return String(raw ?? "")
+    .replace(/\u0001T\d+\u0001/g, " ")
+    .replace(/[*_`~^]+/g, "")
+    .trim();
+}
+
+function isLongTextTableColumn(headerRaw, bodyRows, colIdx, align) {
+  if (align === "right") return false;
+  const hdrPlain = stripTableTextTokens(headerRaw);
+  const foodColHdr = /\b(bahan|makanan|menu|food|deskripsi|keterangan|catatan|saran)\b/i.test(hdrPlain);
+  if (foodColHdr) return true;
+  const namedTextHdr = /\b(item|nama|nutrien|nutrient|komponen)\b/i.test(hdrPlain);
+  for (const row of bodyRows) {
+    const cellPlain = stripTableTextTokens(row?.[colIdx] || "");
+    if (!cellPlain) continue;
+    if (namedTextHdr && (cellPlain.length > 14 || /\s/.test(cellPlain))) return true;
+    if (cellPlain.length > 20 && /\s/.test(cellPlain)) return true;
+  }
+  return false;
+}
+
 function renderLinesToBlocks(lines, rawTokenMap) {
   const htmlParts = [];
   let i = 0;
@@ -405,18 +518,21 @@ function renderLinesToBlocks(lines, rawTokenMap) {
           bodyRows.push(splitTableRow(lines[i]));
           i += 1;
         }
+        const textCols = aligns.map((al, ci) => isLongTextTableColumn(headerCells[ci] || "", bodyRows, ci, al));
         const ths = aligns
           .map((al, ci) => `<th class="ai-align-${al}">${applyInlineMarkdown(headerCells[ci] || "")}</th>`)
           .join("");
         const trs = bodyRows
           .map((cells) => {
             const tds = aligns
-              .map((al, ci) => `<td class="ai-align-${al}">${applyInlineMarkdown(cells[ci] || "")}</td>`)
+              .map((al, ci) => `<td class="ai-align-${al}${textCols[ci] ? " ai-col-text" : ""}">${applyInlineMarkdown(cells[ci] || "")}</td>`)
               .join("");
             return `<tr>${tds}</tr>`;
           })
           .join("");
-        htmlParts.push(`<div class="ai-table-wrap"><table class="ai-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+        htmlParts.push(
+          `<div class="ai-table-block"><div class="ai-table-toolbar"><span class="ai-table-meta">${bodyRows.length} baris · ${aligns.length} kolom</span><button type="button" class="ai-table-expand-btn" title="Perbesar tabel (Pop-Out)" aria-label="Perbesar tabel">⤢</button></div><div class="ai-table-scroll"><table class="ai-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
+        );
         continue;
       }
     }
@@ -577,6 +693,7 @@ export function isAiSidebarOpen() {
 
 export function setAiSidebarOpen(open) {
   const next = Boolean(open);
+  if (!next) closeExpandedTableModal();
   if (aiSidebarOpen !== next) {
     aiSidebarOpen = next;
   }
@@ -669,6 +786,14 @@ export function buildWorksheetSnapshot(curState = state) {
     displayMode: String(curState?.displayMode || "TA"),
     displayIndices: Array.isArray(curState?.displayIndices) ? [...curState.displayIndices] : [],
     activeRow,
+    dirty: Boolean(curState?.dirty),
+    canUndo: canUndo(),
+    canRedo: canRedo(),
+    availableRecommendations: Array.isArray(curState?.recFiles?.[curState?.recFile])
+      ? curState.recFiles[curState.recFile]
+          .map((x) => (typeof x === "string" ? x : String(x?.label || "")))
+          .filter(Boolean)
+      : [],
     rows,
   };
 }
@@ -840,18 +965,74 @@ function formatPendingActionLines(act) {
   if (act.type === "switch_display_mode") {
     return [`Ganti mode tampilan tabel ke <strong>${escHtml(act.mode)}</strong>`];
   }
+  if (act.type === "set_recommendation") {
+    const prev = act.oldRecommendationName ? `${escHtml(act.oldRecommendationName)} → ` : "";
+    return [`Ubah kelompok rekomendasi: ${prev}<strong>${escHtml(act.recommendationName)}</strong>`];
+  }
+  if (act.type === "set_days") {
+    return [`Ubah nilai <strong>Days</strong>: ${escHtml(act.oldDays)} → <strong>${escHtml(act.newDays)}</strong> hari`];
+  }
+  if (act.type === "edit_action") {
+    const lblMap = { undo: "Undo perubahan terakhir", redo: "Redo perubahan", insert_empty_line: "Sisipkan 1 baris kosong di baris aktif" };
+    return [`Aksi Edit: <strong>${escHtml(lblMap[act.action] || act.action)}</strong>`];
+  }
+  if (act.type === "file_action") {
+    const lblMap = { new: "New Plan (buat catatan baru)", open: "Open Plan (buka file .epl)", save: "Save Plan", save_as: "Save As..." };
+    return [`Aksi File: <strong>${escHtml(lblMap[act.action] || act.action)}</strong>`];
+  }
+  if (act.type === "open_calculation_feature") {
+    const featLabels = {
+      energy_requirement: "Buka Kalkulator Kebutuhan Energi (Energy requirement)",
+      bmi: "Buka Kalkulator BMI & Kebutuhan Energi",
+      food_optimization: "Buka Optimasi Bahan Pangan Defisit (Foods for deficit supply)",
+      print_preview: "Buka Pratinjau Cetak Analisis (Print preview)",
+      report_rtf: "Buka Laporan Lengkap RTF (Printout)",
+      chart: "Buka Diagram / Grafik Gizi (Chart)",
+      copy_report_clipboard: "Salin Laporan Analisis Gizi ke Clipboard",
+    };
+    return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
+  }
+  if (act.type === "apply_energy_requirement") {
+    const prev = act.oldKcal != null && Number.isFinite(Number(act.oldKcal))
+      ? `${escHtml(formatNative(act.oldKcal, 0))} kcal → `
+      : "";
+    return [`Terapkan target kebutuhan energi aktif: ${prev}<strong>${escHtml(formatNative(act.newKcal, 0))} kcal</strong>`];
+  }
+  if (act.type === "open_food_feature") {
+    const featLabels = {
+      food_selection: "Buka Pencarian & Pemilihan Bahan Makanan (Food selection)",
+      include_new_food: "Buka Include New Food dari Database Lain",
+      modify_food_database: "Buka Editor Database Makanan (Modify food database)",
+      recipes: "Buka Pengelola Resep (Recipes)",
+      portion: "Buka Pengaturan Porsi Bahan (Portion sizes)",
+    };
+    return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
+  }
+  if (act.type === "open_extras_feature") {
+    const featLabels = {
+      options: "Buka Pengaturan NutriSurvey (Options)",
+      unsaved_history: "Buka Panel Riwayat Belum Tersimpan (Unsaved File History)",
+      select_data_folder: "Pilih Folder Data / Database (bls.dat)",
+    };
+    return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
+  }
   return [escHtml(JSON.stringify(act))];
 }
 
 function renderActionCardHtml(m, msgIdx) {
   if (!Array.isArray(m.pendingActions) || !m.pendingActions.length) return "";
-  const stKey = m.actionState === "applied" || m.actionState === "cancelled" ? m.actionState : "pending";
+  const stKey =
+    m.actionState === "applied" || m.actionState === "cancelled" || m.actionState === "applying"
+      ? m.actionState
+      : "pending";
   const stMeta =
     stKey === "applied"
       ? { cls: "is-applied", label: "✅ Diterapkan" }
       : stKey === "cancelled"
         ? { cls: "is-cancelled", label: "❌ Dibatalkan" }
-        : { cls: "is-pending", label: "Menunggu konfirmasi" };
+        : stKey === "applying"
+          ? { cls: "is-pending", label: "⏳ Menerapkan..." }
+          : { cls: "is-pending", label: "Menunggu konfirmasi" };
   const disabledAttr = stKey !== "pending" ? " disabled" : "";
   const lines = m.pendingActions.flatMap(formatPendingActionLines);
   const listHtml = lines.map((ln) => `<li>${ln}</li>`).join("");
@@ -906,20 +1087,68 @@ function ensureSingleEmptyRowAfter(rows, idx, meal) {
   }
 }
 
-export function applyPendingActions(actions) {
-  if (!state.loaded) {
-    throw new Error("Dataset NutriSurvey belum dimuat. Buka folder dataset atau plan terlebih dahulu.");
-  }
+const COMMIT_MUTATION_TYPES = new Set([
+  "insert_foods",
+  "update_amount",
+  "delete_rows",
+  "trigger_autosum",
+  "set_recommendation",
+  "set_days",
+  "apply_energy_requirement",
+]);
+
+export async function applyPendingActions(actions) {
   const list = Array.isArray(actions) ? actions : [];
   if (!list.length) return false;
+  const requiresLoaded = list.some(
+    (a) => !(a && a.type === "open_extras_feature" && (a.feature === "select_data_folder" || a.feature === "unsaved_history"))
+  );
+  if (requiresLoaded && !state.loaded) {
+    throw new Error("Dataset NutriSurvey belum dimuat. Buka folder dataset atau plan terlebih dahulu.");
+  }
 
-  const rowActions = list.filter((a) => a && a.type !== "switch_display_mode");
+  const commitActions = list.filter((a) => a && COMMIT_MUTATION_TYPES.has(a.type));
+  const editActions = list.filter((a) => a && a.type === "edit_action");
   const modeActions = list.filter((a) => a && a.type === "switch_display_mode");
+  const calcFeatureActions = list.filter((a) => a && a.type === "open_calculation_feature");
+  const foodFeatureActions = list.filter((a) => a && a.type === "open_food_feature");
+  const extrasFeatureActions = list.filter((a) => a && a.type === "open_extras_feature");
+  const fileActions = list.filter((a) => a && a.type === "file_action");
 
-  if (rowActions.length) {
+  if (commitActions.length) {
     commitMutation((s) => {
-      // 1. Update amount on existing rows before any index shifts
-      for (const act of rowActions) {
+      // 1. Parameter updates first (recommendation group, days, energy target) inside atomic snapshot
+      for (const act of commitActions) {
+        if (act.type === "set_recommendation") {
+          const labels = s.recFiles?.[s.recFile] || [];
+          let idx = Number(act.recGroupIndex);
+          if (act.recommendationName && Array.isArray(labels) && labels.length) {
+            const foundIdx = labels.findIndex(
+              (lbl) => String(lbl || "").trim().toLowerCase() === String(act.recommendationName).trim().toLowerCase()
+            );
+            if (foundIdx >= 0) idx = foundIdx;
+          }
+          if (!Number.isInteger(idx) || idx < 0 || (labels.length && idx >= labels.length)) {
+            throw new Error(`Kelompok rekomendasi "${act.recommendationName || idx}" tidak tersedia.`);
+          }
+          s.recGroupIndex = idx;
+        } else if (act.type === "set_days") {
+          const d = Number(act.newDays);
+          if (!Number.isInteger(d) || d < 1 || d > 32767) {
+            throw new Error("Nilai Days harus bilangan bulat positif (1..32767).");
+          }
+          s.days = d;
+        } else if (act.type === "apply_energy_requirement") {
+          const kcal = Number(act.newKcal);
+          if (!Number.isFinite(kcal) || kcal < 300 || kcal > 15000) {
+            throw new Error("Target energi harus berada di rentang 300..15000 kcal.");
+          }
+          s.targetEnergyKcal = kcal;
+        }
+      }
+
+      // 2. Update amount on existing rows before any index shifts
+      for (const act of commitActions) {
         if (act.type !== "update_amount") continue;
         const r = s.rows[act.rowIndex];
         if (!r || r.kind !== "food") {
@@ -934,9 +1163,9 @@ export function applyPendingActions(actions) {
         r.portion = "";
       }
 
-      // 2. Delete selected rows in descending index order
+      // 3. Delete selected rows in descending index order
       const delSet = new Set();
-      for (const act of rowActions) {
+      for (const act of commitActions) {
         if (act.type !== "delete_rows") continue;
         for (const idx of act.rowIndices || []) {
           if (Number.isInteger(idx) && idx >= 0 && idx < s.rows.length) delSet.add(idx);
@@ -947,8 +1176,8 @@ export function applyPendingActions(actions) {
         s.rows.splice(idx, 1);
       }
 
-      // 3. Insert proposed food items (1 blank separator row after each meal_heading block, no double blanks)
-      for (const act of rowActions) {
+      // 4. Insert proposed food items (1 blank separator row after each meal_heading block, no double blanks)
+      for (const act of commitActions) {
         if (act.type !== "insert_foods") continue;
         for (const it of act.items || []) {
           const amt = Number(it.amountG);
@@ -999,8 +1228,8 @@ export function applyPendingActions(actions) {
         }
       }
 
-      // 4. Trigger Auto SUM row: keep 1 blank row above Σ TOTAL so last meal block stays ready for Σ SUM
-      for (const act of rowActions) {
+      // 5. Trigger Auto SUM row: keep 1 blank row above Σ TOTAL so last meal block stays ready for Σ SUM
+      for (const act of commitActions) {
         if (act.type !== "trigger_autosum") continue;
         const lastIdx = lastNonEmptyGridRowIdx(s.rows);
         if (lastIdx < 0) {
@@ -1030,15 +1259,77 @@ export function applyPendingActions(actions) {
     });
   }
 
+  for (const act of editActions) {
+    if (onEditActionFn) {
+      await onEditActionFn(act.action);
+    } else if (act.action === "undo") {
+      undoMutation();
+    } else if (act.action === "redo") {
+      redoMutation();
+    } else if (act.action === "insert_empty_line") {
+      insertLineAtActiveRow();
+    }
+  }
+
   if (modeActions.length) {
     const lastMode = modeActions[modeActions.length - 1];
     const targetMode = lastMode.internalMode || (lastMode.mode === "A%" ? "AN" : lastMode.mode);
-    onSetDisplayModeFn?.(targetMode);
+    await onSetDisplayModeFn?.(targetMode);
+  }
+
+  // Wait for Rust analysis state before opening any modal/output so charts/reports never read stale 0% values
+  const hasStateMutation = commitActions.length > 0 || editActions.length > 0;
+  const hasModalOrOutputAction =
+    calcFeatureActions.length > 0 ||
+    foodFeatureActions.length > 0 ||
+    extrasFeatureActions.length > 0 ||
+    fileActions.length > 0;
+  if (state.loaded && hasStateMutation && hasModalOrOutputAction) {
+    if (onSyncWorkspaceFn) {
+      await onSyncWorkspaceFn();
+    } else if (invokeFn) {
+      const mode = state.displayMode;
+      const activeRow = state.activeCell?.row ?? 0;
+      const res = await invokeFn("compute_workspace", {
+        rows: state.rows,
+        activeRow,
+        displayIndices: state.displayIndices,
+        recFile: state.recFile,
+        recGroupIndex: state.recGroupIndex,
+        kcal: state.kcal,
+        days: state.days,
+        use123058: state.use123058,
+        targetEnergyKcal: state.targetEnergyKcal,
+        displayMode: mode,
+      });
+      if (res) {
+        storeCachedWorkspaceResult(mode, activeRow, res);
+        state.workspaceResult = res;
+        onUiSyncFn?.();
+      }
+    }
+  }
+
+  for (const act of calcFeatureActions) {
+    await onCalculationFeatureFn?.(act.feature);
+  }
+
+  for (const act of foodFeatureActions) {
+    await onFoodFeatureFn?.(act.feature);
+  }
+
+  for (const act of extrasFeatureActions) {
+    await onExtrasFeatureFn?.(act.feature);
+  }
+
+  if (fileActions.length) {
+    const lastFileAct = fileActions[fileActions.length - 1];
+    await onFileActionFn?.(lastFileAct.action);
   }
   return true;
 }
 
-export function handleActionCardDecision(msgIdx, decision) {
+export async function handleActionCardDecision(msgIdx, decision) {
   const m = chatMessages[msgIdx];
   if (!m || m.actionState !== "pending" || !Array.isArray(m.pendingActions)) return false;
   if (decision === "cancel") {
@@ -1048,11 +1339,15 @@ export function handleActionCardDecision(msgIdx, decision) {
     return true;
   }
   if (decision === "apply") {
+    m.actionState = "applying";
+    m.actionNote = "";
+    renderAiMessages();
     try {
-      applyPendingActions(m.pendingActions);
+      await applyPendingActions(m.pendingActions);
       m.actionState = "applied";
       m.actionNote = "";
     } catch (err) {
+      m.actionState = "pending";
       m.actionNote = String(err?.message || err || "Gagal menerapkan usulan.");
     }
     renderAiMessages();
@@ -1093,7 +1388,13 @@ function renderAiMessages() {
       btn.onclick = () => {
         const msgIdx = Number(btn.dataset?.msgIdx ?? btn.attributes?.["data-msg-idx"]);
         const act = btn.dataset?.act ?? btn.attributes?.["data-act"];
-        if (Number.isInteger(msgIdx) && act) handleActionCardDecision(msgIdx, act);
+        if (Number.isInteger(msgIdx) && act) return handleActionCardDecision(msgIdx, act);
+      };
+    });
+    box.querySelectorAll?.(".ai-table-expand-btn")?.forEach?.((btn) => {
+      btn.onclick = () => {
+        const tbl = btn.closest?.(".ai-table-block")?.querySelector?.(".ai-table-scroll table");
+        if (tbl) openExpandedTableModal(tbl);
       };
     });
   }

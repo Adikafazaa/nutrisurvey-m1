@@ -67,6 +67,14 @@ pub struct AiWorksheetSnapshot {
     #[serde(default)]
     pub active_row: usize,
     #[serde(default)]
+    pub dirty: bool,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub can_redo: bool,
+    #[serde(default)]
+    pub available_recommendations: Vec<String>,
+    #[serde(default)]
     pub rows: Vec<AiWorksheetRowSnap>,
 }
 
@@ -84,6 +92,10 @@ impl Default for AiWorksheetSnapshot {
             display_mode: default_display_mode(),
             display_indices: Vec::new(),
             active_row: 0,
+            dirty: false,
+            can_undo: false,
+            can_redo: false,
+            available_recommendations: Vec::new(),
             rows: Vec::new(),
         }
     }
@@ -144,6 +156,41 @@ pub enum AiPendingAction {
         mode: String,
         #[serde(rename = "internalMode")]
         internal_mode: String,
+    },
+    SetRecommendation {
+        #[serde(rename = "recGroupIndex")]
+        rec_group_index: usize,
+        #[serde(rename = "recommendationName")]
+        recommendation_name: String,
+        #[serde(rename = "oldRecommendationName")]
+        old_recommendation_name: String,
+    },
+    SetDays {
+        #[serde(rename = "oldDays")]
+        old_days: u32,
+        #[serde(rename = "newDays")]
+        new_days: u32,
+    },
+    EditAction {
+        action: String,
+    },
+    FileAction {
+        action: String,
+    },
+    OpenCalculationFeature {
+        feature: String,
+    },
+    ApplyEnergyRequirement {
+        #[serde(rename = "oldKcal")]
+        old_kcal: Option<f32>,
+        #[serde(rename = "newKcal")]
+        new_kcal: f32,
+    },
+    OpenFoodFeature {
+        feature: String,
+    },
+    OpenExtrasFeature {
+        feature: String,
     },
 }
 
@@ -301,6 +348,197 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
                         }
                     },
                     "required": ["mode"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "get_toolbar_context",
+                "description": "Membaca status toolbar & parameter utama NutriSurvey saat ini: kelompok rekomendasi aktif, daftar seluruh kelompok rekomendasi pada dropdown, nilai Days saat ini, mode Display options aktif, status dirty (belum disimpan), serta ketersediaan Undo/Redo.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {}
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_set_recommendation",
+                "description": "Mengusulkan penggantian kelompok rekomendasi aktif (dropdown Rec Group) berdasarkan daftar tersedia dari get_toolbar_context. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "recommendation_name": {
+                            "type": "string",
+                            "description": "Nama kelompok rekomendasi persis dari daftar get_toolbar_context."
+                        }
+                    },
+                    "required": ["recommendation_name"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_set_days",
+                "description": "Mengusulkan perubahan nilai parameter Days (jumlah hari catatan makan, bilangan bulat positif >= 1) pada toolbar. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "days": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 32767,
+                            "description": "Jumlah hari baru (bilangan bulat positif 1..32767)."
+                        }
+                    },
+                    "required": ["days"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_edit_action",
+                "description": "Mengusulkan aksi edit standar toolbar/menu Edit: 'undo', 'redo', atau 'insert_empty_line'. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["undo", "redo", "insert_empty_line"],
+                            "description": "Aksi edit yang akan dijalankan."
+                        }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_file_action",
+                "description": "Mengusulkan aksi menu File aman melalui dialog bawaan aplikasi: 'new', 'open', 'save', atau 'save_as'. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["new", "open", "save", "save_as"],
+                            "description": "Aksi File yang akan dijalankan."
+                        }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_open_calculation_feature",
+                "description": "Mengusulkan pembukaan fitur/modal kalkulator gizi, optimasi bahan defisit, pratinjau cetak, laporan RTF, diagram grafik, atau penyalinan laporan gizi ke clipboard. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "feature": {
+                            "type": "string",
+                            "enum": [
+                                "energy_requirement",
+                                "bmi",
+                                "food_optimization",
+                                "print_preview",
+                                "report_rtf",
+                                "chart",
+                                "copy_report_clipboard"
+                            ],
+                            "description": "Fitur Calculations/Report/Chart yang akan dibuka atau dijalankan."
+                        }
+                    },
+                    "required": ["feature"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_apply_energy_requirement",
+                "description": "Mengusulkan penerapan target kebutuhan energi harian baru (dalam kcal) ke target energi aktif NutriSurvey-M1. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "kcal": {
+                            "type": "number",
+                            "minimum": 300,
+                            "maximum": 15000,
+                            "description": "Target kebutuhan energi harian dalam kcal (300..15000)."
+                        }
+                    },
+                    "required": ["kcal"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "get_food_details",
+                "description": "Membaca profil zat gizi lengkap per 100g (energi, makro, vitamin, mineral, dan ukuran porsi) dari satu bahan pangan spesifik pada database bls.dat yang sedang dimuat.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "food_name": {
+                            "type": "string",
+                            "description": "Nama persis atau kode bahan makanan (mis. dari hasil search_food_db)."
+                        }
+                    },
+                    "required": ["food_name"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_open_food_feature",
+                "description": "Mengusulkan pembukaan dialog/fitur pada menu Food: 'food_selection', 'include_new_food', 'modify_food_database', 'recipes', atau 'portion'. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "feature": {
+                            "type": "string",
+                            "enum": [
+                                "food_selection",
+                                "include_new_food",
+                                "modify_food_database",
+                                "recipes",
+                                "portion"
+                            ],
+                            "description": "Fitur menu Food yang akan dibuka."
+                        }
+                    },
+                    "required": ["feature"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_open_extras_feature",
+                "description": "Mengusulkan pembukaan dialog/fitur pada menu Extras & database: 'options', 'unsaved_history', atau 'select_data_folder'. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "feature": {
+                            "type": "string",
+                            "enum": [
+                                "options",
+                                "unsaved_history",
+                                "select_data_folder"
+                            ],
+                            "description": "Fitur menu Extras / Folder yang akan dibuka."
+                        }
+                    },
+                    "required": ["feature"]
                 }
             }
         }),
@@ -979,6 +1217,483 @@ fn handle_propose_switch_display_mode(
     .to_string()
 }
 
+fn resolve_recommendation_labels(snapshot: &AiWorksheetSnapshot, data: &AiAppDataRef<'_>) -> Vec<String> {
+    if let Some(groups) = data.rec_files.get(&snapshot.rec_file) {
+        if !groups.is_empty() {
+            return groups.iter().map(|g| g.label.clone()).collect();
+        }
+    }
+    snapshot.available_recommendations.clone()
+}
+
+fn friendly_display_mode(internal: &str) -> String {
+    match internal.trim().to_ascii_uppercase().as_str() {
+        "AN" | "A%" => "A%".to_string(),
+        "FA" => "FA".to_string(),
+        "MA" => "MA".to_string(),
+        "NC" => "NC".to_string(),
+        _ => "TA".to_string(),
+    }
+}
+
+fn handle_get_toolbar_context(
+    snapshot: &AiWorksheetSnapshot,
+    data: &AiAppDataRef<'_>,
+    tool_logs: &mut Vec<AiToolLog>,
+) -> String {
+    let labels = resolve_recommendation_labels(snapshot, data);
+    let active_idx = if labels.is_empty() {
+        0
+    } else {
+        snapshot.rec_group_index.min(labels.len() - 1)
+    };
+    let active_rec = labels.get(active_idx).cloned().unwrap_or_default();
+    let days = snapshot.days.max(1);
+    let disp_mode = friendly_display_mode(&snapshot.display_mode);
+
+    tool_logs.push(AiToolLog {
+        tool: "get_toolbar_context".to_string(),
+        label: "Membaca status toolbar & parameter utama".to_string(),
+        detail: format!(
+            "Rekomendasi: {} | Days: {} | Mode: {} | Dirty: {}",
+            if active_rec.is_empty() { "-" } else { &active_rec },
+            days,
+            disp_mode,
+            if snapshot.dirty { "ya" } else { "tidak" }
+        ),
+    });
+
+    json!({
+        "status": "ok",
+        "loaded": snapshot.loaded,
+        "currentFilePath": snapshot.current_file_path,
+        "recFile": snapshot.rec_file,
+        "activeRecommendationIndex": active_idx,
+        "activeRecommendation": active_rec,
+        "availableRecommendations": labels,
+        "days": days,
+        "displayMode": disp_mode,
+        "internalDisplayMode": snapshot.display_mode,
+        "dirty": snapshot.dirty,
+        "canUndo": snapshot.can_undo,
+        "canRedo": snapshot.can_redo
+    })
+    .to_string()
+}
+
+fn handle_propose_set_recommendation(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    data: &AiAppDataRef<'_>,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let query = args
+        .get("recommendation_name")
+        .or_else(|| args.get("recommendationName"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'recommendation_name' wajib diisi."
+        })
+        .to_string();
+    }
+    let labels = resolve_recommendation_labels(snapshot, data);
+    if labels.is_empty() {
+        return json!({
+            "status": "validation_error",
+            "error": "Daftar kelompok rekomendasi tidak tersedia (pastikan dataset sudah dimuat)."
+        })
+        .to_string();
+    }
+
+    let matched_idx = if let Some(idx) = labels
+        .iter()
+        .position(|lbl| lbl.trim().eq_ignore_ascii_case(query))
+    {
+        idx
+    } else {
+        let q_low = query.to_lowercase();
+        let partial: Vec<usize> = labels
+            .iter()
+            .enumerate()
+            .filter(|(_, lbl)| lbl.to_lowercase().contains(&q_low))
+            .map(|(i, _)| i)
+            .collect();
+        if partial.len() == 1 {
+            partial[0]
+        } else {
+            return json!({
+                "status": "validation_error",
+                "error": format!("Kelompok rekomendasi \"{query}\" tidak cocok/ambigu. Pilih persis dari daftar berikut."),
+                "availableRecommendations": labels
+            })
+            .to_string();
+        }
+    };
+
+    let old_idx = snapshot.rec_group_index.min(labels.len() - 1);
+    let action = AiPendingAction::SetRecommendation {
+        rec_group_index: matched_idx,
+        recommendation_name: labels[matched_idx].clone(),
+        old_recommendation_name: labels.get(old_idx).cloned().unwrap_or_default(),
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_set_days(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let Some(days_val) = args.get("days").and_then(parse_lenient_usize) else {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'days' harus berupa bilangan bulat positif (1..32767)."
+        })
+        .to_string();
+    };
+    if days_val == 0 || days_val > 32767 {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'days' harus berada di rentang 1 sampai 32767."
+        })
+        .to_string();
+    }
+    let action = AiPendingAction::SetDays {
+        old_days: snapshot.days.max(1),
+        new_days: days_val as u32,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_edit_action(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let action_norm = match raw.as_str() {
+        "undo" => {
+            if !snapshot.can_undo {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Tidak ada langkah perubahan yang dapat di-Undo saat ini."
+                })
+                .to_string();
+            }
+            "undo"
+        }
+        "redo" => {
+            if !snapshot.can_redo {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Tidak ada langkah perubahan yang dapat di-Redo saat ini."
+                })
+                .to_string();
+            }
+            "redo"
+        }
+        "insert_empty_line" => "insert_empty_line",
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'action' harus salah satu dari 'undo', 'redo', atau 'insert_empty_line'."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::EditAction {
+        action: action_norm.to_string(),
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_file_action(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let action_norm = match raw.as_str() {
+        "new" | "open" | "save" | "save_as" => raw,
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'action' harus salah satu dari 'new', 'open', 'save', atau 'save_as'."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::FileAction {
+        action: action_norm,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_open_calculation_feature(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("feature")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let feature = match raw.as_str() {
+        "energy_requirement"
+        | "bmi"
+        | "food_optimization"
+        | "print_preview"
+        | "report_rtf"
+        | "chart"
+        | "copy_report_clipboard" => raw,
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'feature' tidak valid. Pilih: energy_requirement, bmi, food_optimization, print_preview, report_rtf, chart, atau copy_report_clipboard."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::OpenCalculationFeature { feature };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_apply_energy_requirement(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let Some(kcal_val) = args.get("kcal").and_then(parse_lenient_f64) else {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'kcal' wajib berupa angka valid (300..15000 kcal)."
+        })
+        .to_string();
+    };
+    if !kcal_val.is_finite() || !(300.0..=15_000.0).contains(&kcal_val) {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'kcal' harus berada di rentang 300 sampai 15000 kcal."
+        })
+        .to_string();
+    }
+    let action = AiPendingAction::ApplyEnergyRequirement {
+        old_kcal: snapshot.target_energy_kcal,
+        new_kcal: kcal_val as f32,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn round_dec(v: f32, decimals: u8) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let d = i32::from(decimals.min(2));
+    let scale = 10_f32.powi(d);
+    (v * scale).round() / scale
+}
+
+fn handle_get_food_details(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    data: &AiAppDataRef<'_>,
+    tool_logs: &mut Vec<AiToolLog>,
+) -> String {
+    if data.foods.is_empty() || data.meta.is_empty() {
+        return json!({
+            "status": "error",
+            "error": "Database makanan (bls.dat) belum dimuat di NutriSurvey-M1."
+        })
+        .to_string();
+    }
+    let query = args
+        .get("food_name")
+        .or_else(|| args.get("foodName"))
+        .or_else(|| args.get("code"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'food_name' wajib diisi."
+        })
+        .to_string();
+    }
+    let rec = match resolve_food_record(data, query) {
+        Ok(f) => f,
+        Err(e) => {
+            return json!({
+                "status": "validation_error",
+                "error": e
+            })
+            .to_string();
+        }
+    };
+
+    let mut nutrients = Vec::new();
+    for (idx, m) in data.meta.iter().enumerate() {
+        if m.name.trim().is_empty() {
+            continue;
+        }
+        let Some(&raw) = rec.nutrients.get(idx) else {
+            continue;
+        };
+        if !raw.is_finite() || raw < 0.0 {
+            continue;
+        }
+        let (val, unit) = if idx == 0 && snapshot.kcal {
+            (raw / KCAL_FACTOR, "kcal")
+        } else {
+            (raw, m.unit.as_str())
+        };
+        nutrients.push(json!({
+            "index": idx,
+            "name": m.short_name,
+            "fullName": m.name,
+            "unit": unit,
+            "per100g": round_dec(val, m.decimals),
+        }));
+    }
+
+    let portions: Vec<Value> = rec
+        .portions
+        .iter()
+        .map(|p| {
+            json!({
+                "label": p.label,
+                "grams": round1(p.grams),
+            })
+        })
+        .collect();
+
+    tool_logs.push(AiToolLog {
+        tool: "get_food_details".to_string(),
+        label: format!("Membaca detail gizi \"{}\"", rec.name),
+        detail: format!("{} [{}] ({} zat gizi per 100g)", rec.name, rec.code, nutrients.len()),
+    });
+
+    json!({
+        "status": "ok",
+        "code": rec.code,
+        "name": rec.name,
+        "synonyms": rec.synonyms,
+        "defaultPortionG": round1(rec.default_portion_g),
+        "kitchenWastePct": round1(rec.kitchen_waste),
+        "portions": portions,
+        "energyUnit": if snapshot.kcal { "kcal" } else { "kJ" },
+        "nutrientCount": nutrients.len(),
+        "nutrients": nutrients
+    })
+    .to_string()
+}
+
+fn handle_propose_open_food_feature(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("feature")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let feature = match raw.as_str() {
+        "food_selection"
+        | "include_new_food"
+        | "modify_food_database"
+        | "recipes"
+        | "portion" => raw,
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'feature' tidak valid. Pilih: food_selection, include_new_food, modify_food_database, recipes, atau portion."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::OpenFoodFeature { feature };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_open_extras_feature(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("feature")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let feature = match raw.as_str() {
+        "options" | "unsaved_history" | "select_data_folder" => raw,
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'feature' tidak valid. Pilih: options, unsaved_history, atau select_data_folder."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::OpenExtrasFeature { feature };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
 pub fn execute_tool(
     tool_name: &str,
     args: &Value,
@@ -997,6 +1712,26 @@ pub fn execute_tool(
         "propose_trigger_autosum" => handle_propose_trigger_autosum(args, pending_actions),
         "propose_switch_display_mode" => {
             handle_propose_switch_display_mode(args, pending_actions)
+        }
+        "get_toolbar_context" => handle_get_toolbar_context(snapshot, data, tool_logs),
+        "propose_set_recommendation" => {
+            handle_propose_set_recommendation(args, snapshot, data, pending_actions)
+        }
+        "propose_set_days" => handle_propose_set_days(args, snapshot, pending_actions),
+        "propose_edit_action" => handle_propose_edit_action(args, snapshot, pending_actions),
+        "propose_file_action" => handle_propose_file_action(args, pending_actions),
+        "propose_open_calculation_feature" => {
+            handle_propose_open_calculation_feature(args, pending_actions)
+        }
+        "propose_apply_energy_requirement" => {
+            handle_propose_apply_energy_requirement(args, snapshot, pending_actions)
+        }
+        "get_food_details" => handle_get_food_details(args, snapshot, data, tool_logs),
+        "propose_open_food_feature" => {
+            handle_propose_open_food_feature(args, pending_actions)
+        }
+        "propose_open_extras_feature" => {
+            handle_propose_open_extras_feature(args, pending_actions)
         }
         other => json!({
             "status": "error",
@@ -1096,16 +1831,25 @@ mod tests {
     }
 
     fn sample_rec_files() -> HashMap<String, Vec<RecGroup>> {
-        let mut n = vec![-1.0_f32; NUM_NUTRIENTS];
-        n[0] = 2000.0 * KCAL_FACTOR;
-        n[2] = 60.0;
+        let mut n1 = vec![-1.0_f32; NUM_NUTRIENTS];
+        n1[0] = 2000.0 * KCAL_FACTOR;
+        n1[2] = 60.0;
+        let mut n2 = vec![-1.0_f32; NUM_NUTRIENTS];
+        n2[0] = 1600.0 * KCAL_FACTOR;
+        n2[2] = 45.0;
         let mut map = HashMap::new();
         map.insert(
             "dge2000.rcd".to_string(),
-            vec![RecGroup {
-                label: "Adult 2000 kcal".to_string(),
-                nutrients: n,
-            }],
+            vec![
+                RecGroup {
+                    label: "Adult 2000 kcal".to_string(),
+                    nutrients: n1,
+                },
+                RecGroup {
+                    label: "Child 7-10 yrs".to_string(),
+                    nutrients: n2,
+                },
+            ],
         );
         map
     }
@@ -1123,6 +1867,10 @@ mod tests {
             display_mode: "TA".to_string(),
             display_indices: vec![0, 2, 3, 4],
             active_row: 1,
+            dirty: false,
+            can_undo: false,
+            can_redo: false,
+            available_recommendations: Vec::new(),
             rows: vec![
                 AiWorksheetRowSnap {
                     row_index: 0,
@@ -1151,9 +1899,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_contains_all_eight_tools() {
+    fn schema_contains_all_eighteen_tools() {
         let defs = openrouter_tool_definitions();
-        assert_eq!(defs.len(), 8);
+        assert_eq!(defs.len(), 18);
         let names: Vec<&str> = defs
             .iter()
             .filter_map(|d| d["function"]["name"].as_str())
@@ -1169,6 +1917,16 @@ mod tests {
                 "propose_delete_rows",
                 "propose_trigger_autosum",
                 "propose_switch_display_mode",
+                "get_toolbar_context",
+                "propose_set_recommendation",
+                "propose_set_days",
+                "propose_edit_action",
+                "propose_file_action",
+                "propose_open_calculation_feature",
+                "propose_apply_energy_requirement",
+                "get_food_details",
+                "propose_open_food_feature",
+                "propose_open_extras_feature",
             ]
         );
     }
@@ -1347,6 +2105,384 @@ mod tests {
             AiPendingAction::SwitchDisplayMode {
                 mode: "A%".to_string(),
                 internal_mode: "AN".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn batch1_toolbar_context_and_action_tools_validate_and_stage() {
+        let foods = sample_foods();
+        let meta = sample_meta();
+        let rec_files = sample_rec_files();
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+        let headings = vec!["BREAKFAST".to_string(), "LUNCH".to_string()];
+        let data = AiAppDataRef {
+            foods: &foods,
+            by_code: &by_code,
+            meta: &meta,
+            rec_files: &rec_files,
+            headings: &headings,
+        };
+        let mut snap = sample_snapshot();
+        snap.display_mode = "AN".to_string();
+        snap.dirty = true;
+        snap.can_undo = true;
+        snap.can_redo = false;
+
+        let mut logs = Vec::new();
+        let mut pending = Vec::new();
+
+        let tb: Value = serde_json::from_str(&execute_tool(
+            "get_toolbar_context",
+            &json!({}),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(tb["status"], "ok");
+        assert_eq!(tb["activeRecommendation"], "Adult 2000 kcal");
+        assert_eq!(tb["availableRecommendations"].as_array().unwrap().len(), 2);
+        assert_eq!(tb["displayMode"], "A%");
+        assert_eq!(tb["dirty"], true);
+        assert_eq!(tb["canUndo"], true);
+        assert_eq!(tb["canRedo"], false);
+        assert_eq!(logs.len(), 1);
+
+        // Recommendation validation & staging
+        let bad_rec: Value = serde_json::from_str(&execute_tool(
+            "propose_set_recommendation",
+            &json!({ "recommendation_name": "Unknown Group" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_rec["status"], "validation_error");
+
+        let ok_rec: Value = serde_json::from_str(&execute_tool(
+            "propose_set_recommendation",
+            &json!({ "recommendation_name": "child 7-10" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_rec["status"], "staged_for_user_confirmation");
+
+        // Days validation & staging
+        for bad in [json!(0), json!(-2), json!(1.5), json!(40000)] {
+            let err: Value = serde_json::from_str(&execute_tool(
+                "propose_set_days",
+                &json!({ "days": bad }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(err["status"], "validation_error");
+        }
+        let ok_days: Value = serde_json::from_str(&execute_tool(
+            "propose_set_days",
+            &json!({ "days": 7 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_days["status"], "staged_for_user_confirmation");
+
+        // Edit action validation (redo disabled when can_redo=false)
+        let bad_redo: Value = serde_json::from_str(&execute_tool(
+            "propose_edit_action",
+            &json!({ "action": "redo" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_redo["status"], "validation_error");
+
+        let ok_undo: Value = serde_json::from_str(&execute_tool(
+            "propose_edit_action",
+            &json!({ "action": "undo" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_undo["status"], "staged_for_user_confirmation");
+
+        let ok_ins_line: Value = serde_json::from_str(&execute_tool(
+            "propose_edit_action",
+            &json!({ "action": "insert_empty_line" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_ins_line["status"], "staged_for_user_confirmation");
+
+        // File action validation & staging
+        let bad_file: Value = serde_json::from_str(&execute_tool(
+            "propose_file_action",
+            &json!({ "action": "overwrite_silent" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_file["status"], "validation_error");
+
+        for act in ["new", "open", "save", "save_as"] {
+            let ok_file: Value = serde_json::from_str(&execute_tool(
+                "propose_file_action",
+                &json!({ "action": act }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok_file["status"], "staged_for_user_confirmation");
+        }
+
+        assert_eq!(pending.len(), 8);
+        assert_eq!(
+            pending[0],
+            AiPendingAction::SetRecommendation {
+                rec_group_index: 1,
+                recommendation_name: "Child 7-10 yrs".to_string(),
+                old_recommendation_name: "Adult 2000 kcal".to_string(),
+            }
+        );
+        assert_eq!(
+            pending[1],
+            AiPendingAction::SetDays {
+                old_days: 1,
+                new_days: 7,
+            }
+        );
+    }
+
+    #[test]
+    fn batch2_calculation_report_chart_and_energy_target_tools() {
+        let foods = sample_foods();
+        let meta = sample_meta();
+        let rec_files = sample_rec_files();
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+        let headings = vec!["BREAKFAST".to_string(), "LUNCH".to_string()];
+        let data = AiAppDataRef {
+            foods: &foods,
+            by_code: &by_code,
+            meta: &meta,
+            rec_files: &rec_files,
+            headings: &headings,
+        };
+        let mut snap = sample_snapshot();
+        snap.target_energy_kcal = Some(2000.0);
+
+        let mut logs = Vec::new();
+        let mut pending = Vec::new();
+
+        let bad_feat: Value = serde_json::from_str(&execute_tool(
+            "propose_open_calculation_feature",
+            &json!({ "feature": "unknown_calc" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_feat["status"], "validation_error");
+
+        let valid_features = [
+            "energy_requirement",
+            "bmi",
+            "food_optimization",
+            "print_preview",
+            "report_rtf",
+            "chart",
+            "copy_report_clipboard",
+        ];
+        for feat in valid_features {
+            let ok_feat: Value = serde_json::from_str(&execute_tool(
+                "propose_open_calculation_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok_feat["status"], "staged_for_user_confirmation");
+        }
+
+        for bad in [json!(0), json!(-50), json!(99999), json!("abc")] {
+            let err: Value = serde_json::from_str(&execute_tool(
+                "propose_apply_energy_requirement",
+                &json!({ "kcal": bad }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(err["status"], "validation_error");
+        }
+
+        let ok_energy: Value = serde_json::from_str(&execute_tool(
+            "propose_apply_energy_requirement",
+            &json!({ "kcal": 2150 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_energy["status"], "staged_for_user_confirmation");
+        assert_eq!(pending.len(), 8);
+        assert_eq!(
+            pending[7],
+            AiPendingAction::ApplyEnergyRequirement {
+                old_kcal: Some(2000.0),
+                new_kcal: 2150.0,
+            }
+        );
+    }
+
+    #[test]
+    fn batch3_food_details_and_food_extras_tools() {
+        let foods = sample_foods();
+        let meta = sample_meta();
+        let rec_files = sample_rec_files();
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+        let headings = vec!["BREAKFAST".to_string(), "LUNCH".to_string()];
+        let data = AiAppDataRef {
+            foods: &foods,
+            by_code: &by_code,
+            meta: &meta,
+            rec_files: &rec_files,
+            headings: &headings,
+        };
+        let snap = sample_snapshot();
+        let mut logs = Vec::new();
+        let mut pending = Vec::new();
+
+        let bad_det: Value = serde_json::from_str(&execute_tool(
+            "get_food_details",
+            &json!({ "food_name": "Missing Food" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_det["status"], "validation_error");
+
+        let ok_det: Value = serde_json::from_str(&execute_tool(
+            "get_food_details",
+            &json!({ "food_name": "Apple, fresh" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_det["status"], "ok");
+        assert_eq!(ok_det["code"], "F101");
+        assert_eq!(ok_det["nutrientCount"], 4);
+        assert!((ok_det["nutrients"][0]["per100g"].as_f64().unwrap() - 52.0).abs() < 0.2);
+        assert_eq!(ok_det["nutrients"][0]["unit"], "kcal");
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].label.contains("Apple, fresh"));
+
+        let bad_food_feat: Value = serde_json::from_str(&execute_tool(
+            "propose_open_food_feature",
+            &json!({ "feature": "invalid_food_feat" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_food_feat["status"], "validation_error");
+
+        for feat in [
+            "food_selection",
+            "include_new_food",
+            "modify_food_database",
+            "recipes",
+            "portion",
+        ] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_open_food_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+
+        let bad_ext_feat: Value = serde_json::from_str(&execute_tool(
+            "propose_open_extras_feature",
+            &json!({ "feature": "invalid_extras" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_ext_feat["status"], "validation_error");
+
+        for feat in ["options", "unsaved_history", "select_data_folder"] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_open_extras_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+
+        assert_eq!(pending.len(), 8);
+        assert_eq!(
+            pending[0],
+            AiPendingAction::OpenFoodFeature {
+                feature: "food_selection".to_string(),
+            }
+        );
+        assert_eq!(
+            pending[7],
+            AiPendingAction::OpenExtrasFeature {
+                feature: "select_data_folder".to_string(),
             }
         );
     }
