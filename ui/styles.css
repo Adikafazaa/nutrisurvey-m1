@@ -2426,17 +2426,22 @@ fieldset.dlg-groupbox:has(#rz-schemes) > legend {
   height: 26px;
   padding: 0;
   flex-shrink: 0;
-  border: 1px solid var(--border);
-  box-shadow: var(--btn-shadow);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #ffffff;
+  box-shadow: var(--btn-shadow-primary);
 }
 .ai-toggle-btn:not(:disabled):hover {
+  background: #1a8eff;
+  border-color: #3aa0ff;
+  color: #ffffff;
   box-shadow: var(--btn-shadow-hover);
 }
 .ai-toggle-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: #0066d6;
+  border-color: #66b2ff;
   color: #ffffff;
-  box-shadow: var(--btn-shadow-primary);
+  box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.35), var(--btn-shadow-active);
 }
 body.ai-resizing {
   user-select: none !important;

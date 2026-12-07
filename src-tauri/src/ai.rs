@@ -9,6 +9,7 @@ pub const DEFAULT_MODEL_ID: &str = "deepseek/deepseek-v4.1-flash";
 pub const DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 const AI_CONFIG_FILE: &str = "ai_config.json";
+const DPAPI_PREFIX: &str = "dpapi:v1:";
 const HASH_ROUNDS: u32 = 10_000;
 const MIN_PASSWORD_LEN: usize = 4;
 const MAX_HISTORY_MESSAGES: usize = 20;
@@ -84,6 +85,187 @@ fn default_base_url() -> String {
 
 fn config_path(dir: &Path) -> PathBuf {
     dir.join(AI_CONFIG_FILE)
+}
+
+#[cfg(target_os = "windows")]
+mod win_dpapi {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+        let cb_data = u32::try_from(plain.len())
+            .map_err(|_| "API Key terlalu panjang untuk diproteksi DPAPI.".to_string())?;
+        let mut buf = plain.to_vec();
+        let in_blob = DataBlob {
+            cb_data,
+            pb_data: if buf.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                buf.as_mut_ptr()
+            },
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        // Safety: `in_blob` points to valid `buf` bytes for the duration of the synchronous FFI call,
+        // and any allocated `out_blob.pb_data` is copied then released via `LocalFree`.
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            if !out_blob.pb_data.is_null() {
+                unsafe {
+                    LocalFree(out_blob.pb_data.cast());
+                }
+            }
+            return Err("Gagal mengenkripsi API Key dengan Windows DPAPI.".to_string());
+        }
+        let out_bytes = if out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) }
+                .to_vec()
+        };
+        if !out_blob.pb_data.is_null() {
+            unsafe {
+                LocalFree(out_blob.pb_data.cast());
+            }
+        }
+        Ok(out_bytes)
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+        let cb_data = u32::try_from(cipher.len())
+            .map_err(|_| "Data API Key terenkripsi tidak valid.".to_string())?;
+        let mut buf = cipher.to_vec();
+        let in_blob = DataBlob {
+            cb_data,
+            pb_data: if buf.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                buf.as_mut_ptr()
+            },
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        // Safety: `in_blob` points to valid `buf` bytes for the duration of the synchronous FFI call,
+        // and any allocated `out_blob.pb_data` is copied then released via `LocalFree`.
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            if !out_blob.pb_data.is_null() {
+                unsafe {
+                    LocalFree(out_blob.pb_data.cast());
+                }
+            }
+            return Err("Gagal mendekripsi API Key Windows DPAPI (mungkin dibuat oleh user Windows berbeda). Gunakan Reset Config untuk menyimpan ulang.".to_string());
+        }
+        let out_bytes = if out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) }
+                .to_vec()
+        };
+        if !out_blob.pb_data.is_null() {
+            unsafe {
+                LocalFree(out_blob.pb_data.cast());
+            }
+        }
+        Ok(out_bytes)
+    }
+}
+
+fn protect_api_key_for_storage(plain: &str) -> Result<String, String> {
+    if plain.is_empty() {
+        return Ok(String::new());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let cipher = win_dpapi::protect(plain.as_bytes())?;
+        Ok(format!("{DPAPI_PREFIX}{}", hex::encode(cipher)))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(plain.to_string())
+    }
+}
+
+fn unprotect_api_key_from_storage(stored: &str) -> Result<String, String> {
+    if let Some(hex_payload) = stored.strip_prefix(DPAPI_PREFIX) {
+        #[cfg(target_os = "windows")]
+        {
+            if hex_payload.is_empty() {
+                return Ok(String::new());
+            }
+            let cipher = hex::decode(hex_payload.trim())
+                .map_err(|_| "Format DPAPI API Key di ai_config.json rusak. Gunakan Reset Config untuk menyimpan ulang.".to_string())?;
+            let plain_bytes = win_dpapi::unprotect(&cipher)?;
+            String::from_utf8(plain_bytes)
+                .map_err(|_| "Hasil dekripsi API Key bukan UTF-8 yang valid.".to_string())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = hex_payload;
+            Err("API Key terenkripsi DPAPI Windows tidak dapat dibuka di OS ini. Gunakan Reset Config untuk menyimpan ulang.".to_string())
+        }
+    } else {
+        Ok(stored.to_string())
+    }
 }
 
 pub fn validate_base_url(raw: &str) -> Result<String, String> {
@@ -164,7 +346,9 @@ fn write_config_atomic(target: &Path, cfg: &AiStoredConfig) -> Result<(), String
     fs::create_dir_all(parent)
         .map_err(|e| format!("Gagal membuat direktori data aplikasi: {e}"))?;
 
-    let bytes = serde_json::to_vec_pretty(cfg)
+    let mut stored_cfg = cfg.clone();
+    stored_cfg.api_key = protect_api_key_for_storage(cfg.api_key.trim())?;
+    let bytes = serde_json::to_vec_pretty(&stored_cfg)
         .map_err(|e| format!("Gagal menserialisasikan konfigurasi AI: {e}"))?;
 
     let seq = AI_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -220,6 +404,7 @@ fn read_stored_config(dir: &Path) -> Result<Option<AiStoredConfig>, String> {
     let bytes = fs::read(&path).map_err(|e| format!("Gagal membaca ai_config.json: {e}"))?;
     let mut cfg: AiStoredConfig = serde_json::from_slice(&bytes)
         .map_err(|e| format!("Format ai_config.json rusak ({e}). Gunakan Reset Config untuk membuat ulang."))?;
+    cfg.api_key = unprotect_api_key_from_storage(&cfg.api_key)?;
     if cfg.model_id.trim().is_empty() {
         cfg.model_id = default_model_id();
     }
@@ -838,15 +1023,27 @@ fn http_post_json_blocking(
     );
 
     #[cfg(target_os = "macos")]
-    let curl_bin = "/usr/bin/curl";
-    #[cfg(not(target_os = "macos"))]
-    let curl_bin = "curl";
+    let curl_bin = PathBuf::from("/usr/bin/curl");
+    #[cfg(target_os = "windows")]
+    let curl_bin = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join("curl.exe"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("curl.exe"));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let curl_bin = PathBuf::from("curl");
 
-    let mut child = Command::new(curl_bin)
-        .args(["--config", "-"])
+    let mut cmd = Command::new(&curl_bin);
+    cmd.args(["--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Gagal menjalankan curl sistem untuk menghubungi OpenRouter: {e}"))?;
 
@@ -1165,7 +1362,7 @@ mod tests {
         assert!(save_config_in_dir(
             &dir,
             "wrong",
-            "sk-or-v1-secret",
+            "test-openrouter-key-placeholder",
             "deepseek/deepseek-v4.1-flash",
             None
         )
@@ -1174,7 +1371,7 @@ mod tests {
         let st2 = save_config_in_dir(
             &dir,
             "pass1234",
-            "sk-or-v1-secret-999",
+            "test-openrouter-key-999",
             "openai/gpt-4o-mini",
             None,
         )
@@ -1183,17 +1380,17 @@ mod tests {
         assert!(st2.has_api_key);
         assert_eq!(st2.model_id, "openai/gpt-4o-mini");
         let st2_json = serde_json::to_string(&st2).unwrap();
-        assert!(!st2_json.contains("sk-or-v1-secret-999"));
+        assert!(!st2_json.contains("test-openrouter-key-999"));
 
         let unlocked = unlock_config_in_dir(&dir, "pass1234").unwrap();
-        assert_eq!(unlocked.api_key, "sk-or-v1-secret-999");
+        assert_eq!(unlocked.api_key, "test-openrouter-key-999");
         assert_eq!(unlocked.model_id, "openai/gpt-4o-mini");
 
         assert!(set_password_in_dir(&dir, Some("wrong"), "newpass99").is_err());
         set_password_in_dir(&dir, Some("pass1234"), "newpass99").unwrap();
         assert!(unlock_config_in_dir(&dir, "pass1234").is_err());
         let unlocked2 = unlock_config_in_dir(&dir, "newpass99").unwrap();
-        assert_eq!(unlocked2.api_key, "sk-or-v1-secret-999");
+        assert_eq!(unlocked2.api_key, "test-openrouter-key-999");
 
         #[cfg(unix)]
         {
@@ -1337,7 +1534,7 @@ mod tests {
             }
         });
 
-        let _ = tauri::async_runtime::block_on(async {
+        tauri::async_runtime::block_on(async {
             let reply = chat_openrouter_in_dir(
                 &dir,
                 vec![AiChatMessage {
@@ -1558,7 +1755,7 @@ mod tests {
             }
         });
 
-        let _ = tauri::async_runtime::block_on(async {
+        tauri::async_runtime::block_on(async {
             let res = test_connection_in_dir(&dir, "pass1234", None, None).await.expect("reasoning reply must succeed");
             assert!(res.ok);
             assert!(res.message.contains("Koneksi berhasil! Terhubung ke OpenRouter"));
@@ -1568,6 +1765,47 @@ mod tests {
             assert!(err.contains("HTTP 200") && err.contains("Provider overloaded"), "got: {err}");
         });
         srv.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_key_is_dpapi_encrypted_on_windows_and_legacy_plaintext_loads() {
+        let dir = temp_test_dir("dpapi_compat");
+        let secret = "test-openrouter-key-a";
+        set_password_in_dir(&dir, None, "pass1234").unwrap();
+        save_config_in_dir(&dir, "pass1234", secret, DEFAULT_MODEL_ID, None).unwrap();
+
+        let disk_raw = fs::read_to_string(config_path(&dir)).unwrap();
+        #[cfg(target_os = "windows")]
+        {
+            assert!(disk_raw.contains(DPAPI_PREFIX), "expected DPAPI prefix on Windows disk config");
+            assert!(!disk_raw.contains(secret), "plaintext API key must not appear on Windows disk");
+        }
+        let unlocked = unlock_config_in_dir(&dir, "pass1234").unwrap();
+        assert_eq!(unlocked.api_key, secret);
+
+        // Legacy plaintext ai_config.json compatibility
+        let legacy_json = serde_json::json!({
+            "passwordHash": hash_password("legacy99").unwrap(),
+            "apiKey": "legacy-plaintext-key-val",
+            "modelId": DEFAULT_MODEL_ID,
+            "baseUrl": DEFAULT_BASE_URL
+        });
+        fs::write(config_path(&dir), serde_json::to_vec_pretty(&legacy_json).unwrap()).unwrap();
+        let legacy_unlocked = unlock_config_in_dir(&dir, "legacy99").unwrap();
+        assert_eq!(legacy_unlocked.api_key, "legacy-plaintext-key-val");
+
+        // Changing password / saving upgrades legacy plaintext to DPAPI on Windows
+        set_password_in_dir(&dir, Some("legacy99"), "upgraded99").unwrap();
+        let upgraded_raw = fs::read_to_string(config_path(&dir)).unwrap();
+        #[cfg(target_os = "windows")]
+        {
+            assert!(upgraded_raw.contains(DPAPI_PREFIX));
+            assert!(!upgraded_raw.contains("legacy-plaintext-key-val"));
+        }
+        let upgraded_unlocked = unlock_config_in_dir(&dir, "upgraded99").unwrap();
+        assert_eq!(upgraded_unlocked.api_key, "legacy-plaintext-key-val");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

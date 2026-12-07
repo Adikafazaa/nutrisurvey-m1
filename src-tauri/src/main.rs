@@ -313,6 +313,7 @@ fn load_dataset(dir: String, state: State<Mutex<AppState>>) -> Result<LoadedData
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn search_foods_advanced_cmd(
     query: String,
     group_prefixes: Vec<String>,
@@ -418,6 +419,7 @@ fn save_epl_grid(path: String, rows: Vec<GridRow>, footer_lines: Vec<String>) ->
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn compute_workspace(
     rows: Vec<GridRow>,
     active_row: usize,
@@ -783,6 +785,7 @@ fn list_template_dots(state: State<Mutex<AppState>>) -> Result<Vec<String>, Stri
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn get_deficit_foods(
     rows: Vec<GridRow>,
     display_indices: Vec<usize>,
@@ -1207,7 +1210,7 @@ fn import_fta_foods_cmd(
 fn get_recipes_cmd(state: State<Mutex<AppState>>) -> Result<Vec<RecipeEntry>, String> {
     let st = state.lock().map_err(|_| "State lock failed")?;
     let mut list: Vec<RecipeEntry> = st.recipes.values().cloned().collect();
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list.sort_by_key(|a| a.name.to_lowercase());
     Ok(list)
 }
 
@@ -1729,6 +1732,7 @@ fn save_anthro_children_cmd(children: Vec<AnthroChild>, state: State<Mutex<AppSt
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn compute_anthro_cmd(
     sex: String,
     age_days: f32,
@@ -1801,7 +1805,7 @@ fn open_external_url_cmd(url: String) -> Result<(), String> {
         if ret <= 32 {
             return Err(format!("Failed to open external URL (ShellExecuteW code {ret})"));
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {

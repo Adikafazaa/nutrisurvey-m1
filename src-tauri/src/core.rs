@@ -173,7 +173,7 @@ pub fn parse_bls(path: &Path, units: &HashMap<u8, String>) -> Result<Vec<FoodRec
         return Err(format!("Unexpected bls.dat size: {}", data.len()));
     }
     let mut foods = Vec::with_capacity(data.len() / BLS_RECORD_SIZE);
-    for rec in data.chunks_exact(BLS_RECORD_SIZE) {
+    for rec in data.as_chunks::<BLS_RECORD_SIZE>().0 {
         let code = short_str(&rec[0..8], 7);
         let name = short_str(&rec[8..109], 100);
         let synonyms = short_str(&rec[109..210], 100);
@@ -217,7 +217,7 @@ pub fn parse_rcd(path: &Path) -> Result<Vec<RecGroup>, String> {
         return Err(format!("Unexpected .rcd size: {}", data.len()));
     }
     let mut groups = Vec::with_capacity(data.len() / RCD_RECORD_SIZE);
-    for rec in data.chunks_exact(RCD_RECORD_SIZE) {
+    for rec in data.as_chunks::<RCD_RECORD_SIZE>().0 {
         let label = short_str(&rec[0..61], 60);
         let mut nutrients = Vec::with_capacity(NUM_NUTRIENTS);
         for k in 0..NUM_NUTRIENTS {
@@ -524,6 +524,7 @@ fn build_plan_analysis(
     PlanAnalysis { rows, macro_pct }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_plan_with_indices(
     items: &[DietItem],
     foods_by_code: &HashMap<String, usize>,
@@ -548,6 +549,7 @@ pub fn analyze_plan_with_indices(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_plan(
     items: &[DietItem],
     foods_by_code: &HashMap<String, usize>,
@@ -632,6 +634,7 @@ fn parse_activity_line(l: &str) -> Option<(u32, String)> {
     Some((num_s.trim().parse::<u32>().ok()?, label.trim().to_string()))
 }
 
+#[allow(clippy::type_complexity)]
 pub fn parse_sprache_extras(
     path: &Path,
 ) -> Result<(Vec<String>, Vec<(u32, String)>, Vec<(u32, String)>), String> {
@@ -970,6 +973,7 @@ pub fn compute_row_values(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_meal(
     rows: &[GridRow],
     active_row: usize,
@@ -1025,6 +1029,7 @@ pub fn analyze_meal(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_single_food(
     rows: &[GridRow],
     active_row: usize,
@@ -1188,6 +1193,7 @@ pub struct FoodSearchHit {
     pub sort_score: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn search_foods_advanced(
     foods: &[FoodRecord],
     query: &str,
@@ -1335,7 +1341,7 @@ pub fn search_foods_advanced(
                 .then_with(|| b.sort_score.partial_cmp(&a.sort_score).unwrap_or(std::cmp::Ordering::Equal))
         });
     } else if sort_mode == "name" {
-        hits.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        hits.sort_by_key(|a| a.name.to_lowercase());
     } else if sort_mode == "energy" {
         hits.sort_by(|a, b| {
             b.energy_kcal
@@ -2271,6 +2277,7 @@ pub struct NutrientSortBar {
     pub pct_of_total: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_nutrient_sorting(
     foods: &[FoodRecord],
     by_code: &HashMap<String, usize>,
@@ -2452,7 +2459,16 @@ fn clear_readonly_attr(path: &Path) {
     if let Ok(meta) = fs::metadata(path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
-            perms.set_readonly(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                perms.set_mode(perms.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
+            #[allow(clippy::permissions_set_readonly_false)]
+            {
+                perms.set_readonly(false);
+            }
             let _ = fs::set_permissions(path, perms);
         }
     }
@@ -2925,7 +2941,7 @@ pub fn import_fta_records(
 
 fn base64_encode(bytes: &[u8]) -> String {
     const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -3367,6 +3383,7 @@ fn update_rezepte_block_text(existing_text: &str, target_code: &str, replacement
 /// Native `TRezepte__BitBtn1Click` (`0x50add0`): preserves existing `default_portion_g`, `portions`, `synonyms`,
 /// saves `rezepte.dat` (`+ .bak`), `ausbeute.dat` (`+ .bak`), and updates only `nutrients` in `bls.dat` (`+ .bak`)
 /// with rollback if saving `bls.dat` fails.
+#[allow(clippy::too_many_arguments)]
 pub fn save_changed_recipe_to_disk(
     data_dir: &Path,
     units: &HashMap<u8, String>,
@@ -4076,10 +4093,10 @@ fn parse_foods_txt_row(line: &str, units: &HashMap<u8, String>) -> Option<FoodRe
         .to_string();
 
     let mut nutrients = vec![-1.16955e-7; NUM_NUTRIENTS];
-    for k in 0..NUM_NUTRIENTS {
+    for (k, slot) in nutrients.iter_mut().enumerate().take(NUM_NUTRIENTS) {
         if let Some(v) = parse_txt_f32(cols.get(3 + k)) {
             if v >= 0.0 {
-                nutrients[k] = if v == 0.0 { 0.0 } else { v };
+                *slot = if v == 0.0 { 0.0 } else { v };
             }
         }
     }
@@ -4338,7 +4355,7 @@ fn char_slice_range(s: &str, start_ch: usize, max_chars: Option<usize>) -> &str 
 }
 
 fn bls_stride_score(raw: &[u8], stride: usize) -> Option<usize> {
-    if raw.len() % stride != 0 {
+    if !raw.len().is_multiple_of(stride) {
         return None;
     }
     let sample_n = (raw.len() / stride).min(16);
@@ -4376,7 +4393,7 @@ pub fn upgrade_bls_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
         .filter_map(|st| bls_stride_score(raw, st).map(|sc| (sc, st)))
         .max_by_key(|&(sc, st)| (sc, st == BLS_RECORD_SIZE, st == BLS_LEGACY_2005_SIZE))
         .map(|(_, st)| st)
-        .or_else(|| strides.iter().copied().find(|&st| raw.len() % st == 0))
+        .or_else(|| strides.iter().copied().find(|&st| raw.len().is_multiple_of(st)))
         .ok_or_else(|| format!("Unexpected legacy bls.dat size: {}", raw.len()))?;
 
     if stride == BLS_RECORD_SIZE {
@@ -4386,7 +4403,10 @@ pub fn upgrade_bls_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
     let count = raw.len() / stride;
     let mut out = vec![0_u8; count * BLS_RECORD_SIZE];
 
-    for (src, dst) in raw.chunks_exact(stride).zip(out.chunks_exact_mut(BLS_RECORD_SIZE)) {
+    for (src, dst) in raw
+        .chunks_exact(stride)
+        .zip(out.as_chunks_mut::<BLS_RECORD_SIZE>().0)
+    {
         let c_len = (src[0] as usize).min(7);
         dst[0] = c_len as u8;
         dst[1..1 + c_len].copy_from_slice(&src[1..1 + c_len]);
@@ -4432,7 +4452,7 @@ pub fn upgrade_bls_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn rcd_stride_score(raw: &[u8], stride: usize) -> Option<usize> {
-    if raw.len() % stride != 0 {
+    if !raw.len().is_multiple_of(stride) {
         return None;
     }
     let sample_n = (raw.len() / stride).min(16);
@@ -4466,7 +4486,7 @@ pub fn upgrade_rcd_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
         .filter_map(|st| rcd_stride_score(raw, st).map(|sc| (sc, st)))
         .max_by_key(|&(sc, st)| (sc, st == RCD_RECORD_SIZE))
         .map(|(_, st)| st)
-        .or_else(|| strides.iter().copied().find(|&st| raw.len() % st == 0))
+        .or_else(|| strides.iter().copied().find(|&st| raw.len().is_multiple_of(st)))
         .ok_or_else(|| format!("Unexpected .rcd size: {}", raw.len()))?;
 
     if stride == RCD_RECORD_SIZE {
@@ -4475,7 +4495,12 @@ pub fn upgrade_rcd_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
     let count = raw.len() / RCD_LEGACY_2005_SIZE;
     let neg_bytes = RCD_NEG_SENTINEL.to_le_bytes();
     let mut out = vec![0_u8; count * RCD_RECORD_SIZE];
-    for (src, dst) in raw.chunks_exact(RCD_LEGACY_2005_SIZE).zip(out.chunks_exact_mut(RCD_RECORD_SIZE)) {
+    for (src, dst) in raw
+        .as_chunks::<RCD_LEGACY_2005_SIZE>()
+        .0
+        .iter()
+        .zip(out.as_chunks_mut::<RCD_RECORD_SIZE>().0)
+    {
         let n = (src[0] as usize).min(60);
         dst[0] = n as u8;
         dst[1..1 + n].copy_from_slice(&src[1..1 + n]);
@@ -4668,7 +4693,7 @@ pub fn import_previous_version(
                 }
             })
             .collect();
-        rcd_files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        rcd_files.sort_by_key(|a| a.0.to_lowercase());
         for (fname, src_path) in rcd_files {
             validate_rcd_filename(&fname)?;
             let raw_rcd = fs::read(&src_path).map_err(|e| format!("Failed reading {fname}: {e}"))?;
@@ -4968,7 +4993,9 @@ pub fn parse_ant_new(path: &Path) -> Result<Vec<LmsRow>, String> {
         return Err(format!("Unexpected ant_new.dat size: {}", data.len()));
     }
     Ok(data
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|c| LmsRow {
             x: read_f32_le(c, 0),
             l: read_f32_le(c, 4),
@@ -4987,7 +5014,9 @@ pub fn parse_anthro_who2005(path: &Path) -> Result<Vec<WhoLmsRow>, String> {
         return Err(format!("Unexpected anthro_who2005.dat size: {}", data.len()));
     }
     Ok(data[..13546 * 24]
-        .chunks_exact(24)
+        .as_chunks::<24>()
+        .0
+        .iter()
         .map(|c| WhoLmsRow {
             l: f64::from_le_bytes(c[0..8].try_into().unwrap()),
             m: f64::from_le_bytes(c[8..16].try_into().unwrap()),
@@ -7136,7 +7165,7 @@ mod tests {
             kitchen_waste: 5.5,
             has_picture: false,
         };
-        export_foods_txt(&txt_path, &[orig.clone()], &meta, &units, Some(&spr_path)).unwrap();
+        export_foods_txt(&txt_path, std::slice::from_ref(&orig), &meta, &units, Some(&spr_path)).unwrap();
 
         // Simulate Excel editing: wrap header/cells in quotes, comma decimal "498,500", negative nutrient "-3.0" -> sentinel, trailing blank lines
         let exported = decode_cp1252(&fs::read(&txt_path).unwrap());
@@ -7183,7 +7212,7 @@ mod tests {
 
         // 5. BLS REPLACE ALL save + reload keeps portions & doesn't touch rezepte.dat
         let bls_path = dir.join("bls.dat");
-        save_bls(&bls_path, &units, &[orig.clone()]).unwrap();
+        save_bls(&bls_path, &units, std::slice::from_ref(&orig)).unwrap();
         save_bls(&bls_path, &units, &parsed).unwrap();
         assert!(dir.join("bls.bak").exists());
         let reloaded = parse_bls(&bls_path, &units).unwrap();
@@ -7792,7 +7821,7 @@ mod tests {
             has_picture: false,
         };
         let bls_path = dir.join("bls.dat");
-        save_bls(&bls_path, &units, &[food.clone()]).unwrap();
+        save_bls(&bls_path, &units, std::slice::from_ref(&food)).unwrap();
         let reloaded = parse_bls(&bls_path, &units).unwrap();
         assert_eq!(reloaded[0].portions[0].unit_code, Some(93));
         assert_eq!(reloaded[0].portions[1].unit_code, Some(94));
@@ -7905,7 +7934,7 @@ mod tests {
         let diet_path = ndir.join("diet.epl");
         if diet_path.exists() {
             let (d_rows, d_foot) = parse_diet_epl_grid(&diet_path, &by_code, &foods).unwrap();
-            assert_eq!(d_foot.get(0).map(String::as_str), Some(l53));
+            assert_eq!(d_foot.first().map(String::as_str), Some(l53));
             assert_eq!(d_foot.get(1).map(String::as_str), Some(l54));
             let d_prof = parse_epl_rec_and_profile(&d_foot);
             assert!(d_prof.energy_input.is_some());

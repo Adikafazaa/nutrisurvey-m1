@@ -1,38 +1,57 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = "Adikafazaa/nutrisurvey-m1"
 $Version = $env:NUTRISURVEY_VERSION
+$Headers = @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "nutrisurvey-m1-installer" }
 
+$TargetRelease = $null
 if ($Version) {
     $Tag = if ($Version.StartsWith("v")) { $Version } else { "v$Version" }
     $ApiUrl = "https://api.github.com/repos/$Repo/releases/tags/$Tag"
-} else {
-    $ApiUrl = "https://api.github.com/repos/$Repo/releases?per_page=10"
-}
-
-Write-Host "==> Mengambil metadata rilis dari GitHub ($ApiUrl)..."
-$Headers = @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "nutrisurvey-m1-installer" }
-try {
-    $ReleaseResp = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers
-} catch {
-    throw "Gagal mengambil metadata rilis dari $ApiUrl. Pastikan rilis sudah dipublikasikan di https://github.com/$Repo/releases. Detail: $_"
-}
-
-$Candidates = @($ReleaseResp) | Where-Object { -not $_.draft }
-$Asset = $null
-foreach ($Rel in $Candidates) {
-    $Assets = if ($Rel.PSObject.Properties['assets'] -and $Rel.assets) { @($Rel.assets) } else { @() }
-    $Asset = $Assets | Where-Object { $_.name -match '-setup\.exe$' } | Select-Object -First 1
-    if (-not $Asset) {
-        $Asset = $Assets | Where-Object { $_.name -match '\.msi$' } | Select-Object -First 1
+    Write-Host "==> Mengambil metadata rilis $Tag dari GitHub ($ApiUrl)..."
+    try {
+        $TargetRelease = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers
+    } catch {
+        throw "Gagal mengambil metadata rilis dari $ApiUrl. Pastikan rilis $Tag sudah dipublikasikan di https://github.com/$Repo/releases. Detail: $_"
     }
-    if ($Asset) { break }
+    if ($TargetRelease.PSObject.Properties['draft'] -and $TargetRelease.draft) {
+        throw "Rilis $Tag masih berstatus draft dan belum siap diunduh."
+    }
+} else {
+    $LatestUrl = "https://api.github.com/repos/$Repo/releases/latest"
+    Write-Host "==> Mengambil rilis terbaru dari GitHub ($LatestUrl)..."
+    try {
+        $TargetRelease = Invoke-RestMethod -Uri $LatestUrl -Headers $Headers
+    } catch {
+        $ListUrl = "https://api.github.com/repos/$Repo/releases?per_page=10"
+        Write-Host "==> Rilis Latest stabil belum ditemukan, memeriksa daftar rilis publik ($ListUrl)..."
+        try {
+            $AllReleases = Invoke-RestMethod -Uri $ListUrl -Headers $Headers
+        } catch {
+            throw "Gagal mengambil metadata rilis dari $ListUrl. Cek https://github.com/$Repo/releases. Detail: $_"
+        }
+        $TargetRelease = @($AllReleases) | Where-Object { -not $_.draft } | Select-Object -First 1
+    }
+}
+
+if (-not $TargetRelease) {
+    throw "Belum ada rilis publik yang tersedia di https://github.com/$Repo/releases"
+}
+
+$SelectedTag = [string]$TargetRelease.tag_name
+$SelectedName = [string]$TargetRelease.name
+Write-Host "==> Versi rilis terpilih: $SelectedTag ($SelectedName)"
+
+$Assets = if ($TargetRelease.PSObject.Properties['assets'] -and $TargetRelease.assets) { @($TargetRelease.assets) } else { @() }
+$Asset = $Assets | Where-Object { $_.name -match '-setup\.exe$' } | Select-Object -First 1
+if (-not $Asset) {
+    $Asset = $Assets | Where-Object { $_.name -match '\.msi$' } | Select-Object -First 1
 }
 if (-not $Asset) {
-    throw "Installer Windows (.exe/.msi) belum ditemukan pada rilis ini. Cek https://github.com/$Repo/releases"
+    throw "Installer Windows (.exe/.msi) belum tersedia pada rilis $SelectedTag. Build GitHub Actions mungkin masih berjalan, atau pasang versi tertentu dengan `$env:NUTRISURVEY_VERSION='v1.1.0'. Cek https://github.com/$Repo/releases"
 }
 
 $DownloadUrl = [string]$Asset.browser_download_url
@@ -59,7 +78,7 @@ try {
     }
 
     Write-Host ""
-    Write-Host "Instalasi selesai! Buka NutriSurvey M1 dari Start Menu lalu pilih folder data NutriSurvey melalui 'Select data folder...'."
+    Write-Host "Instalasi selesai! NutriSurvey M1 $SelectedTag siap dipakai — 18 dataset default bawaan otomatis disalin saat pertama kali dibuka (Anda tetap dapat mengganti folder dataset kapan saja via 'Select data folder...')."
 } finally {
     if (Test-Path -LiteralPath $OutFile) {
         Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
