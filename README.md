@@ -2,8 +2,14 @@
 
 Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bls.dat`, `sprache.dat`, `gruppen.dat`, `*.rcd`, `*.epl`) dengan core kalkulasi gizi 1:1 terverifikasi di Rust.
 
-> **Status Rilis Saat Ini: `v1.0.0 (Beta / Pre-release)`**
-> Versi ini merupakan rilis **Beta publik** (belum memiliki *code-signing*/*notarization* Windows & Apple Developer, ikon macOS `.icns` masih *upscale* sementara, dan dukungan Apple Silicon M1 terus diuji). Selalu cadangkan berkas `.epl`/`.dat` penting Anda sebelum menguji.
+> **Status Rilis Saat Ini: `v1.1.0 (Latest)`**
+> Installer belum memiliki *code-signing*/*notarization* Windows & Apple Developer, ikon macOS `.icns` masih *upscale* sementara, dan dukungan Apple Silicon M1 terus diuji. Selalu cadangkan berkas `.epl`/`.dat` penting Anda sebelum menguji.
+
+## Sorotan Fitur `v1.1.0`
+
+- **Paritas Kalkulasi & Data 1:1 di Rust:** Mendukung panel `TA`/`A%`/`FA`/`MA`/`NC`, `TEnergy`, Anthropometry, Deficit Supply, Food Group Distribution, Auto SUM (`Σ SUM`), Undo/Redo, serta *Unsaved File History*.
+- **AI Assistant Terintegrasi (OpenRouter + 18 Native Tools):** Mengambil konteks *worksheet*, database `bls.dat`, dan analisis gizi secara otomatis, mengusulkan perubahan terstruktur melalui kartu konfirmasi *Human-in-the-Loop* (**Terapkan**/**Batal** dengan 1× atomic Undo), sidebar *resizable* yang mendukung *rich text*, LaTeX lokal, tabel anti-patah (*sticky* + *Pop-Out* `⤢`), serta *Password Gate* lokal (`ai_config.json`).
+- **18 Dataset Default Bawaan (*Built-in*):** Otomatis disalin saat pertama kali dibuka (`bls.dat`, `indo.fta`, `sprache.dat`, `*.rcd`, resep, antropometri) sehingga langsung siap pakai.
 
 ## Instalasi Cepat via Terminal (1 Baris)
 
@@ -13,7 +19,7 @@ Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bl
 curl -fsSL https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.sh | bash
 ```
 
-Skrip di atas otomatis mengunduh installer `.dmg` terbaru (termasuk rilis Beta) dari [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases), menyalin `NutriSurvey M1.app` ke folder Applications, dan membersihkan atribut karantina Gatekeeper.
+Skrip di atas otomatis mengunduh installer `.dmg` terbaru (`Latest`) dari [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest), menyalin `NutriSurvey M1.app` ke folder Applications, dan membersihkan atribut karantina Gatekeeper.
 
 ### Windows (PowerShell)
 
@@ -27,11 +33,11 @@ irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/ins
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex"
 ```
 
-*(Opsional: untuk memasang versi tag tertentu, set variabel `NUTRISURVEY_VERSION=v1.0.0` sebelum menjalankan perintah di atas.)*
+*(Opsional: untuk memasang versi tag tertentu, set variabel `NUTRISURVEY_VERSION=v1.1.0` sebelum menjalankan perintah di atas.)*
 
 ## Download Installer Manual
 
-Unduh langsung berkas `.dmg` (macOS Apple Silicon) atau `.exe` / `.msi` (Windows x64) dari halaman [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases).
+Unduh langsung berkas `.dmg` (macOS Apple Silicon) atau `.exe` / `.msi` (Windows x64) dari halaman [GitHub Releases](https://github.com/Adikafazaa/nutrisurvey-m1/releases/latest).
 
 Jika macOS menampilkan peringatan aplikasi dari pengembang tak dikenal (*unidentified developer* / *damaged*) setelah salin manual dari `.dmg`, jalankan sekali di Terminal:
 
