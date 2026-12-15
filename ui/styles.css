@@ -15,9 +15,11 @@
   /* 100% opaque equivalents for sticky spreadsheet cells so scrolled layers never bleed through */
   --grid-hdr-active-bg: #203b58;
   --grid-selection-bg: #27384b;
-  --grid-heading-bg: #293543;
-  --grid-autosum-bg: #263240;
-  --grid-autosum-border: rgba(10, 132, 255, 0.42);
+  --grid-heading-bg: #36373b;
+  --grid-autosum-bg: #2a323d;
+  --grid-autosum-border: rgba(10, 132, 255, 0.28);
+  --grid-autosum-total-bg: #27394d;
+  --grid-autosum-total-border: rgba(10, 132, 255, 0.55);
   --lf-sticky-bg: #2c2c2e;
   --lf-sticky-hdr-bg: #262629;
   --lf-sticky-hover-bg: #27384b;
@@ -89,9 +91,11 @@
   /* 100% opaque solid HEX equivalents for sticky spreadsheet & modal tables in Light Mode */
   --grid-hdr-active-bg: #b8d8ff;
   --grid-selection-bg: #c7e2ff;
-  --grid-heading-bg: #dcebff;
-  --grid-autosum-bg: #cfe4ff;
-  --grid-autosum-border: rgba(0, 98, 204, 0.50);
+  --grid-heading-bg: #eef1f5;
+  --grid-autosum-bg: #eef5fc;
+  --grid-autosum-border: rgba(0, 98, 204, 0.30);
+  --grid-autosum-total-bg: #dbe9f8;
+  --grid-autosum-total-border: rgba(0, 98, 204, 0.55);
   --lf-sticky-bg: #ffffff;
   --lf-sticky-hdr-bg: #e5e7eb;
   --lf-sticky-hover-bg: #e2efff;
@@ -563,6 +567,13 @@ select {
   background: var(--grid-autosum-bg);
   border-top: 1.5px solid var(--grid-autosum-border);
   font-weight: 600;
+}
+.sheet-grid tbody tr.row-autosum:has(td[title="Σ TOTAL"]) td:not(.col-idx),
+.sheet-grid tbody tr.row-autosum:has(td[title="Σ TOTAL"]) td.col-fixed:not(.col-idx),
+.sheet-grid.grid-nc-frozen tbody tr.row-autosum:has(td[title="Σ TOTAL"]) td.col-nc-fixed {
+  background: var(--grid-autosum-total-bg);
+  border-top: 1.5px solid var(--grid-autosum-total-border);
+  border-bottom: 1.5px solid var(--grid-autosum-total-border);
 }
 .sheet-grid tbody td.cell-selected:not(.cell-active) {
   background: var(--grid-selection-bg) !important;
