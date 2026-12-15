@@ -2721,8 +2721,5 @@ mod context_menu_tests {
     fn detect_windows_apps_theme_returns_valid_theme_or_none() {
         let detected = detect_windows_apps_theme();
         assert!(matches!(detected, Some("dark") | Some("light") | None));
-        if let Some(theme) = detected {
-            eprintln!("detected_windows_apps_theme={theme}");
-        }
     }
 }
