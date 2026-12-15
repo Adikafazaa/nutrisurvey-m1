@@ -75,6 +75,13 @@ pub struct AiTestResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProgressEvent {
+    pub stage: String,
+    pub message: String,
+}
+
 fn default_model_id() -> String {
     DEFAULT_MODEL_ID.to_string()
 }
@@ -529,18 +536,19 @@ fn build_openrouter_messages(messages: &[AiChatMessage]) -> Vec<serde_json::Valu
          Jawab ringkas, terstruktur, dan jelas mengikuti bahasa pengguna (Bahasa Indonesia atau Inggris). \
          Panel tampilan mendukung format kaya: heading (#, ##, ###), tebal (**teks**), miring (*teks*), garis bawah (<u>teks</u> atau __teks__), coret (~~teks~~), pangkat atas/bawah (<sup>/<sub> atau ^/~), rumus LaTeX inline ($...$) dan blok ($$...$$), daftar angka (1.), daftar bulat (*), daftar strip (-), perataan (<div align=\"left|center|right|justify\">), serta tabel Markdown dengan perataan kolom (:--- kiri, :---: tengah, ---: kanan; gunakan ---: untuk kolom angka zat gizi). \
          Susun tabel Markdown secara ringkas dan ramah sidebar: gunakan header singkat (mis. Energi, Prot, Fat, Carb), hindari kolom kode database panjang terpisah kecuali diminta pengguna, dan pertahankan perataan kanan (---:) untuk angka. \
-         Daftar resmi 18 tools NutriSurvey-M1: \
+         Daftar resmi 19 tools NutriSurvey-M1: \
          - Read-Only (auto-execute): search_food_db(query, limit?), get_food_details(food_name), get_worksheet_state(), get_nutrition_analysis(), get_toolbar_context(). \
          - Mutation/Action (selalu via Kartu Konfirmasi Terapkan/Batal): \
-           * Worksheet: propose_insert_foods(items), propose_update_amount(row_index, new_amount_g), propose_delete_rows(row_indices), propose_trigger_autosum(scope), propose_switch_display_mode(mode). \
-           * Toolbar/File/Edit: propose_set_recommendation(recommendation_name), propose_set_days(days), propose_edit_action(action), propose_file_action(action). \
-           * Kalkulator/Report/Chart: propose_open_calculation_feature(feature: 'energy_requirement'|'bmi'|'food_optimization'|'print_preview'|'report_rtf'|'chart'|'copy_report_clipboard'), propose_apply_energy_requirement(kcal). \
-           * Menu Food & Extras: propose_open_food_feature(feature: 'food_selection'|'include_new_food'|'modify_food_database'|'recipes'|'portion'), propose_open_extras_feature(feature: 'options'|'unsaved_history'|'select_data_folder'). \
+           * Worksheet: propose_insert_foods(items), propose_update_amount(row_index, new_amount_g), propose_delete_rows(row_indices), propose_trigger_autosum(scope: 'each_block'|'block'|'all', meal_heading?), propose_switch_display_mode(mode). \
+           * Toolbar/File/Edit/View: propose_set_recommendation(recommendation_name), propose_set_days(days), propose_edit_action(action: 'undo'|'redo'|'insert_empty_line'|'delete_empty_lines'|'cut'|'copy'|'paste'|'delete_contents'|'open_headings'|'open_record_info', record_info_text?), propose_file_action(action), propose_view_action(action: 'set_theme'|'zoom_in'|'zoom_out'|'zoom_reset'|'set_zoom', theme?, zoom_percent?). \
+           * Kalkulator/Report/Chart: propose_open_calculation_feature(feature: 'energy_requirement'|'bmi'|'food_optimization'|'print_preview'|'report_rtf'|'chart'|'copy_report_clipboard'|'multi_analysis'|'food_groups'|'sort_record'|'adjust_energy'|'shopping_list'|'ffq_structure'|'ffq_print'|'ffq_enter'|'diet_history'), propose_apply_energy_requirement(kcal). \
+           * Menu Food & Extras/Help: propose_open_food_feature(feature: 'food_selection'|'search_foods_for_nutrients'|'include_new_food'|'modify_food_database'|'recipes'|'save_record_as_recipe'|'portion'|'export_foods_file'|'import_foods_file'), propose_open_extras_feature(feature: 'options'|'choose_nutrients'|'recommendations'|'descriptions'|'import_previous'|'anthro'|'unsaved_history'|'select_data_folder'|'help_contents'|'help_info'). \
          Aturan ketat penggunaan tools: \
          1) HANYA gunakan tool yang terdaftar resmi di atas. Dilarang keras mengarang nama tool baru, parameter di luar skema, angka zat gizi, maupun row_index di luar hasil tool. \
-         2) Jika pengguna menanyakan isi worksheet, kecukupan kalori/zat gizi, atau defisit, panggil get_worksheet_state dan/atau get_nutrition_analysis terlebih dahulu. Jika ditanya detail zat gizi lengkap per 100g satu bahan pangan tertentu, panggil get_food_details(food_name). \
-         3) Sebelum mengusulkan perubahan kelompok rekomendasi atau Days (serta saat ditanya status toolbar/dirty/Undo/Redo), WAJIB panggil get_toolbar_context() terlebih dahulu. \
-         4) Sebelum propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
+         2) Untuk Auto SUM setiap sesi makan sekaligus (BREAKFAST, 1. BREAK, LUNCH, DINNER, dll.), gunakan propose_trigger_autosum(scope='each_block'); untuk 1 sesi spesifik gunakan scope='block' + meal_heading; untuk Σ TOTAL gunakan scope='all'. Jika pengguna meminta subtotal tiap sesi DAN total keseluruhan, panggil propose_trigger_autosum untuk keduanya. \
+         3) Jika pengguna menanyakan isi worksheet, kecukupan kalori/zat gizi, atau defisit, panggil get_worksheet_state dan/atau get_nutrition_analysis terlebih dahulu. Jika ditanya detail zat gizi lengkap per 100g satu bahan pangan tertentu, panggil get_food_details(food_name). \
+         4) Sebelum mengusulkan perubahan kelompok rekomendasi atau Days (serta saat ditanya status toolbar/dirty/Undo/Redo), WAJIB panggil get_toolbar_context() terlebih dahulu. \
+         5) Sebelum propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
          Sertakan pengingat singkat bahwa saran AI ini bersifat informatif dan tidak menggantikan konsultasi ahli gizi atau dokter.",
     );
 
@@ -1137,10 +1145,194 @@ fn parse_tool_arguments(raw_args: Option<&serde_json::Value>) -> serde_json::Val
     }
 }
 
+fn compact_preview(raw: &str, max_chars: usize) -> String {
+    let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = single.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
+
+pub fn describe_tool_progress(name: &str, args: &serde_json::Value) -> String {
+    let tool = name.trim();
+    match tool {
+        "search_food_db" => {
+            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if q.is_empty() {
+                "Mencari bahan pangan di database (search_food_db)...".to_string()
+            } else {
+                format!("Mencari \"{}\" di database (search_food_db)...", compact_preview(q, 32))
+            }
+        }
+        "get_food_details" => {
+            let f = args
+                .get("food_name")
+                .or_else(|| args.get("foodName"))
+                .or_else(|| args.get("code"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if f.is_empty() {
+                "Membaca detail zat gizi bahan (get_food_details)...".to_string()
+            } else {
+                format!("Membaca detail gizi \"{}\" (get_food_details)...", compact_preview(f, 30))
+            }
+        }
+        "get_worksheet_state" => "Membaca isi & struktur worksheet (get_worksheet_state)...".to_string(),
+        "get_nutrition_analysis" => "Menghitung analisis zat gizi (get_nutrition_analysis)...".to_string(),
+        "get_toolbar_context" => "Membaca status toolbar & rekomendasi (get_toolbar_context)...".to_string(),
+        "propose_insert_foods" => {
+            let items = args.get("items").and_then(|v| v.as_array());
+            if let Some(arr) = items {
+                let names: Vec<String> = arr
+                    .iter()
+                    .take(2)
+                    .filter_map(|it| {
+                        it.get("food_name")
+                            .or_else(|| it.get("foodName"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| compact_preview(s, 18))
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let tail = if arr.len() > 2 { ", dll." } else { "" };
+                if names.is_empty() {
+                    format!("Menyiapkan input {} makanan (propose_insert_foods)...", arr.len())
+                } else {
+                    format!(
+                        "Menyiapkan input {} makanan ({}{}) (propose_insert_foods)...",
+                        arr.len(),
+                        names.join(", "),
+                        tail
+                    )
+                }
+            } else {
+                "Menyiapkan input makanan (propose_insert_foods)...".to_string()
+            }
+        }
+        "propose_update_amount" => {
+            let row = args
+                .get("row_index")
+                .or_else(|| args.get("rowIndex"))
+                .and_then(|v| v.as_u64())
+                .map(|r| format!("#{}", r + 1))
+                .unwrap_or_else(|| "baris".to_string());
+            let amt = args
+                .get("new_amount_g")
+                .or_else(|| args.get("newAmountG"))
+                .and_then(|v| v.as_f64())
+                .map(|g| format!("{g} g"))
+                .unwrap_or_default();
+            if amt.is_empty() {
+                format!("Menyiapkan ubah gramasi {row} (propose_update_amount)...")
+            } else {
+                format!("Menyiapkan ubah gramasi {row} → {amt} (propose_update_amount)...")
+            }
+        }
+        "propose_delete_rows" => {
+            let cnt = args
+                .get("row_indices")
+                .or_else(|| args.get("rowIndices"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Menyiapkan hapus {cnt} baris (propose_delete_rows)...")
+        }
+        "propose_trigger_autosum" => {
+            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let heading = args
+                .get("meal_heading")
+                .or_else(|| args.get("mealHeading"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            match scope {
+                "each_block" | "all_blocks" | "each_meal" | "per_session" => {
+                    "Menyiapkan Auto SUM setiap sesi makan (propose_trigger_autosum)...".to_string()
+                }
+                "all" => "Menyiapkan Auto Σ TOTAL semua makanan (propose_trigger_autosum)...".to_string(),
+                _ if !heading.is_empty() => format!(
+                    "Menyiapkan Auto SUM sesi {} (propose_trigger_autosum)...",
+                    compact_preview(heading, 20)
+                ),
+                _ => "Menyiapkan Auto SUM blok makanan (propose_trigger_autosum)...".to_string(),
+            }
+        }
+        "propose_switch_display_mode" => {
+            let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menyiapkan mode tampilan {mode} (propose_switch_display_mode)...")
+        }
+        "propose_set_recommendation" => {
+            let name = args
+                .get("recommendation_name")
+                .or_else(|| args.get("recommendationName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            format!(
+                "Menyiapkan rekomendasi \"{}\" (propose_set_recommendation)...",
+                compact_preview(name, 26)
+            )
+        }
+        "propose_set_days" => {
+            let days = args.get("days").and_then(|v| v.as_u64()).unwrap_or(1);
+            format!("Menyiapkan ubah Days → {days} hari (propose_set_days)...")
+        }
+        "propose_edit_action" => {
+            let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menyiapkan aksi Edit: {act} (propose_edit_action)...")
+        }
+        "propose_file_action" => {
+            let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menyiapkan aksi File: {act} (propose_file_action)...")
+        }
+        "propose_open_calculation_feature" => {
+            let feat = args.get("feature").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menjangkau fitur Calculations: {feat} (propose_open_calculation_feature)...")
+        }
+        "propose_apply_energy_requirement" => {
+            let kcal = args
+                .get("kcal")
+                .and_then(|v| v.as_f64())
+                .map(|v| format!("{v:.0} kcal"))
+                .unwrap_or_default();
+            format!("Menyiapkan target energi {kcal} (propose_apply_energy_requirement)...")
+        }
+        "propose_open_food_feature" => {
+            let feat = args.get("feature").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menjangkau fitur Food: {feat} (propose_open_food_feature)...")
+        }
+        "propose_open_extras_feature" => {
+            let feat = args.get("feature").and_then(|v| v.as_str()).unwrap_or("").trim();
+            format!("Menjangkau fitur Extras/Help: {feat} (propose_open_extras_feature)...")
+        }
+        "propose_view_action" => {
+            let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if act == "set_theme" {
+                let th = args.get("theme").and_then(|v| v.as_str()).unwrap_or("").trim();
+                format!("Menyiapkan ubah tema → {th} (propose_view_action)...")
+            } else if act == "set_zoom" {
+                let pct = args
+                    .get("zoom_percent")
+                    .or_else(|| args.get("zoomPercent"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(100);
+                format!("Menyiapkan zoom UI → {pct}% (propose_view_action)...")
+            } else {
+                format!("Menjangkau fitur View: {act} (propose_view_action)...")
+            }
+        }
+        _ => format!("Menjalankan tool {tool}..."),
+    }
+}
+
 pub async fn chat_openrouter_in_dir<F>(
     dir: &Path,
     messages: Vec<AiChatMessage>,
-    mut dispatch_tool: F,
+    dispatch_tool: F,
 ) -> Result<AiChatReply, String>
 where
     F: FnMut(
@@ -1149,6 +1341,24 @@ where
         &mut Vec<crate::ai_tools::AiToolLog>,
         &mut Vec<crate::ai_tools::AiPendingAction>,
     ) -> String,
+{
+    chat_openrouter_in_dir_with_progress(dir, messages, dispatch_tool, |_| {}).await
+}
+
+pub async fn chat_openrouter_in_dir_with_progress<F, P>(
+    dir: &Path,
+    messages: Vec<AiChatMessage>,
+    mut dispatch_tool: F,
+    mut on_progress: P,
+) -> Result<AiChatReply, String>
+where
+    F: FnMut(
+        &str,
+        &serde_json::Value,
+        &mut Vec<crate::ai_tools::AiToolLog>,
+        &mut Vec<crate::ai_tools::AiPendingAction>,
+    ) -> String,
+    P: FnMut(AiProgressEvent),
 {
     let cfg = read_stored_config(dir)?.ok_or_else(|| {
         "Konfigurasi AI belum diatur. Klik ikon Settings (gerigi) untuk mengatur password dan OpenRouter API Key."
@@ -1179,6 +1389,14 @@ where
     let mut pending_actions = Vec::new();
 
     for iter in 0..MAX_AGENT_ITERATIONS {
+        on_progress(AiProgressEvent {
+            stage: "thinking".to_string(),
+            message: if iter == 0 {
+                "Menghubungi AI & memahami permintaan...".to_string()
+            } else {
+                "Menganalisis hasil tool & menyiapkan langkah berikutnya...".to_string()
+            },
+        });
         let payload = assemble_chat_payload(&model_id, &api_msgs, &tools);
         let (parsed, resolved_model) =
             send_openrouter_raw(&cfg.base_url, &cfg.api_key, &payload, 60).await?;
@@ -1219,6 +1437,10 @@ where
                     .map(str::trim)
                     .unwrap_or("");
                 let args = parse_tool_arguments(func.and_then(|f| f.get("arguments")));
+                on_progress(AiProgressEvent {
+                    stage: "tool".to_string(),
+                    message: describe_tool_progress(name, &args),
+                });
                 let result_json =
                     dispatch_tool(name, &args, &mut tool_logs, &mut pending_actions);
                 api_msgs.push(serde_json::json!({
@@ -1247,6 +1469,11 @@ where
             pending_actions,
         });
     }
+
+    on_progress(AiProgressEvent {
+        stage: "thinking".to_string(),
+        message: "Menyusun ringkasan jawaban akhir...".to_string(),
+    });
 
     // Iteration limit reached while model still called tools: force final summary without tools
     let final_payload = assemble_chat_payload(&model_id, &api_msgs, &[]);
@@ -1474,11 +1701,13 @@ mod tests {
         assert!(sys_content.contains("propose_apply_energy_requirement"));
         assert!(sys_content.contains("propose_open_food_feature"));
         assert!(sys_content.contains("propose_open_extras_feature"));
+        assert!(sys_content.contains("propose_view_action"));
+        assert!(sys_content.contains("each_block"));
         assert!(sys_content.contains("HANYA gunakan tool yang terdaftar"));
         assert!(sys_content.contains("header singkat"));
         assert!(sys_content.contains("Prot, Fat, Carb"));
         assert!(!sys_content.contains("INJECTED"));
-        assert_eq!(payload["tools"].as_array().unwrap().len(), 18);
+        assert_eq!(payload["tools"].as_array().unwrap().len(), 19);
         assert_eq!(payload["tool_choice"], "auto");
 
         let payload_no_tools = build_openrouter_payload(&msgs, DEFAULT_MODEL_ID, &[]);
@@ -1580,7 +1809,7 @@ mod tests {
                 let msgs = req_json["messages"].as_array().unwrap();
                 let json_body = match step {
                     0 => {
-                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 18));
+                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 19));
                         r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_search","type":"function","function":{"name":"search_food_db","arguments":"{\"query\":\"apple\"}"}}]}}]}"#.to_string()
                     }
                     1 => {
@@ -1607,7 +1836,8 @@ mod tests {
         });
 
         tauri::async_runtime::block_on(async {
-            let reply = chat_openrouter_in_dir(
+            let mut events = Vec::new();
+            let reply = chat_openrouter_in_dir_with_progress(
                 &dir_a,
                 vec![AiChatMessage {
                     role: "user".to_string(),
@@ -1636,12 +1866,15 @@ mod tests {
                     }
                     _ => serde_json::json!({"status":"error"}).to_string(),
                 },
+                |ev| events.push(ev),
             )
             .await
             .expect("agent flow reply");
             assert!(reply.reply_text.contains("Apple, fresh (150 g)"));
             assert_eq!(reply.tool_logs.len(), 1);
             assert_eq!(reply.pending_actions.len(), 1);
+            assert!(events.iter().any(|e| e.stage == "tool" && e.message.contains("search_food_db") && e.message.contains("apple")));
+            assert!(events.iter().any(|e| e.stage == "tool" && e.message.contains("propose_insert_foods") && e.message.contains("Apple, fresh")));
         });
         srv_a.join().unwrap();
         let _ = fs::remove_dir_all(&dir_a);

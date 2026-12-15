@@ -3102,34 +3102,32 @@ body.ai-resizing .ai-resize-handle {
   color: var(--ai-err-text);
 }
 .ai-loading-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
   color: var(--muted) !important;
   font-style: italic;
 }
-.ai-tool-activity {
-  margin: 0 0 10px 0;
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--ai-subtle-panel-bg);
-  font-size: var(--font-xs);
-  color: var(--muted);
+.ai-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: ai-live-pulse 1.1s ease-in-out infinite;
 }
-.ai-tool-summary {
-  cursor: pointer;
-  user-select: none;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text);
+.ai-live-progress-text {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.ai-tool-log-list {
-  margin: 6px 0 2px 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.ai-tool-detail {
-  color: var(--muted);
+@keyframes ai-live-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
 }
 .ai-action-card {
   margin-top: 12px;

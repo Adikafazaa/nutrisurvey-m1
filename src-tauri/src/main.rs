@@ -2121,23 +2121,30 @@ async fn ai_chat_cmd(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ai::AiChatReply, String> {
     let dir = resolve_ai_config_dir(&app)?;
-    ai::chat_openrouter_in_dir(&dir, messages, |tool_name, args, logs, pending| {
-        let Ok(st) = state.lock() else {
-            return serde_json::json!({
-                "status": "error",
-                "error": "Gagal mengunci AppState untuk eksekusi tool."
-            })
-            .to_string();
-        };
-        let data = ai_tools::AiAppDataRef {
-            foods: &st.foods,
-            by_code: &st.by_code,
-            meta: &st.meta,
-            rec_files: &st.rec_files,
-            headings: &st.headings,
-        };
-        ai_tools::execute_tool(tool_name, args, &worksheet_snapshot, &data, logs, pending)
-    })
+    ai::chat_openrouter_in_dir_with_progress(
+        &dir,
+        messages,
+        |tool_name, args, logs, pending| {
+            let Ok(st) = state.lock() else {
+                return serde_json::json!({
+                    "status": "error",
+                    "error": "Gagal mengunci AppState untuk eksekusi tool."
+                })
+                .to_string();
+            };
+            let data = ai_tools::AiAppDataRef {
+                foods: &st.foods,
+                by_code: &st.by_code,
+                meta: &st.meta,
+                rec_files: &st.rec_files,
+                headings: &st.headings,
+            };
+            ai_tools::execute_tool(tool_name, args, &worksheet_snapshot, &data, logs, pending)
+        },
+        |ev| {
+            let _ = app.emit("ai-progress", &ev);
+        },
+    )
     .await
 }
 

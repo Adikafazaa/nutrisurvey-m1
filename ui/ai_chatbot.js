@@ -17,6 +17,8 @@ export const AI_MIN_WIDTH = 260;
 export const AI_MAX_WIDTH = 560;
 export const AI_DEFAULT_WIDTH = 310;
 export const AI_INPUT_MAX_HEIGHT = 140;
+export const AI_PROGRESS_MIN_DWELL_MS = 750;
+export const AI_PROGRESS_FINAL_HOLD_MS = 500;
 
 let invokeFn = typeof window !== "undefined" ? window.__TAURI__?.core?.invoke : null;
 let showModalFn = null;
@@ -25,6 +27,7 @@ let infoModalFn = null;
 let onToggleSidebarFn = null;
 let onResizeSidebarFn = null;
 let onSetDisplayModeFn = null;
+let onViewActionFn = null;
 let onEditActionFn = null;
 let onFileActionFn = null;
 let onCalculationFeatureFn = null;
@@ -35,6 +38,7 @@ let onUiSyncFn = null;
 
 let aiSidebarOpen = false;
 let isSending = false;
+let liveProgressText = "";
 let aiSidebarWidth = AI_DEFAULT_WIDTH;
 let aiResizeBound = false;
 
@@ -54,6 +58,7 @@ export function configureAiChatbot(opts = {}) {
   if ("onToggleSidebar" in opts) onToggleSidebarFn = opts.onToggleSidebar || null;
   if ("onResizeSidebar" in opts) onResizeSidebarFn = opts.onResizeSidebar || null;
   if ("onSetDisplayMode" in opts) onSetDisplayModeFn = opts.onSetDisplayMode || null;
+  if ("onViewAction" in opts) onViewActionFn = opts.onViewAction || null;
   if ("onEditAction" in opts) onEditActionFn = opts.onEditAction || null;
   if ("onFileAction" in opts) onFileActionFn = opts.onFileAction || null;
   if ("onCalculationFeature" in opts) onCalculationFeatureFn = opts.onCalculationFeature || null;
@@ -924,22 +929,6 @@ function renderAiSidebarHeaderAndBanner() {
   }
 }
 
-function renderToolLogsHtml(logs) {
-  if (!Array.isArray(logs) || !logs.length) return "";
-  const summaryLabel =
-    logs.length === 1
-      ? `🔍 ${escHtml(logs[0].label || logs[0].tool || "Aktivitas tool")}`
-      : `🔍 ${logs.length} aktivitas tool (${escHtml(logs[0].label || logs[0].tool || "")})`;
-  const items = logs
-    .map((lg) => {
-      const lbl = escHtml(lg?.label || lg?.tool || "");
-      const det = lg?.detail ? ` <span class="ai-tool-detail">— ${escHtml(lg.detail)}</span>` : "";
-      return `<li><strong>${lbl}</strong>${det}</li>`;
-    })
-    .join("");
-  return `<details class="ai-tool-activity"><summary class="ai-tool-summary">${summaryLabel}</summary><ul class="ai-tool-log-list">${items}</ul></details>`;
-}
-
 function formatPendingActionLines(act) {
   if (!act || !act.type) return [];
   if (act.type === "insert_foods") {
@@ -959,7 +948,14 @@ function formatPendingActionLines(act) {
     return [`Hapus ${labels.length} baris: <strong>${labels.map((l) => escHtml(l)).join(", ")}</strong>`];
   }
   if (act.type === "trigger_autosum") {
-    const lbl = act.scope === "all" ? "Σ TOTAL (Semua Makanan)" : "Σ SUM (Blok Terakhir)";
+    const lbl =
+      act.scope === "all"
+        ? "Σ TOTAL (Semua Makanan)"
+        : act.scope === "each_block"
+          ? "Σ SUM (Setiap Sesi Makan)"
+          : act.mealHeading
+            ? `Σ SUM (Sesi ${act.mealHeading})`
+            : "Σ SUM (Blok Terakhir)";
     return [`Tambah baris Auto SUM: <strong>${escHtml(lbl)}</strong>`];
   }
   if (act.type === "switch_display_mode") {
@@ -973,8 +969,37 @@ function formatPendingActionLines(act) {
     return [`Ubah nilai <strong>Days</strong>: ${escHtml(act.oldDays)} → <strong>${escHtml(act.newDays)}</strong> hari`];
   }
   if (act.type === "edit_action") {
-    const lblMap = { undo: "Undo perubahan terakhir", redo: "Redo perubahan", insert_empty_line: "Sisipkan 1 baris kosong di baris aktif" };
+    if (act.action === "open_record_info" && typeof act.recordInfoText === "string") {
+      return [`Ubah catatan record (Record Info): <strong>${escHtml(act.recordInfoText || "(kosong)")}</strong>`];
+    }
+    const lblMap = {
+      undo: "Undo perubahan terakhir",
+      redo: "Redo perubahan",
+      insert_empty_line: "Sisipkan 1 baris kosong di baris aktif",
+      delete_empty_lines: "Hapus semua baris kosong di worksheet",
+      cut: "Cut baris terpilih",
+      copy: "Copy baris terpilih",
+      paste: "Paste baris dari clipboard",
+      delete_contents: "Kosongkan isi baris terpilih",
+      open_headings: "Buka Editor Headings",
+      open_record_info: "Buka Informasi Food Record",
+    };
     return [`Aksi Edit: <strong>${escHtml(lblMap[act.action] || act.action)}</strong>`];
+  }
+  if (act.type === "view_action") {
+    if (act.action === "set_theme") {
+      const themeNames = { dark: "Dark Mode", light: "Light Mode", system: "Follow System" };
+      return [`Ubah tema aplikasi ke <strong>${escHtml(themeNames[act.theme] || act.theme)}</strong>`];
+    }
+    if (act.action === "set_zoom") {
+      return [`Atur UI Zoom ke <strong>${escHtml(act.zoomPercent)}%</strong>`];
+    }
+    const viewLabels = {
+      zoom_in: "Perbesar UI (Zoom In)",
+      zoom_out: "Perkecil UI (Zoom Out)",
+      zoom_reset: "Reset UI Zoom ke 100%",
+    };
+    return [`Tampilan: <strong>${escHtml(viewLabels[act.action] || act.action)}</strong>`];
   }
   if (act.type === "file_action") {
     const lblMap = { new: "New Plan (buat catatan baru)", open: "Open Plan (buka file .epl)", save: "Save Plan", save_as: "Save As..." };
@@ -989,6 +1014,15 @@ function formatPendingActionLines(act) {
       report_rtf: "Buka Laporan Lengkap RTF (Printout)",
       chart: "Buka Diagram / Grafik Gizi (Chart)",
       copy_report_clipboard: "Salin Laporan Analisis Gizi ke Clipboard",
+      multi_analysis: "Buka Analisis Beberapa Food Record (Multi-Analysis)",
+      food_groups: "Buka Distribusi Kelompok Pangan (Food group distribution)",
+      sort_record: "Buka Pengurutan Kandungan Zat Gizi (Sorting)",
+      adjust_energy: "Buka Penyesuaian Energi Food Record (Adjusting energy)",
+      shopping_list: "Buka Daftar Belanja (Shopping list)",
+      ffq_structure: "Buka Ubah Struktur Food Frequency (FFQ)",
+      ffq_print: "Buka Cetak Food Frequency (FFQ)",
+      ffq_enter: "Buka Input Data Food Frequency (FFQ)",
+      diet_history: "Buka Diet History",
     };
     return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
   }
@@ -1001,18 +1035,29 @@ function formatPendingActionLines(act) {
   if (act.type === "open_food_feature") {
     const featLabels = {
       food_selection: "Buka Pencarian & Pemilihan Bahan Makanan (Food selection)",
+      search_foods_for_nutrients: "Buka Pencarian Bahan Tinggi Zat Gizi (Search foods for nutrients)",
       include_new_food: "Buka Include New Food dari Database Lain",
       modify_food_database: "Buka Editor Database Makanan (Modify food database)",
       recipes: "Buka Pengelola Resep (Recipes)",
+      save_record_as_recipe: "Simpan Food Record sebagai Resep",
       portion: "Buka Pengaturan Porsi Bahan (Portion sizes)",
+      export_foods_file: "Export Bahan Makanan ke File TXT",
+      import_foods_file: "Import Bahan Makanan dari File TXT",
     };
     return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
   }
   if (act.type === "open_extras_feature") {
     const featLabels = {
       options: "Buka Pengaturan NutriSurvey (Options)",
+      choose_nutrients: "Buka Pilih Kolom Zat Gizi (Choose nutrients)",
+      recommendations: "Buka Edit Nilai Rekomendasi (Recommendations)",
+      descriptions: "Buka Edit Deskripsi Zat Gizi, Headings & Kelompok Energi",
+      import_previous: "Buka Import Data Versi Lama NutriSurvey",
+      anthro: "Buka Penilaian Antropometri Anak (Anthropometry child)",
       unsaved_history: "Buka Panel Riwayat Belum Tersimpan (Unsaved File History)",
       select_data_folder: "Pilih Folder Data / Database (bls.dat)",
+      help_contents: "Buka Panduan Aplikasi (Help Contents)",
+      help_info: "Buka Info Aplikasi (About)",
     };
     return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
   }
@@ -1082,9 +1127,57 @@ function ensureSingleEmptyRowAfter(rows, idx, meal) {
     return;
   }
   const next = rows[idx + 1];
-  if (isNonEmptySnapshotRow(next) && next.kind !== "autosum") {
+  if (isNonEmptySnapshotRow(next) && (next.kind !== "autosum" || next.sumScope === "all")) {
     rows.splice(idx + 1, 0, emptyRow(meal));
   }
+}
+
+function collectMealFoodBlocks(rows) {
+  const blocks = [];
+  let curHeading = "";
+  let i = 0;
+  while (i < rows.length) {
+    const r = rows[i];
+    if (!r) {
+      i += 1;
+      continue;
+    }
+    if (r.kind === "heading") {
+      const h = String(r.name || r.meal || "").trim();
+      if (h) curHeading = h;
+      i += 1;
+      continue;
+    }
+    if (r.kind === "food") {
+      const firstFoodIdx = i;
+      let lastFoodIdx = i;
+      while (lastFoodIdx + 1 < rows.length && rows[lastFoodIdx + 1]?.kind === "food") {
+        lastFoodIdx += 1;
+      }
+      const meal = String(rows[lastFoodIdx]?.meal || curHeading || "BREAKFAST");
+      const heading = curHeading || meal;
+      const after = rows[lastFoodIdx + 1];
+      const hasBlockSum = Boolean(after && after.kind === "autosum" && after.sumScope !== "all");
+      blocks.push({ heading, meal, firstFoodIdx, lastFoodIdx, hasBlockSum });
+      i = lastFoodIdx + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return blocks;
+}
+
+const UNLOADED_ALLOWED_EXTRAS = new Set([
+  "select_data_folder",
+  "unsaved_history",
+  "help_contents",
+  "help_info",
+]);
+
+function isActionAllowedUnloaded(act) {
+  if (!act) return false;
+  if (act.type === "view_action") return true;
+  return act.type === "open_extras_feature" && UNLOADED_ALLOWED_EXTRAS.has(act.feature);
 }
 
 const COMMIT_MUTATION_TYPES = new Set([
@@ -1100,9 +1193,7 @@ const COMMIT_MUTATION_TYPES = new Set([
 export async function applyPendingActions(actions) {
   const list = Array.isArray(actions) ? actions : [];
   if (!list.length) return false;
-  const requiresLoaded = list.some(
-    (a) => !(a && a.type === "open_extras_feature" && (a.feature === "select_data_folder" || a.feature === "unsaved_history"))
-  );
+  const requiresLoaded = list.some((a) => !isActionAllowedUnloaded(a));
   if (requiresLoaded && !state.loaded) {
     throw new Error("Dataset NutriSurvey belum dimuat. Buka folder dataset atau plan terlebih dahulu.");
   }
@@ -1110,6 +1201,7 @@ export async function applyPendingActions(actions) {
   const commitActions = list.filter((a) => a && COMMIT_MUTATION_TYPES.has(a.type));
   const editActions = list.filter((a) => a && a.type === "edit_action");
   const modeActions = list.filter((a) => a && a.type === "switch_display_mode");
+  const viewActions = list.filter((a) => a && a.type === "view_action");
   const calcFeatureActions = list.filter((a) => a && a.type === "open_calculation_feature");
   const foodFeatureActions = list.filter((a) => a && a.type === "open_food_feature");
   const extrasFeatureActions = list.filter((a) => a && a.type === "open_extras_feature");
@@ -1228,40 +1320,107 @@ export async function applyPendingActions(actions) {
         }
       }
 
-      // 5. Trigger Auto SUM row: keep 1 blank row above Σ TOTAL so last meal block stays ready for Σ SUM
+      // 5. Trigger Auto SUM rows (each_block, specific/last block, or grand total) without duplicating existing SUMs
       for (const act of commitActions) {
         if (act.type !== "trigger_autosum") continue;
-        const lastIdx = lastNonEmptyGridRowIdx(s.rows);
-        if (lastIdx < 0) {
-          throw new Error("Tidak ada baris bahan pangan di worksheet untuk Auto SUM.");
-        }
-        const scope = act.scope === "all" ? "all" : "block";
-        const meal = s.rows[lastIdx]?.meal || "BREAKFAST";
-        let sumIdx = lastIdx + 1;
-        if (scope === "all") {
-          ensureSingleEmptyRowAfter(s.rows, lastIdx, meal);
-          sumIdx = lastIdx + 2;
-        }
-        const sumRow = {
+        const makeSumRow = (sumScope, meal) => ({
           kind: "autosum",
-          sumScope: scope,
+          sumScope,
           code: "",
-          name: scope === "all" ? "Σ TOTAL" : "Σ SUM",
+          name: sumScope === "all" ? "Σ TOTAL" : "Σ SUM",
           grams: 0,
           portion: "",
           gramsText: null,
           meal,
-        };
-        s.rows.splice(sumIdx, 0, sumRow, emptyRow(meal));
-        s.activeCell = { row: sumIdx + 1, col: s.activeCell?.col ?? 1 };
-        s.selectionRange = null;
+        });
+        const scope =
+          act.scope === "all"
+            ? "all"
+            : act.scope === "each_block"
+              ? "each_block"
+              : "block";
+
+        if (scope === "each_block") {
+          const blocks = collectMealFoodBlocks(s.rows);
+          if (!blocks.length) {
+            throw new Error("Tidak ada baris bahan pangan di worksheet untuk Auto SUM.");
+          }
+          const missing = blocks.filter((b) => !b.hasBlockSum);
+          if (!missing.length) {
+            throw new Error("Semua sesi makan sudah memiliki baris Σ SUM.");
+          }
+          let firstInserted = -1;
+          for (let i = missing.length - 1; i >= 0; i--) {
+            const blk = missing[i];
+            const sumIdx = blk.lastFoodIdx + 1;
+            s.rows.splice(sumIdx, 0, makeSumRow("block", blk.meal));
+            ensureSingleEmptyRowAfter(s.rows, sumIdx, blk.meal);
+            firstInserted = sumIdx;
+          }
+          if (firstInserted >= 0) {
+            s.activeCell = { row: firstInserted, col: s.activeCell?.col ?? 1 };
+            s.selectionRange = null;
+          }
+        } else if (scope === "block") {
+          const blocks = collectMealFoodBlocks(s.rows);
+          if (!blocks.length) {
+            throw new Error("Tidak ada baris bahan pangan di worksheet untuk Auto SUM.");
+          }
+          let target = null;
+          const qHeading = String(act.mealHeading || "").trim().toLowerCase();
+          if (qHeading) {
+            target =
+              blocks.find(
+                (b) =>
+                  b.heading.toLowerCase() === qHeading ||
+                  b.meal.toLowerCase() === qHeading
+              ) ||
+              blocks.find(
+                (b) =>
+                  b.heading.toLowerCase().includes(qHeading) ||
+                  b.meal.toLowerCase().includes(qHeading)
+              );
+            if (!target) {
+              const avail = [...new Set(blocks.map((b) => b.heading).filter(Boolean))].join(", ");
+              throw new Error(
+                avail
+                  ? `Sesi makan "${act.mealHeading}" tidak ditemukan. Sesi tersedia: ${avail}.`
+                  : `Sesi makan "${act.mealHeading}" tidak ditemukan di worksheet.`
+              );
+            }
+          } else {
+            target = blocks[blocks.length - 1];
+          }
+          if (target.hasBlockSum) {
+            throw new Error(`Sesi "${target.heading}" sudah memiliki baris Σ SUM.`);
+          }
+          const sumIdx = target.lastFoodIdx + 1;
+          s.rows.splice(sumIdx, 0, makeSumRow("block", target.meal));
+          ensureSingleEmptyRowAfter(s.rows, sumIdx, target.meal);
+          s.activeCell = { row: sumIdx + 1, col: s.activeCell?.col ?? 1 };
+          s.selectionRange = null;
+        } else {
+          const lastIdx = lastNonEmptyGridRowIdx(s.rows);
+          if (lastIdx < 0) {
+            throw new Error("Tidak ada baris bahan pangan di worksheet untuk Auto SUM.");
+          }
+          if (s.rows[lastIdx]?.kind === "autosum" && s.rows[lastIdx]?.sumScope === "all") {
+            throw new Error("Baris Σ TOTAL sudah ada di bagian akhir worksheet.");
+          }
+          const meal = s.rows[lastIdx]?.meal || "BREAKFAST";
+          ensureSingleEmptyRowAfter(s.rows, lastIdx, meal);
+          const sumIdx = lastIdx + 2;
+          s.rows.splice(sumIdx, 0, makeSumRow("all", meal), emptyRow(meal));
+          s.activeCell = { row: sumIdx + 1, col: s.activeCell?.col ?? 1 };
+          s.selectionRange = null;
+        }
       }
     });
   }
 
   for (const act of editActions) {
     if (onEditActionFn) {
-      await onEditActionFn(act.action);
+      await onEditActionFn(act.action, act);
     } else if (act.action === "undo") {
       undoMutation();
     } else if (act.action === "redo") {
@@ -1269,6 +1428,10 @@ export async function applyPendingActions(actions) {
     } else if (act.action === "insert_empty_line") {
       insertLineAtActiveRow();
     }
+  }
+
+  for (const act of viewActions) {
+    await onViewActionFn?.(act);
   }
 
   if (modeActions.length) {
@@ -1376,12 +1539,12 @@ function renderAiMessages() {
         return `<div class="ai-msg ai-msg-error"><div class="ai-bubble">${escHtml(m.content)}</div></div>`;
       }
       const modelTag = m.model ? `<div class="ai-msg-meta">${escHtml(shortModelName(m.model))}</div>` : "";
-      const logsHtml = renderToolLogsHtml(m.toolLogs);
       const actionHtml = renderActionCardHtml(m, idx);
-      return `<div class="ai-msg ai-msg-assistant">${modelTag}<div class="ai-bubble">${logsHtml}${formatAssistantHtml(m.content)}${actionHtml}</div></div>`;
+      return `<div class="ai-msg ai-msg-assistant">${modelTag}<div class="ai-bubble">${formatAssistantHtml(m.content)}${actionHtml}</div></div>`;
     });
     if (isSending) {
-      parts.push(`<div class="ai-msg ai-msg-assistant"><div class="ai-bubble ai-loading-bubble">Sedang menganalisis & memanggil tools...</div></div>`);
+      const progressTxt = liveProgressText || "Menghubungi AI & memahami permintaan...";
+      parts.push(`<div class="ai-msg ai-msg-assistant"><div class="ai-bubble ai-loading-bubble" role="status" aria-live="polite"><span class="ai-live-dot" aria-hidden="true"></span><span id="ai-live-progress-text" class="ai-live-progress-text" title="${escHtml(progressTxt)}">${escHtml(progressTxt)}</span></div></div>`);
     }
     box.innerHTML = parts.join("");
     box.querySelectorAll?.("button[data-act]")?.forEach?.((btn) => {
@@ -1414,6 +1577,112 @@ function syncComposerState() {
   if (clearBtn) clearBtn.disabled = isSending || chatMessages.length === 0;
 }
 
+function createLiveProgressPacer(
+  initialMsg,
+  { minDwellMs = AI_PROGRESS_MIN_DWELL_MS, finalHoldMs = AI_PROGRESS_FINAL_HOLD_MS } = {}
+) {
+  let displayed = String(initialMsg || "").trim() || "Menghubungi AI & memahami permintaan...";
+  let shownAt = Date.now();
+  const queue = [];
+  let timer = null;
+  let holdTimer = null;
+  let holdResolve = null;
+  let stopped = false;
+  const idleWaiters = [];
+
+  const resolveIdle = () => {
+    while (idleWaiters.length) {
+      idleWaiters.shift()();
+    }
+  };
+
+  const applyText = (msg) => {
+    displayed = msg;
+    shownAt = Date.now();
+    liveProgressText = msg;
+    const el = typeof document !== "undefined" ? document.getElementById("ai-live-progress-text") : null;
+    if (el) {
+      el.textContent = msg;
+      el.title = msg;
+    }
+  };
+
+  const scheduleNext = () => {
+    if (stopped || timer !== null) return;
+    if (!queue.length) {
+      resolveIdle();
+      return;
+    }
+    const dwell = queue.length > 4 ? Math.min(minDwellMs, 500) : minDwellMs;
+    const waitMs = Math.max(0, dwell - (Date.now() - shownAt));
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped) {
+        resolveIdle();
+        return;
+      }
+      if (queue.length) {
+        applyText(queue.shift());
+      }
+      scheduleNext();
+    }, waitMs);
+  };
+
+  const enqueue = (rawMsg) => {
+    if (stopped) return;
+    const msg = String(rawMsg || "").trim();
+    if (!msg) return;
+    const lastQueued = queue.length ? queue[queue.length - 1] : displayed;
+    if (msg === lastQueued) return;
+    queue.push(msg);
+    if (timer === null) {
+      scheduleNext();
+    }
+  };
+
+  const flushBeforeReply = async () => {
+    if (stopped) return;
+    if (queue.length || timer !== null) {
+      await new Promise((resolve) => {
+        idleWaiters.push(resolve);
+      });
+    }
+    if (stopped) return;
+    const holdLeft = Math.max(0, finalHoldMs - (Date.now() - shownAt));
+    if (holdLeft > 0) {
+      await new Promise((resolve) => {
+        holdResolve = resolve;
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          holdResolve = null;
+          resolve();
+        }, holdLeft);
+      });
+    }
+  };
+
+  const stop = () => {
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdResolve) {
+      const res = holdResolve;
+      holdResolve = null;
+      res();
+    }
+    queue.length = 0;
+    resolveIdle();
+  };
+
+  return { enqueue, flushBeforeReply, stop };
+}
+
 async function handleSendChat() {
   if (isSending || !invokeFn) return;
   const inp = document.getElementById("ai-chat-input");
@@ -1425,10 +1694,24 @@ async function handleSendChat() {
     autoResizeChatInput(inp);
   }
   chatMessages.push({ role: "user", content: text });
+  liveProgressText = "Menghubungi AI & memahami permintaan...";
+  const pacer = createLiveProgressPacer(liveProgressText);
   isSending = true;
   renderAiMessages();
 
+  let unlistenProgress = null;
   try {
+    const listenFn = typeof window !== "undefined" ? window.__TAURI__?.event?.listen : null;
+    if (typeof listenFn === "function") {
+      try {
+        unlistenProgress = await listenFn("ai-progress", (ev) => {
+          if (!isSending) return;
+          pacer.enqueue(ev?.payload?.message);
+        });
+      } catch {
+        unlistenProgress = null;
+      }
+    }
     const payloadMsgs = chatMessages
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({ role: m.role, content: m.content }));
@@ -1437,6 +1720,7 @@ async function handleSendChat() {
       messages: payloadMsgs,
       worksheetSnapshot,
     });
+    await pacer.flushBeforeReply();
     const pendingActions = Array.isArray(reply?.pendingActions) ? reply.pendingActions : [];
     const toolLogs = Array.isArray(reply?.toolLogs) ? reply.toolLogs : [];
     chatMessages.push({
@@ -1454,6 +1738,11 @@ async function handleSendChat() {
       content: String(err || "Gagal menghubungi OpenRouter."),
     });
   } finally {
+    pacer.stop();
+    if (typeof unlistenProgress === "function") {
+      try { unlistenProgress(); } catch {}
+    }
+    liveProgressText = "";
     isSending = false;
     renderAiMessages();
     const curInp = document.getElementById("ai-chat-input");

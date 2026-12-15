@@ -20,6 +20,7 @@ import {
   pasteAtActiveRow,
   insertLineAtActiveRow,
   deleteSelectedContents,
+  deleteEmptyLines,
   roundHalfEven,
   formatNative,
   tsvToHtmlTable,
@@ -237,11 +238,37 @@ configureAiChatbot({
     });
   },
   onSetDisplayMode: setDisplayMode,
-  onEditAction: (act) => {
+  onViewAction: (act) => {
+    const kind = act?.action;
+    if (kind === "set_theme" && act.theme) {
+      applyUiTheme(act.theme, true);
+      return true;
+    }
+    if (kind === "zoom_in") { applyUiZoom(state.uiZoom + UI_ZOOM_STEP); return true; }
+    if (kind === "zoom_out") { applyUiZoom(state.uiZoom - UI_ZOOM_STEP); return true; }
+    if (kind === "zoom_reset") { applyUiZoom(1.0); return true; }
+    if (kind === "set_zoom") { applyUiZoom(Number(act.zoomPercent || 100) / 100); return true; }
+    return false;
+  },
+  onEditAction: (act, payload) => {
     if (act === "undo") return undoMutation();
     if (act === "redo") return redoMutation();
-    if (act === "insert_empty_line") {
-      insertLineAtActiveRow();
+    if (act === "insert_empty_line") { insertLineAtActiveRow(); return true; }
+    if (act === "delete_empty_lines") { deleteEmptyLines(); return true; }
+    if (act === "cut") { cutSelectedRows(); return true; }
+    if (act === "copy") { copySelectedRows(); return true; }
+    if (act === "paste") { pasteAtActiveRow(); return true; }
+    if (act === "delete_contents") { deleteSelectedContents(); return true; }
+    if (act === "open_headings") { openHeadingsModal(state.activeCell.row); return true; }
+    if (act === "open_record_info") {
+      if (typeof payload?.recordInfoText === "string") {
+        const nextVal = payload.recordInfoText.replace(/[\r\n]+/g, " ").trim();
+        const f0 = state.footerLines[0] ?? "\t\t";
+        const f1 = state.footerLines[1] ?? "\t\t";
+        commitMutation((s) => { s.footerLines = [f0, f1, nextVal]; });
+        return true;
+      }
+      openRecordInfoDialog();
       return true;
     }
     return false;
@@ -263,12 +290,22 @@ configureAiChatbot({
     if (feature === "report_rtf") return openPrintoutModal(false);
     if (feature === "chart") return openChartModal();
     if (feature === "copy_report_clipboard") return copyReportToClipboard();
+    if (feature === "multi_analysis") return openMultiAnalysisModal();
+    if (feature === "food_groups") return openFoodGroupsModal();
+    if (feature === "sort_record") return openSortModal();
+    if (feature === "adjust_energy") return openAdjustEnergyModal();
+    if (feature === "shopping_list") return openShoppingListModal();
+    if (feature === "ffq_structure") return openFfqFeature("structure");
+    if (feature === "ffq_print") return openFfqFeature("print");
+    if (feature === "ffq_enter") return openFfqFeature("enter");
+    if (feature === "diet_history") return openDietHistoryFeature();
     return false;
   },
   onFoodFeature: (feature) => {
     if (feature === "food_selection") {
       return openFoodSelectModal({ initialQuery: "", targetRow: state.activeCell.row });
     }
+    if (feature === "search_foods_for_nutrients") return openFoodSearchModal();
     if (feature === "include_new_food") {
       return openIncludeFoodsModal(() => loadFolder(state.dataDir));
     }
@@ -282,12 +319,17 @@ configureAiChatbot({
       });
       return true;
     }
+    if (feature === "save_record_as_recipe") {
+      return saveRecordAsRecipe(() => loadFolder(state.dataDir));
+    }
     if (feature === "portion") {
       if (state.rows[state.activeCell.row]?.kind === "food") {
         return openPortionsModal(state.activeCell.row);
       }
       return openEditPortionSizesModal(() => loadFolder(state.dataDir));
     }
+    if (feature === "export_foods_file") return exportFoodsFile();
+    if (feature === "import_foods_file") return importFoodsFile(() => loadFolder(state.dataDir));
     return false;
   },
   onExtrasFeature: (feature) => {
@@ -295,11 +337,30 @@ configureAiChatbot({
       openOptionsModal(() => syncWorkspace());
       return true;
     }
+    if (feature === "choose_nutrients") {
+      openChooseNutrientsModal(() => syncWorkspace());
+      return true;
+    }
+    if (feature === "recommendations") {
+      openRecommendationsModal(() => { populateRecGroups(); syncWorkspace(); });
+      return true;
+    }
+    if (feature === "descriptions") {
+      openDescriptionsModal(() => loadFolder(state.dataDir));
+      return true;
+    }
+    if (feature === "import_previous") {
+      openImportPreviousModal(() => loadFolder(state.dataDir));
+      return true;
+    }
+    if (feature === "anthro") { openAnthroModal(); return true; }
     if (feature === "unsaved_history") {
       setHistorySidebarOpen(true);
       return true;
     }
     if (feature === "select_data_folder") return selectDataFolder();
+    if (feature === "help_contents") { openHelpModal("contents"); return true; }
+    if (feature === "help_info") { openHelpModal("info"); return true; }
     return false;
   },
   onSyncWorkspace: syncWorkspace,
@@ -648,7 +709,7 @@ async function openEplPath(path) {
   state.selectionRange = null;
   state.dirty = false;
   clearHistory();
-  cancelPendingAutosave({ resetLastSig: true });
+  cancelPendingAutosave({ resetLastSig: true, resetUntitledSlot: true });
   addRecentFile(path);
   await syncWorkspace();
 }
@@ -712,7 +773,7 @@ async function savePlan(saveAs = false) {
   state.currentFilePath = path;
   state.dirty = false;
   markHistorySaved();
-  cancelPendingAutosave({ resetLastSig: true });
+  cancelPendingAutosave({ resetLastSig: true, resetUntitledSlot: true });
   if (!isFfq) addRecentFile(path);
   updateHeaderUI();
   return true;
@@ -741,7 +802,7 @@ function doNewPlanReset() {
   };
   state.dirty = false;
   clearHistory();
-  cancelPendingAutosave({ resetLastSig: true });
+  cancelPendingAutosave({ resetLastSig: true, resetUntitledSlot: true });
   populateRecGroups();
   document.title = "NutriSurvey";
   window.__TAURI__?.window?.getCurrentWindow?.()?.setTitle?.("NutriSurvey")?.catch(() => {});
@@ -948,6 +1009,47 @@ setGridActions({
   },
 });
 
+function openFfqFeature(mode) {
+  if (!state.loaded) return false;
+  if (mode === "print") {
+    openFfqModal("print", syncWorkspace);
+    return true;
+  }
+  confirmDiscardOrSaveAs(() => openFfqModal(mode, () => {
+    populateRecGroups();
+    syncWorkspace();
+  }));
+  return true;
+}
+
+function openDietHistoryFeature() {
+  if (!state.loaded) return false;
+  openDietHistoryModal(() => {
+    populateRecGroups();
+    syncWorkspace();
+  });
+  return true;
+}
+
+function openRecordInfoDialog() {
+  if (!state.loaded) return false;
+  const cleanInfo = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").trim();
+  const prevVal = cleanInfo(state.footerLines[2]);
+  openInputBoxModal({
+    title: "Additional information for the food record",
+    prompt: "Please enter the additional information:",
+    value: prevVal,
+    onOk: (val) => {
+      const nextVal = cleanInfo(val);
+      if (nextVal === prevVal) return;
+      const f0 = state.footerLines[0] ?? "\t\t";
+      const f1 = state.footerLines[1] ?? "\t\t";
+      commitMutation((s) => { s.footerLines = [f0, f1, nextVal]; });
+    },
+  });
+  return true;
+}
+
 function triggerAutoSum(mode = "auto") {
   if (!state.loaded) return;
   const res = insertAutoSumRow(mode);
@@ -985,28 +1087,10 @@ setHeaderHandlers({
   insertAutoSum: () => triggerAutoSum("auto"),
   insertAutoSumAll: () => triggerAutoSum("all"),
   openShoppingList: openShoppingListModal,
-  openFfqStructure: () => {
-    if (!state.loaded) return;
-    confirmDiscardOrSaveAs(() => openFfqModal("structure", () => {
-      populateRecGroups();
-      syncWorkspace();
-    }));
-  },
-  openFfqPrint: () => openFfqModal("print", syncWorkspace),
-  openFfqEnter: () => {
-    if (!state.loaded) return;
-    confirmDiscardOrSaveAs(() => openFfqModal("enter", () => {
-      populateRecGroups();
-      syncWorkspace();
-    }));
-  },
-  openDietHistory: () => {
-    if (!state.loaded) return;
-    openDietHistoryModal(() => {
-      populateRecGroups();
-      syncWorkspace();
-    });
-  },
+  openFfqStructure: () => openFfqFeature("structure"),
+  openFfqPrint: () => openFfqFeature("print"),
+  openFfqEnter: () => openFfqFeature("enter"),
+  openDietHistory: openDietHistoryFeature,
   openFoodSearch: openFoodSearchModal,
   openModifyFoodDb: () => openModifyFoodDbModal(() => loadFolder(state.dataDir)),
   openIncludeFoods: () => openIncludeFoodsModal(() => loadFolder(state.dataDir)),
@@ -1027,23 +1111,7 @@ setHeaderHandlers({
   openDescriptions: () => openDescriptionsModal(() => loadFolder(state.dataDir)),
   openImportPrevious: () => openImportPreviousModal(() => loadFolder(state.dataDir)),
   openAnthro: openAnthroModal,
-  openRecordInfo: () => {
-    if (!state.loaded) return;
-    const cleanInfo = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").trim();
-    const prevVal = cleanInfo(state.footerLines[2]);
-    openInputBoxModal({
-      title: "Additional information for the food record",
-      prompt: "Please enter the additional information:",
-      value: prevVal,
-      onOk: (val) => {
-        const nextVal = cleanInfo(val);
-        if (nextVal === prevVal) return;
-        const f0 = state.footerLines[0] ?? "\t\t";
-        const f1 = state.footerLines[1] ?? "\t\t";
-        commitMutation((s) => { s.footerLines = [f0, f1, nextVal]; });
-      },
-    });
-  },
+  openRecordInfo: openRecordInfoDialog,
   openHelp: openHelpModal,
   toggleAiSidebar,
   isAiSidebarOpen,

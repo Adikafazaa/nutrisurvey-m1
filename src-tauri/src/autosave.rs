@@ -47,6 +47,8 @@ pub struct SaveAutosaveInput {
     pub rec_group_index: usize,
     pub content_sig: String,
     pub payload: serde_json::Value,
+    #[serde(default)]
+    pub overwrite_id: Option<String>,
 }
 
 fn now_epoch_ms() -> u64 {
@@ -144,9 +146,25 @@ fn list_entries_with_paths(dir: &Path) -> Result<Vec<(AutosaveSnapshotMeta, Path
 pub fn save_snapshot_in_dir(dir: &Path, input: SaveAutosaveInput) -> Result<AutosaveSnapshotMeta, String> {
     fs::create_dir_all(dir).map_err(|e| format!("Failed creating autosave directory: {e}"))?;
 
+    let source_path = input.source_path.filter(|p| !p.trim().is_empty());
     let saved_at_ms = input.saved_at_ms.unwrap_or_else(now_epoch_ms);
-    let seq = AUTOSAVE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let id = format!("as_{saved_at_ms}_{seq:04}");
+    let reuse_id = if source_path.is_none() {
+        input
+            .overwrite_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| validate_snapshot_id(id).is_ok())
+            .map(String::from)
+    } else {
+        None
+    };
+    let id = match reuse_id {
+        Some(existing) => existing,
+        None => {
+            let seq = AUTOSAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+            format!("as_{saved_at_ms}_{seq:04}")
+        }
+    };
     let target = snapshot_path(dir, &id)?;
 
     let clean_name = input.source_name.trim();
@@ -159,7 +177,7 @@ pub fn save_snapshot_in_dir(dir: &Path, input: SaveAutosaveInput) -> Result<Auto
     let meta = AutosaveSnapshotMeta {
         id,
         source_name,
-        source_path: input.source_path.filter(|p| !p.trim().is_empty()),
+        source_path,
         saved_at_ms,
         item_count: input.item_count,
         food_count: input.food_count,
@@ -266,6 +284,7 @@ mod tests {
                 "recFile": "dge2000.rcd",
                 "recGroupIndex": 3,
             }),
+            overwrite_id: None,
         }
     }
 
@@ -344,6 +363,38 @@ mod tests {
         let list = list_snapshots_in_dir(&dir).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, ok.id);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overwrites_untitled_snapshot_when_overwrite_id_is_set() {
+        let dir = make_temp_dir("overwrite_untitled");
+
+        let mut u1 = sample_input("", 1_700_000_001_000, 2);
+        u1.source_path = None;
+        let m1 = save_snapshot_in_dir(&dir, u1).unwrap();
+
+        let mut u2 = sample_input("", 1_700_000_061_000, 5);
+        u2.source_path = None;
+        u2.overwrite_id = Some(m1.id.clone());
+        let m2 = save_snapshot_in_dir(&dir, u2).unwrap();
+
+        assert_eq!(m2.id, m1.id);
+        assert_eq!(m2.item_count, 5);
+        assert_eq!(m2.saved_at_ms, 1_700_000_061_000);
+
+        // Saving without overwrite_id simulates a new File -> New session
+        let mut u3 = sample_input("", 1_700_000_121_000, 1);
+        u3.source_path = None;
+        let m3 = save_snapshot_in_dir(&dir, u3).unwrap();
+        assert_ne!(m3.id, m1.id);
+
+        let list = list_snapshots_in_dir(&dir).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, m3.id);
+        assert_eq!(list[1].id, m1.id);
+        assert_eq!(list[1].item_count, 5);
 
         let _ = fs::remove_dir_all(&dir);
     }

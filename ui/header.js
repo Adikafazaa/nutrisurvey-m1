@@ -534,7 +534,6 @@ function buildToolbar() {
       gapBefore: 31, // Native hidden SpeedButton2 slot gap (425..455 px) before Help
       items: [
         { id: "tb-help", icon: "help", title: "Help", fn: () => handlers.openHelp?.("contents"), allowUnloaded: true },
-        { id: "tb-ai-settings", icon: "gear", title: "AI Settings (OpenRouter API)", fn: () => handlers.openAiSettings?.(), allowUnloaded: true },
       ],
     },
   ];
@@ -567,10 +566,6 @@ function buildToolbar() {
       if (b.requiresHandler) btn.dataset.requiresHandler = b.requiresHandler;
       btn.disabled = !b.allowUnloaded;
       btn.onclick = () => {
-        if (b.id === "tb-ai-settings") {
-          b.fn?.();
-          return;
-        }
         const res = b.fn?.();
         if (b.id !== "tb-history" || !handlers.isHistorySidebarOpen?.()) {
           restoreGridFocus();

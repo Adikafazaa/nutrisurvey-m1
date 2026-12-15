@@ -151,6 +151,8 @@ pub enum AiPendingAction {
     },
     TriggerAutosum {
         scope: String,
+        #[serde(rename = "mealHeading", default, skip_serializing_if = "Option::is_none")]
+        meal_heading: Option<String>,
     },
     SwitchDisplayMode {
         mode: String,
@@ -173,6 +175,15 @@ pub enum AiPendingAction {
     },
     EditAction {
         action: String,
+        #[serde(rename = "recordInfoText", default, skip_serializing_if = "Option::is_none")]
+        record_info_text: Option<String>,
+    },
+    ViewAction {
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<String>,
+        #[serde(rename = "zoomPercent", default, skip_serializing_if = "Option::is_none")]
+        zoom_percent: Option<u32>,
     },
     FileAction {
         action: String,
@@ -319,14 +330,18 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "propose_trigger_autosum",
-                "description": "Mengusulkan penambahan baris Auto SUM (subtotal blok waktu makan 'block' atau total seluruh makanan 'all'). Menunggu konfirmasi pengguna.",
+                "description": "Mengusulkan penambahan baris Auto SUM: setiap sesi/blok waktu makan sekaligus ('each_block'), satu sesi spesifik/terakhir ('block' dengan meal_heading opsional), atau total keseluruhan ('all'). Mencegah duplikasi baris SUM. Menunggu konfirmasi pengguna.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "scope": {
                             "type": "string",
-                            "enum": ["block", "all"],
-                            "description": "'block' untuk subtotal blok terakhir, 'all' untuk Σ TOTAL seluruh waktu makan."
+                            "enum": ["each_block", "block", "all"],
+                            "description": "'each_block' untuk Σ SUM di setiap sesi makan (Breakfast, Break, Lunch, Dinner, dll.), 'block' untuk Σ SUM satu sesi makan (sesuai meal_heading atau blok terakhir), 'all' untuk Σ TOTAL seluruh makanan di bawah."
+                        },
+                        "meal_heading": {
+                            "type": "string",
+                            "description": "Opsional (untuk scope='block'): nama sesi/heading spesifik, mis. 'BREAKFAST', '1. BREAK', 'LUNCH', 'DINNER'."
                         }
                     },
                     "required": ["scope"]
@@ -402,14 +417,29 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "propose_edit_action",
-                "description": "Mengusulkan aksi edit standar toolbar/menu Edit: 'undo', 'redo', atau 'insert_empty_line'. Menunggu konfirmasi pengguna.",
+                "description": "Mengusulkan aksi menu Edit pada worksheet: undo, redo, sisipkan/hapus baris kosong, cut/copy/paste/hapus isi pilihan aktif, buka editor Headings, atau buka/isi catatan Record Info. Menunggu konfirmasi pengguna.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["undo", "redo", "insert_empty_line"],
-                            "description": "Aksi edit yang akan dijalankan."
+                            "enum": [
+                                "undo",
+                                "redo",
+                                "insert_empty_line",
+                                "delete_empty_lines",
+                                "cut",
+                                "copy",
+                                "paste",
+                                "delete_contents",
+                                "open_headings",
+                                "open_record_info"
+                            ],
+                            "description": "Aksi Edit yang akan dijalankan."
+                        },
+                        "record_info_text": {
+                            "type": "string",
+                            "description": "Opsional (untuk action='open_record_info'): teks catatan tambahan yang langsung diisikan ke food record."
                         }
                     },
                     "required": ["action"]
@@ -438,7 +468,7 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "propose_open_calculation_feature",
-                "description": "Mengusulkan pembukaan fitur/modal kalkulator gizi, optimasi bahan defisit, pratinjau cetak, laporan RTF, diagram grafik, atau penyalinan laporan gizi ke clipboard. Menunggu konfirmasi pengguna.",
+                "description": "Mengusulkan pembukaan seluruh fitur menu Calculations, Report, & Chart: kalkulator energi/BMI, pratinjau cetak, laporan RTF, analisis multi-file, diagram, optimasi defisit, distribusi kelompok pangan, pengurutan zat gizi, penyesuaian energi (Adjusting energy), daftar belanja (Shopping list), FFQ, dan Diet History. Menunggu konfirmasi pengguna.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -451,7 +481,16 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
                                 "print_preview",
                                 "report_rtf",
                                 "chart",
-                                "copy_report_clipboard"
+                                "copy_report_clipboard",
+                                "multi_analysis",
+                                "food_groups",
+                                "sort_record",
+                                "adjust_energy",
+                                "shopping_list",
+                                "ffq_structure",
+                                "ffq_print",
+                                "ffq_enter",
+                                "diet_history"
                             ],
                             "description": "Fitur Calculations/Report/Chart yang akan dibuka atau dijalankan."
                         }
@@ -500,7 +539,7 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "propose_open_food_feature",
-                "description": "Mengusulkan pembukaan dialog/fitur pada menu Food: 'food_selection', 'include_new_food', 'modify_food_database', 'recipes', atau 'portion'. Menunggu konfirmasi pengguna.",
+                "description": "Mengusulkan pembukaan seluruh fitur menu Food: food selection, pencarian bahan tinggi zat gizi, include database lain, edit database makanan, resep, simpan record sebagai resep, ukuran porsi, export/import file TXT. Menunggu konfirmasi pengguna.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -508,12 +547,16 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
                             "type": "string",
                             "enum": [
                                 "food_selection",
+                                "search_foods_for_nutrients",
                                 "include_new_food",
                                 "modify_food_database",
                                 "recipes",
-                                "portion"
+                                "save_record_as_recipe",
+                                "portion",
+                                "export_foods_file",
+                                "import_foods_file"
                             ],
-                            "description": "Fitur menu Food yang akan dibuka."
+                            "description": "Fitur menu Food yang akan dibuka atau dijalankan."
                         }
                     },
                     "required": ["feature"]
@@ -524,7 +567,7 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "propose_open_extras_feature",
-                "description": "Mengusulkan pembukaan dialog/fitur pada menu Extras & database: 'options', 'unsaved_history', atau 'select_data_folder'. Menunggu konfirmasi pengguna.",
+                "description": "Mengusulkan pembukaan fitur menu Extras, History/Folder, & Help: Options, Choose nutrients (F3), Edit Recommendations, Deskripsi zat gizi/headings/kelompok energi, Import versi lama, Antropometri anak, Unsaved File History, Select data folder, Help Contents, atau Info aplikasi. Menunggu konfirmasi pengguna.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -532,13 +575,49 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
                             "type": "string",
                             "enum": [
                                 "options",
+                                "choose_nutrients",
+                                "recommendations",
+                                "descriptions",
+                                "import_previous",
+                                "anthro",
                                 "unsaved_history",
-                                "select_data_folder"
+                                "select_data_folder",
+                                "help_contents",
+                                "help_info"
                             ],
-                            "description": "Fitur menu Extras / Folder yang akan dibuka."
+                            "description": "Fitur menu Extras / History / Folder / Help yang akan dibuka."
                         }
                     },
                     "required": ["feature"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_view_action",
+                "description": "Mengusulkan pengaturan tampilan aplikasi pada menu View: ganti tema ('dark', 'light', 'system') atau atur tingkat zoom UI ('zoom_in', 'zoom_out', 'zoom_reset', 'set_zoom' 70..150%). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["set_theme", "zoom_in", "zoom_out", "zoom_reset", "set_zoom"],
+                            "description": "Aksi tampilan menu View."
+                        },
+                        "theme": {
+                            "type": "string",
+                            "enum": ["dark", "light", "system"],
+                            "description": "Wajib diisi jika action='set_theme'."
+                        },
+                        "zoom_percent": {
+                            "type": "integer",
+                            "minimum": 70,
+                            "maximum": 150,
+                            "description": "Wajib diisi jika action='set_zoom' (rentang 70..150)."
+                        }
+                    },
+                    "required": ["action"]
                 }
             }
         }),
@@ -1160,18 +1239,30 @@ fn handle_propose_trigger_autosum(
         .unwrap_or("")
         .to_ascii_lowercase();
     let scope = match raw_scope.as_str() {
+        "each_block" | "all_blocks" | "each_meal" | "per_session" => "each_block",
         "block" => "block",
         "all" => "all",
         _ => {
             return json!({
                 "status": "validation_error",
-                "error": "Parameter 'scope' harus bernilai 'block' atau 'all'."
+                "error": "Parameter 'scope' harus bernilai 'each_block', 'block', atau 'all'."
             })
             .to_string();
         }
     };
+    let meal_heading = if scope == "block" {
+        args.get("meal_heading")
+            .or_else(|| args.get("mealHeading"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    } else {
+        None
+    };
     let action = AiPendingAction::TriggerAutosum {
         scope: scope.to_string(),
+        meal_heading,
     };
     pending_actions.push(action.clone());
     json!({
@@ -1412,16 +1503,32 @@ fn handle_propose_edit_action(
             "redo"
         }
         "insert_empty_line" => "insert_empty_line",
+        "delete_empty_lines" => "delete_empty_lines",
+        "cut" => "cut",
+        "copy" => "copy",
+        "paste" => "paste",
+        "delete_contents" => "delete_contents",
+        "open_headings" => "open_headings",
+        "open_record_info" => "open_record_info",
         _ => {
             return json!({
                 "status": "validation_error",
-                "error": "Parameter 'action' harus salah satu dari 'undo', 'redo', atau 'insert_empty_line'."
+                "error": "Parameter 'action' tidak valid. Pilih: undo, redo, insert_empty_line, delete_empty_lines, cut, copy, paste, delete_contents, open_headings, atau open_record_info."
             })
             .to_string();
         }
     };
+    let record_info_text = if action_norm == "open_record_info" {
+        args.get("record_info_text")
+            .or_else(|| args.get("recordInfoText"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.replace(['\r', '\n'], " ").trim().to_string())
+    } else {
+        None
+    };
     let action = AiPendingAction::EditAction {
         action: action_norm.to_string(),
+        record_info_text,
     };
     pending_actions.push(action.clone());
     json!({
@@ -1479,11 +1586,20 @@ fn handle_propose_open_calculation_feature(
         | "print_preview"
         | "report_rtf"
         | "chart"
-        | "copy_report_clipboard" => raw,
+        | "copy_report_clipboard"
+        | "multi_analysis"
+        | "food_groups"
+        | "sort_record"
+        | "adjust_energy"
+        | "shopping_list"
+        | "ffq_structure"
+        | "ffq_print"
+        | "ffq_enter"
+        | "diet_history" => raw,
         _ => {
             return json!({
                 "status": "validation_error",
-                "error": "Parameter 'feature' tidak valid. Pilih: energy_requirement, bmi, food_optimization, print_preview, report_rtf, chart, atau copy_report_clipboard."
+                "error": "Parameter 'feature' tidak valid. Pilih: energy_requirement, bmi, food_optimization, print_preview, report_rtf, chart, copy_report_clipboard, multi_analysis, food_groups, sort_record, adjust_energy, shopping_list, ffq_structure, ffq_print, ffq_enter, atau diet_history."
             })
             .to_string();
         }
@@ -1644,14 +1760,18 @@ fn handle_propose_open_food_feature(
         .to_ascii_lowercase();
     let feature = match raw.as_str() {
         "food_selection"
+        | "search_foods_for_nutrients"
         | "include_new_food"
         | "modify_food_database"
         | "recipes"
-        | "portion" => raw,
+        | "save_record_as_recipe"
+        | "portion"
+        | "export_foods_file"
+        | "import_foods_file" => raw,
         _ => {
             return json!({
                 "status": "validation_error",
-                "error": "Parameter 'feature' tidak valid. Pilih: food_selection, include_new_food, modify_food_database, recipes, atau portion."
+                "error": "Parameter 'feature' tidak valid. Pilih: food_selection, search_foods_for_nutrients, include_new_food, modify_food_database, recipes, save_record_as_recipe, portion, export_foods_file, atau import_foods_file."
             })
             .to_string();
         }
@@ -1676,16 +1796,95 @@ fn handle_propose_open_extras_feature(
         .unwrap_or("")
         .to_ascii_lowercase();
     let feature = match raw.as_str() {
-        "options" | "unsaved_history" | "select_data_folder" => raw,
+        "options"
+        | "choose_nutrients"
+        | "recommendations"
+        | "descriptions"
+        | "import_previous"
+        | "anthro"
+        | "unsaved_history"
+        | "select_data_folder"
+        | "help_contents"
+        | "help_info" => raw,
         _ => {
             return json!({
                 "status": "validation_error",
-                "error": "Parameter 'feature' tidak valid. Pilih: options, unsaved_history, atau select_data_folder."
+                "error": "Parameter 'feature' tidak valid. Pilih: options, choose_nutrients, recommendations, descriptions, import_previous, anthro, unsaved_history, select_data_folder, help_contents, atau help_info."
             })
             .to_string();
         }
     };
     let action = AiPendingAction::OpenExtrasFeature { feature };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_view_action(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let raw = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (action_norm, theme, zoom_percent) = match raw.as_str() {
+        "set_theme" => {
+            let t = args
+                .get("theme")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(t.as_str(), "dark" | "light" | "system") {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Untuk action='set_theme', parameter 'theme' wajib bernilai 'dark', 'light', atau 'system'."
+                })
+                .to_string();
+            }
+            ("set_theme".to_string(), Some(t), None)
+        }
+        "set_zoom" => {
+            let Some(pct) = args
+                .get("zoom_percent")
+                .or_else(|| args.get("zoomPercent"))
+                .and_then(parse_lenient_usize)
+            else {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Untuk action='set_zoom', parameter 'zoom_percent' wajib berupa bilangan bulat 70..150."
+                })
+                .to_string();
+            };
+            if !(70..=150).contains(&pct) {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'zoom_percent' harus berada di rentang 70 sampai 150."
+                })
+                .to_string();
+            }
+            ("set_zoom".to_string(), None, Some(pct as u32))
+        }
+        "zoom_in" | "zoom_out" | "zoom_reset" => (raw, None, None),
+        _ => {
+            return json!({
+                "status": "validation_error",
+                "error": "Parameter 'action' harus salah satu dari 'set_theme', 'zoom_in', 'zoom_out', 'zoom_reset', atau 'set_zoom'."
+            })
+            .to_string();
+        }
+    };
+    let action = AiPendingAction::ViewAction {
+        action: action_norm,
+        theme,
+        zoom_percent,
+    };
     pending_actions.push(action.clone());
     json!({
         "status": "staged_for_user_confirmation",
@@ -1733,6 +1932,7 @@ pub fn execute_tool(
         "propose_open_extras_feature" => {
             handle_propose_open_extras_feature(args, pending_actions)
         }
+        "propose_view_action" => handle_propose_view_action(args, pending_actions),
         other => json!({
             "status": "error",
             "error": format!("Unknown tool: {other}")
@@ -1899,9 +2099,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_contains_all_eighteen_tools() {
+    fn schema_contains_all_nineteen_tools() {
         let defs = openrouter_tool_definitions();
-        assert_eq!(defs.len(), 18);
+        assert_eq!(defs.len(), 19);
         let names: Vec<&str> = defs
             .iter()
             .filter_map(|d| d["function"]["name"].as_str())
@@ -1927,6 +2127,7 @@ mod tests {
                 "get_food_details",
                 "propose_open_food_feature",
                 "propose_open_extras_feature",
+                "propose_view_action",
             ]
         );
     }
@@ -2485,5 +2686,202 @@ mod tests {
                 feature: "select_data_folder".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn expanded_autosum_edit_view_and_all_menu_features_validate() {
+        let foods = sample_foods();
+        let meta = sample_meta();
+        let rec_files = sample_rec_files();
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+        let headings = vec!["BREAKFAST".to_string(), "LUNCH".to_string()];
+        let data = AiAppDataRef {
+            foods: &foods,
+            by_code: &by_code,
+            meta: &meta,
+            rec_files: &rec_files,
+            headings: &headings,
+        };
+        let snap = sample_snapshot();
+        let mut logs = Vec::new();
+        let mut pending = Vec::new();
+
+        // Auto SUM per-session & specific heading
+        let sum_each: Value = serde_json::from_str(&execute_tool(
+            "propose_trigger_autosum",
+            &json!({ "scope": "each_block" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(sum_each["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::TriggerAutosum {
+                scope: "each_block".to_string(),
+                meal_heading: None,
+            })
+        );
+
+        let sum_lunch: Value = serde_json::from_str(&execute_tool(
+            "propose_trigger_autosum",
+            &json!({ "scope": "block", "meal_heading": "LUNCH" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(sum_lunch["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::TriggerAutosum {
+                scope: "block".to_string(),
+                meal_heading: Some("LUNCH".to_string()),
+            })
+        );
+
+        // Expanded edit actions
+        for act in ["delete_empty_lines", "cut", "copy", "paste", "delete_contents", "open_headings"] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_edit_action",
+                &json!({ "action": act }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+        let rec_info: Value = serde_json::from_str(&execute_tool(
+            "propose_edit_action",
+            &json!({ "action": "open_record_info", "record_info_text": "Pasien rawat jalan\nMinggu 1" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(rec_info["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::EditAction {
+                action: "open_record_info".to_string(),
+                record_info_text: Some("Pasien rawat jalan Minggu 1".to_string()),
+            })
+        );
+
+        // Expanded calculation, food, extras & help features
+        for feat in [
+            "multi_analysis",
+            "food_groups",
+            "sort_record",
+            "adjust_energy",
+            "shopping_list",
+            "ffq_structure",
+            "ffq_print",
+            "ffq_enter",
+            "diet_history",
+        ] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_open_calculation_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+        for feat in [
+            "search_foods_for_nutrients",
+            "save_record_as_recipe",
+            "export_foods_file",
+            "import_foods_file",
+        ] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_open_food_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+        for feat in [
+            "choose_nutrients",
+            "recommendations",
+            "descriptions",
+            "import_previous",
+            "anthro",
+            "help_contents",
+            "help_info",
+        ] {
+            let ok: Value = serde_json::from_str(&execute_tool(
+                "propose_open_extras_feature",
+                &json!({ "feature": feat }),
+                &snap,
+                &data,
+                &mut logs,
+                &mut pending,
+            ))
+            .unwrap();
+            assert_eq!(ok["status"], "staged_for_user_confirmation");
+        }
+
+        // View action validation & staging
+        let bad_theme: Value = serde_json::from_str(&execute_tool(
+            "propose_view_action",
+            &json!({ "action": "set_theme", "theme": "neon" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_theme["status"], "validation_error");
+
+        let bad_zoom: Value = serde_json::from_str(&execute_tool(
+            "propose_view_action",
+            &json!({ "action": "set_zoom", "zoom_percent": 300 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_zoom["status"], "validation_error");
+
+        let ok_theme: Value = serde_json::from_str(&execute_tool(
+            "propose_view_action",
+            &json!({ "action": "set_theme", "theme": "dark" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_theme["status"], "staged_for_user_confirmation");
+
+        let ok_zoom: Value = serde_json::from_str(&execute_tool(
+            "propose_view_action",
+            &json!({ "action": "set_zoom", "zoom_percent": 110 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_zoom["status"], "staged_for_user_confirmation");
     }
 }

@@ -23,6 +23,8 @@ let inFlightSavePromise = null;
 let closeFlushPromise = null;
 let cachedSnapshots = [];
 let sidebarOpen = false;
+let activeUntitledSnapshotId = null;
+let untitledSessionEpoch = 0;
 
 export function configureAutosave(opts = {}) {
   if ("invoke" in opts) invokeFn = opts.invoke || null;
@@ -74,9 +76,11 @@ export function buildAutosaveInput() {
   const recFile = String(snap.pref.recFile || "");
   const recGroupIndex = Math.max(0, Math.round(Number(snap.pref.recGroupIndex) || 0));
   const contentSig = `${snap.docSig}|${recFile}|${recGroupIndex}`;
+  const sourcePath = state.currentFilePath || null;
   return {
     sourceName: getSourceName(state.currentFilePath),
-    sourcePath: state.currentFilePath || null,
+    sourcePath,
+    overwriteId: !sourcePath && activeUntitledSnapshotId ? activeUntitledSnapshotId : null,
     itemCount,
     foodCount,
     days: Math.max(1, Math.round(Number(snap.doc.days) || 1)),
@@ -156,10 +160,14 @@ export async function saveAutosaveNow(reason = "debounce") {
   if (reason !== "force" && input.contentSig === lastAutosavedSig) {
     return null;
   }
+  const startEpoch = untitledSessionEpoch;
   const run = (async () => {
     try {
       const meta = await invokeFn("save_autosave_snapshot_cmd", { input });
       lastAutosavedSig = input.contentSig;
+      if (startEpoch === untitledSessionEpoch && !input.sourcePath && meta?.id) {
+        activeUntitledSnapshotId = meta.id;
+      }
       if (meta && meta.id) {
         cachedSnapshots = [
           meta,
@@ -179,13 +187,17 @@ export async function saveAutosaveNow(reason = "debounce") {
   return run;
 }
 
-export function cancelPendingAutosave({ resetLastSig = true } = {}) {
+export function cancelPendingAutosave({ resetLastSig = true, resetUntitledSlot = false } = {}) {
   if (debounceTimer !== null) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
   if (resetLastSig) {
     lastAutosavedSig = null;
+  }
+  if (resetUntitledSlot) {
+    untitledSessionEpoch += 1;
+    activeUntitledSnapshotId = null;
   }
 }
 
@@ -231,6 +243,10 @@ export async function deleteAutosaveSnapshot(id) {
     if (target && target.contentSig === lastAutosavedSig) {
       lastAutosavedSig = null;
     }
+    if (id === activeUntitledSnapshotId) {
+      untitledSessionEpoch += 1;
+      activeUntitledSnapshotId = null;
+    }
     cachedSnapshots = cachedSnapshots.filter((s) => s.id !== id);
     renderHistorySidebar();
     onUiSyncFn?.();
@@ -248,6 +264,8 @@ export async function clearAllAutosaveSnapshots() {
       await invokeFn("clear_autosave_snapshots_cmd");
       cachedSnapshots = [];
       lastAutosavedSig = null;
+      untitledSessionEpoch += 1;
+      activeUntitledSnapshotId = null;
       renderHistorySidebar();
       onUiSyncFn?.();
       return true;
