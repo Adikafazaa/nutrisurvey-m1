@@ -608,6 +608,59 @@ fn find_spreadsheet_exe() -> Option<String> {
         .map(|p| p.to_string())
 }
 
+fn sanitize_temp_component(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        fallback.to_string()
+    } else {
+        clean
+    }
+}
+
+fn write_unique_temp_output(stem: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_OUT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let clean_stem = sanitize_temp_component(stem, "noname");
+    let clean_ext = sanitize_temp_component(ext, "tmp");
+    let temp_root = std::env::temp_dir();
+    let pid = std::process::id();
+
+    for _ in 0..16 {
+        let seq = TEMP_OUT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let mut rand_bytes = [0u8; 8];
+        let suffix = if getrandom::fill(&mut rand_bytes).is_ok() {
+            hex::encode(rand_bytes)
+        } else {
+            format!("{pid}_{seq}")
+        };
+        let cand = temp_root.join(format!("{clean_stem}_{pid}_{seq}_{suffix}.{clean_ext}"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&cand) {
+            Ok(mut f) => {
+                f.write_all(bytes)
+                    .map_err(|e| format!("Failed saving output: {e}"))?;
+                return Ok(cand);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed saving output: {e}")),
+        }
+    }
+    Err("Failed allocating unique temporary output file.".to_string())
+}
+
 fn write_cp1252_and_open(
     path: Option<String>,
     default_name: &str,
@@ -632,8 +685,7 @@ fn write_cp1252_and_open(
     let bytes = encode_cp1252(content);
     if fs::write(&target, &bytes).is_err() {
         let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("noname");
-        target = std::env::temp_dir().join(format!("{stem}_{}.{default_ext}", std::process::id()));
-        fs::write(&target, &bytes).map_err(|e| format!("Failed saving output: {e}"))?;
+        target = write_unique_temp_output(stem, default_ext, &bytes)?;
     }
     let out_str = target.to_string_lossy().to_string();
     if open_file {
@@ -2226,7 +2278,6 @@ fn main() {
 mod context_menu_tests {
     use super::*;
     use std::collections::HashSet;
-    use std::path::Path;
 
     fn make_food(code: &str, has_picture: bool) -> FoodRecord {
         FoodRecord {
@@ -2243,12 +2294,22 @@ mod context_menu_tests {
 
     #[test]
     fn dataset_available_prefixes_and_picture_codes_consistency() {
-        let dir = Path::new(r"D:\KULIAH-2\SAYANGG\NUTRISURVEY");
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(env_dir) = std::env::var_os("NUTRISURVEY_DATA_DIR") {
+            candidates.push(PathBuf::from(env_dir));
+        }
+        candidates.push(manifest_dir.join("resources").join("data"));
+        candidates.push(manifest_dir.join("..").join("..").join("NUTRISURVEY"));
+        candidates.push(manifest_dir.join("..").join("NUTRISURVEY"));
+        let Some(dir) = candidates
+            .into_iter()
+            .find(|d| d.join("bls.dat").is_file() && d.join("sprache.dat").is_file())
+        else {
+            return;
+        };
         let bls = dir.join("bls.dat");
         let sprache = dir.join("sprache.dat");
-        if !bls.exists() || !sprache.exists() {
-            return;
-        }
         let (_meta, units) = parse_sprache(&sprache).expect("parse_sprache");
         let groups = parse_sprache_main_groups(&sprache).expect("parse_sprache_main_groups");
         assert_eq!(groups.len(), 24, "main groups must stay unfiltered at 24");
@@ -2489,5 +2550,16 @@ mod context_menu_tests {
         assert_eq!(lines[0], "\t\tBREAKFAST");
         assert_eq!(lines[2], "\t\t");
         assert_eq!(lines[3], "\t\tDINNER");
+    }
+
+    #[test]
+    fn write_unique_temp_output_creates_distinct_files_without_overwrite() {
+        let p1 = write_unique_temp_output("report/../test", "txt", b"first").expect("p1");
+        let p2 = write_unique_temp_output("report/../test", "txt", b"second").expect("p2");
+        assert_ne!(p1, p2);
+        assert_eq!(fs::read(&p1).unwrap(), b"first");
+        assert_eq!(fs::read(&p2).unwrap(), b"second");
+        let _ = fs::remove_file(&p1);
+        let _ = fs::remove_file(&p2);
     }
 }
