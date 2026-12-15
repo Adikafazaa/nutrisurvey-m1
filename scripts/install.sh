@@ -120,7 +120,7 @@ echo "==> Versi rilis terpilih: ${TAG_NAME} (${REL_NAME})"
 
 if [ -z "$DMG_URL" ]; then
   echo "Installer .dmg macOS belum tersedia pada rilis ${TAG_NAME}."
-  echo "Build GitHub Actions mungkin masih berjalan, atau pasang versi tertentu dengan NUTRISURVEY_VERSION=v1.1.0."
+  echo "Build GitHub Actions mungkin masih berjalan, atau pasang versi tertentu dengan NUTRISURVEY_VERSION=v1.1.1."
   echo "Cek status build di https://github.com/${REPO}/releases"
   exit 1
 fi

@@ -51,7 +51,7 @@ if (-not $Asset) {
     $Asset = $Assets | Where-Object { $_.name -match '\.msi$' } | Select-Object -First 1
 }
 if (-not $Asset) {
-    throw "Installer Windows (.exe/.msi) belum tersedia pada rilis $SelectedTag. Build GitHub Actions mungkin masih berjalan, atau pasang versi tertentu dengan `$env:NUTRISURVEY_VERSION='v1.1.0'. Cek https://github.com/$Repo/releases"
+    throw "Installer Windows (.exe/.msi) belum tersedia pada rilis $SelectedTag. Build GitHub Actions mungkin masih berjalan, atau pasang versi tertentu dengan `$env:NUTRISURVEY_VERSION='v1.1.1'. Cek https://github.com/$Repo/releases"
 }
 
 $DownloadUrl = [string]$Asset.browser_download_url

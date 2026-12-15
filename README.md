@@ -2,11 +2,12 @@
 
 Aplikasi desktop ringan untuk membaca dan menganalisis database NutriSurvey (`bls.dat`, `sprache.dat`, `gruppen.dat`, `*.rcd`, `*.epl`) dengan core kalkulasi gizi 1:1 terverifikasi di Rust.
 
-> **Status Rilis Saat Ini: `v1.1.1 (Latest)`**
+> **Status Rilis Saat Ini: `v1.2.0 (Latest)`**
 > Installer belum memiliki *code-signing*/*notarization* Windows & Apple Developer, ikon macOS `.icns` masih *upscale* sementara, dan dukungan Apple Silicon M1 terus diuji. Selalu cadangkan berkas `.epl`/`.dat` penting Anda sebelum menguji.
 
-## Sorotan Fitur `v1.1.1`
+## Sorotan Fitur `v1.2.0`
 
+- **Theme (`Dark Mode` / `Light Mode` / `Follow System`):** Ganti tema langsung lewat menu `View → Theme` dengan sinkronisasi *title bar* OS, tabel *sticky* 2D solid-HEX anti-tembus di seluruh menu & modal, serta pratinjau cetak & warna semantik Native tetap terjaga.
 - **Paritas Kalkulasi & Data 1:1 di Rust:** Mendukung panel `TA`/`A%`/`FA`/`MA`/`NC`, `TEnergy`, Anthropometry, Deficit Supply, Food Group Distribution, Auto SUM (`Σ SUM`), Undo/Redo, serta *Unsaved File History*.
 - **AI Assistant Terintegrasi (OpenRouter + 18 Native Tools):** Mengambil konteks *worksheet*, database `bls.dat`, dan analisis gizi secara otomatis, mengusulkan perubahan terstruktur melalui kartu konfirmasi *Human-in-the-Loop* (**Terapkan**/**Batal** dengan 1× atomic Undo), sidebar *resizable* yang mendukung *rich text*, LaTeX lokal, tabel anti-patah (*sticky* + *Pop-Out* `⤢`), serta *Password Gate* lokal (`ai_config.json`).
 - **18 Dataset Default Bawaan (*Built-in*):** Otomatis disalin saat pertama kali dibuka (`bls.dat`, `indo.fta`, `sprache.dat`, `*.rcd`, resep, antropometri) sehingga langsung siap pakai.
@@ -33,7 +34,7 @@ irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/ins
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Adikafazaa/nutrisurvey-m1/main/scripts/install.ps1 | iex"
 ```
 
-*(Opsional: untuk memasang versi tag tertentu, set variabel `NUTRISURVEY_VERSION=v1.1.1` sebelum menjalankan perintah di atas.)*
+*(Opsional: untuk memasang versi tag tertentu, set variabel `NUTRISURVEY_VERSION=v1.2.0` sebelum menjalankan perintah di atas.)*
 
 ## Download Installer Manual
 

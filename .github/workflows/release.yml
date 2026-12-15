@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.1.1)'
+        description: 'Release tag name (e.g. v1.2.0)'
         required: false
-        default: 'v1.1.1'
+        default: 'v1.2.0'
 
 permissions:
   contents: write
@@ -58,8 +58,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: npx --yes @tauri-apps/cli@2
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.1' }}
-          releaseName: "NutriSurvey M1 ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.1' }}"
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
+          releaseName: "NutriSurvey M1 ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}"
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -72,7 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.1.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.2.0' }}
         run: |
           ASSETS="$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '[.assets[].name] | join("\n")')"
           echo "Assets attached to draft ${TAG}:"
@@ -105,6 +105,7 @@ jobs:
           > Rilis resmi **NutriSurvey M1** (porting NutriSurvey Native 1:1 berbasis Tauri v2 + Rust Core dengan AI Assistant terintegrasi dan 18 dataset default bawaan).
 
           ### Sorotan Fitur Utama
+          - **Theme: Dark Mode / Light Mode / Follow System (`View → Theme`):** Dukungan penuh tema gelap, terang, dan sinkronisasi OS lintas seluruh aspek antarmuka (menubar, toolbar, sub-header dropdown, worksheet & kolom `NC`, panel analisis, modal tabel *sticky* 2D solid-HEX anti-tembus, Help, History, AI Assistant, serta *title bar* jendela OS), dengan pratinjau cetak & warna semantik Native tetap putih/Native.
           - **AI Assistant Terintegrasi (OpenRouter + 18 Native Tools):** Mengakses konteks *worksheet*, database `bls.dat`, serta analisis zat gizi secara langsung, dan mengajukan perubahan terstruktur melalui kartu konfirmasi *Human-in-the-Loop* (**Terapkan** / **Batal** dengan 1× atomic Undo). Dilengkapi sidebar *resizable*, renderer *rich text*, LaTeX lokal, tabel *horizontal scroll* + *Pop-Out* `⤢`, serta *Password Gate* lokal dengan proteksi API Key (Windows DPAPI / Unix `0o600`).
           - **18 Dataset Default Bawaan (*Built-in*):** Otomatis disalin ke folder data user (*writable*) saat aplikasi pertama kali dibuka (`bls.dat`, `indo.fta`, `sprache.dat`, `*.rcd`, resep, antropometri) — langsung siap pakai tanpa konfigurasi manual.
           - **Paritas Kalkulasi & Data 1:1 di Rust:** Area A/B/C terverifikasi `0 [FAIL]` terhadap NutriSurvey Native (`TA`/`A%`/`FA`/`MA`/`NC`, `TEnergy`, Anthropometry LMS/NCHS, Deficit Supply, Food Group Distribution, Shopping List, Adjusting Energy, Analysis Several Records, TSearch, Sorting, Virtualisasi Grid, *Zoom*, Undo/Redo, *Unsaved File History*, Auto SUM `Σ SUM`).
