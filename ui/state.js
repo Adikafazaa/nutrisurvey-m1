@@ -3,6 +3,12 @@ export const UNDO_STACK_LIMIT = 80;
 export const UI_ZOOM_MIN = 0.7;
 export const UI_ZOOM_MAX = 1.5;
 export const UI_ZOOM_STEP = 0.1;
+export const UI_THEMES = ["dark", "light", "system"];
+
+export function normalizeUiTheme(v) {
+  const s = String(v ?? "").trim().toLowerCase();
+  return UI_THEMES.includes(s) ? s : "dark";
+}
 
 export function clampUiZoom(v) {
   const n = Number(v);
@@ -154,6 +160,7 @@ export const state = {
   workspaceResult: null,
   revision: 0,
   uiZoom: 1.0,
+  uiTheme: "dark",
 };
 
 let analysisCache = {
@@ -259,6 +266,7 @@ export function loadPrefs() {
     if (typeof p.printoutTemplate === "string") state.printoutTemplate = p.printoutTemplate;
     if (typeof p.printWithDiagram === "boolean") state.printWithDiagram = p.printWithDiagram;
     if (typeof p.uiZoom === "number") state.uiZoom = clampUiZoom(p.uiZoom);
+    if (typeof p.uiTheme === "string") state.uiTheme = normalizeUiTheme(p.uiTheme);
     if (p.energyProfile) {
       Object.assign(state.energyProfile, p.energyProfile);
       // Migrate earlier placeholder choices/zero minutes to native TEnergy defaults
@@ -304,6 +312,7 @@ export function savePrefs() {
         printoutTemplate: state.printoutTemplate,
         printWithDiagram: state.printWithDiagram,
         uiZoom: state.uiZoom,
+        uiTheme: state.uiTheme,
         energyProfile: state.energyProfile,
       })
     );

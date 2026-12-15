@@ -25,6 +25,7 @@ import {
   tsvToHtmlTable,
   sanitizeDisplayIndices,
   clampUiZoom,
+  normalizeUiTheme,
   UI_ZOOM_STEP,
 } from "./state.js";
 import { renderGrid, setGridActions, handleGridKeydown, isEditingCell, initGridInteractions, updateRowCellsInPlace, syncGridFrozenMode, insertAutoSumRow } from "./grid.js";
@@ -371,6 +372,32 @@ function applyUiZoom(targetScale, persist = true) {
       if (state.loaded && state.displayMode === "NC") syncGridFrozenMode();
     });
   }
+  return next;
+}
+
+function resolveEffectiveTheme(mode) {
+  if (mode === "light") return "light";
+  if (mode === "dark") return "dark";
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches
+    ? "light"
+    : "dark";
+}
+
+function syncNativeWindowTheme(effective) {
+  try {
+    window.__TAURI__?.window?.getCurrentWindow?.()?.setTheme?.(effective)?.catch?.(() => {});
+  } catch {}
+}
+
+function applyUiTheme(targetTheme, persist = true) {
+  const next = normalizeUiTheme(targetTheme);
+  state.uiTheme = next;
+  const effective = resolveEffectiveTheme(next);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.dataset.theme = effective;
+  }
+  syncNativeWindowTheme(effective);
+  if (persist) savePrefs();
   return next;
 }
 
@@ -940,6 +967,7 @@ setHeaderHandlers({
   zoomOut: () => applyUiZoom(state.uiZoom - UI_ZOOM_STEP),
   zoomReset: () => applyUiZoom(1.0),
   setZoom: (scale) => applyUiZoom(scale),
+  setTheme: (mode) => applyUiTheme(mode, true),
   toggleHistorySidebar,
   isHistorySidebarOpen,
   getAutosaveCount,
@@ -1194,6 +1222,15 @@ window.addEventListener("keydown", (e) => {
 });
 
 loadPrefs();
+applyUiTheme(state.uiTheme, false);
+if (typeof window !== "undefined" && window.matchMedia) {
+  const themeMql = window.matchMedia("(prefers-color-scheme: light)");
+  const onSystemThemeChange = () => {
+    if (state.uiTheme === "system") applyUiTheme("system", false);
+  };
+  if (typeof themeMql.addEventListener === "function") themeMql.addEventListener("change", onSystemThemeChange);
+  else if (typeof themeMql.addListener === "function") themeMql.addListener(onSystemThemeChange);
+}
 if (state.uiZoom !== 1.0) {
   applyUiZoom(state.uiZoom, false);
 }

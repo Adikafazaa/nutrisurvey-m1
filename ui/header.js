@@ -157,6 +157,25 @@ function getMenuItems(key) {
         disabled: false,
         fn: () => handlers.toggleHistorySidebar?.(),
       },
+      { sep: true },
+      {
+        label: "Theme: &Dark Mode",
+        sc: state.uiTheme === "dark" ? "✓" : "",
+        disabled: false,
+        fn: () => handlers.setTheme?.("dark"),
+      },
+      {
+        label: "Theme: &Light Mode",
+        sc: state.uiTheme === "light" ? "✓" : "",
+        disabled: false,
+        fn: () => handlers.setTheme?.("light"),
+      },
+      {
+        label: "Theme: Follow &System",
+        sc: state.uiTheme === "system" ? "✓" : "",
+        disabled: false,
+        fn: () => handlers.setTheme?.("system"),
+      },
     ];
   }
   if (key === "edit") {
