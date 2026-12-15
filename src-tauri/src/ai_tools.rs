@@ -203,6 +203,52 @@ pub enum AiPendingAction {
     OpenExtrasFeature {
         feature: String,
     },
+    ManageHeadings {
+        operation: String,
+        #[serde(rename = "rowIndex", default, skip_serializing_if = "Option::is_none")]
+        row_index: Option<usize>,
+        #[serde(rename = "oldHeading", default, skip_serializing_if = "Option::is_none")]
+        old_heading: Option<String>,
+        #[serde(rename = "headingName", default, skip_serializing_if = "Option::is_none")]
+        heading_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headings: Vec<String>,
+    },
+    AdjustEnergy {
+        #[serde(rename = "currentEnergy")]
+        current_energy: f32,
+        #[serde(rename = "targetEnergy")]
+        target_energy: f32,
+        unit: String,
+    },
+    SetOptions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kcal: Option<bool>,
+        #[serde(rename = "use123058", default, skip_serializing_if = "Option::is_none")]
+        use_12_30_58: Option<bool>,
+        #[serde(rename = "showPortionCol", default, skip_serializing_if = "Option::is_none")]
+        show_portion_col: Option<bool>,
+    },
+    ChooseNutrients {
+        #[serde(rename = "displayIndices")]
+        display_indices: Vec<usize>,
+        #[serde(rename = "nutrientNames")]
+        nutrient_names: Vec<String>,
+    },
+    SaveRecordAsRecipe {
+        #[serde(rename = "recipeName")]
+        recipe_name: String,
+        #[serde(rename = "ingredientCount")]
+        ingredient_count: usize,
+        #[serde(rename = "totalGrams")]
+        total_grams: f32,
+    },
+    ResetAllDefaults {
+        #[serde(rename = "clearWorksheet")]
+        clear_worksheet: bool,
+        #[serde(rename = "resetMasterHeadings")]
+        reset_master_headings: bool,
+    },
 }
 
 pub fn openrouter_tool_definitions() -> Vec<Value> {
@@ -618,6 +664,148 @@ pub fn openrouter_tool_definitions() -> Vec<Value> {
                         }
                     },
                     "required": ["action"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_manage_headings",
+                "description": "Menambah atau mengganti nama heading waktu makan langsung di worksheet ('insert_worksheet_heading', 'rename_worksheet_heading') serta menambah atau mengganti daftar master Headings permanen di sprache.dat ('add_master_headings', 'replace_master_headings'). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "operation": {
+                            "type": "string",
+                            "enum": [
+                                "insert_worksheet_heading",
+                                "rename_worksheet_heading",
+                                "add_master_headings",
+                                "replace_master_headings"
+                            ],
+                            "description": "Operasi heading: sisipkan ke worksheet, ganti nama heading di worksheet, tambah ke daftar master sprache.dat, atau ganti daftar master."
+                        },
+                        "heading_name": {
+                            "type": "string",
+                            "description": "Nama heading baru (untuk menyisipkan 1 heading atau nama baru saat rename_worksheet_heading)."
+                        },
+                        "headings": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Daftar nama heading (untuk menyisipkan beberapa heading ke worksheet atau add_master_headings / replace_master_headings)."
+                        },
+                        "old_heading": {
+                            "type": "string",
+                            "description": "Nama heading lama di worksheet yang akan diganti (untuk rename_worksheet_heading jika row_index tidak diisi)."
+                        },
+                        "row_index": {
+                            "type": "integer",
+                            "description": "Indeks baris (0-based) target di worksheet untuk menyisipkan atau memilih baris heading yang akan di-rename."
+                        }
+                    },
+                    "required": ["operation"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_adjust_energy",
+                "description": "Menskalakan gramasi seluruh bahan makanan di worksheet secara proporsional agar total energi mencapai target_energy tertentu (sesuai satuan energi aktif kcal/kJ). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target_energy": {
+                            "type": "number",
+                            "description": "Target total energi yang diinginkan (> 0, dalam satuan aktif kcal atau kJ)."
+                        }
+                    },
+                    "required": ["target_energy"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_set_options",
+                "description": "Mengubah pengaturan Options aplikasi secara langsung (kecuali Print Options): satuan energi ('kcal'/'kJ'), mode persentase energi makro 12/30/58 (use_12_30_58), dan tampilkan kolom Portion (show_portion_col). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "energy_unit": {
+                            "type": "string",
+                            "enum": ["kcal", "kJ"],
+                            "description": "Satuan energi aktif ('kcal' atau 'kJ')."
+                        },
+                        "use_12_30_58": {
+                            "type": "boolean",
+                            "description": "true untuk Calculated (energi makronutrien terhitung), false untuk Fix values (12/30/58%)."
+                        },
+                        "show_portion_col": {
+                            "type": "boolean",
+                            "description": "Tampilkan atau sembunyikan kolom Portion di worksheet."
+                        }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_choose_nutrients",
+                "description": "Memilih kolom zat gizi yang ditampilkan pada worksheet NutriSurvey berdasarkan daftar nama zat gizi, singkatan, atau indeks 0-based (1..30 kolom). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "nutrients": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 30,
+                            "items": {
+                                "type": "string",
+                                "description": "Nama zat gizi, singkatan (mis. 'Energy', 'Protein', 'Fat', 'Carbohydr.', 'Vit. C'), atau indeks 0-based."
+                            },
+                            "description": "Daftar zat gizi yang akan ditampilkan (1..30 item)."
+                        }
+                    },
+                    "required": ["nutrients"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_save_record_as_recipe",
+                "description": "Menyimpan seluruh bahan makanan aktif pada worksheet saat ini sebagai resep baru di database resep (save_record_as_recipe). Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "recipe_name": {
+                            "type": "string",
+                            "description": "Nama resep baru (1..60 karakter, tidak duplikat dengan resep yang sudah ada)."
+                        }
+                    },
+                    "required": ["recipe_name"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "propose_reset_all_defaults",
+                "description": "Mereset seluruh fitur & preferensi non-Print ke pengaturan default (satuan energi kcal, rasio 12/30/58 Calculated, kolom Portion disembunyikan, kolom zat gizi Choose nutrients default, Days=1, Rec Group awal, target energi direset, mode TA, UI Zoom 100%, tema Dark), serta opsional mereset master Headings sprache.dat (default true) dan mengosongkan worksheet (default false). Tidak menghapus API Key/password AI, file .epl tersimpan, maupun database/resep bls.dat. Menunggu konfirmasi pengguna.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "clear_worksheet": {
+                            "type": "boolean",
+                            "description": "true jika seluruh isi worksheet saat ini juga ingin dikosongkan/dihapus (default false agar menu tidak hilang tanpa sengaja)."
+                        },
+                        "reset_master_headings": {
+                            "type": "boolean",
+                            "description": "true untuk mengembalikan daftar master Headings/deskripsi sprache.dat ke bawaan asli (default true)."
+                        }
+                    }
                 }
             }
         }),
@@ -1508,8 +1696,10 @@ fn handle_propose_edit_action(
         "copy" => "copy",
         "paste" => "paste",
         "delete_contents" => "delete_contents",
-        "open_headings" => "open_headings",
-        "open_record_info" => "open_record_info",
+        "open_headings" | "headings" | "edit_headings" => "open_headings",
+        "open_record_info" | "record_info" | "set_record_info" | "edit_record_info" => {
+            "open_record_info"
+        }
         _ => {
             return json!({
                 "status": "validation_error",
@@ -1521,6 +1711,8 @@ fn handle_propose_edit_action(
     let record_info_text = if action_norm == "open_record_info" {
         args.get("record_info_text")
             .or_else(|| args.get("recordInfoText"))
+            .or_else(|| args.get("record_info"))
+            .or_else(|| args.get("text"))
             .and_then(|v| v.as_str())
             .map(|s| s.replace(['\r', '\n'], " ").trim().to_string())
     } else {
@@ -1893,6 +2085,611 @@ fn handle_propose_view_action(
     .to_string()
 }
 
+fn sanitize_heading_text(raw: &str) -> String {
+    raw.replace(['\r', '\n', '\t'], " ")
+        .trim()
+        .chars()
+        .take(60)
+        .collect()
+}
+
+fn collect_headings_input(args: &Value, max_items: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(arr) = args.get("headings").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                let clean = sanitize_heading_text(s);
+                if clean.is_empty() {
+                    continue;
+                }
+                if seen.insert(clean.to_lowercase()) {
+                    out.push(clean);
+                    if out.len() >= max_items {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        let single = args
+            .get("heading_name")
+            .or_else(|| args.get("headingName"))
+            .or_else(|| args.get("new_heading"))
+            .or_else(|| args.get("newHeading"))
+            .and_then(|v| v.as_str())
+            .map(sanitize_heading_text)
+            .filter(|s| !s.is_empty());
+        if let Some(s) = single {
+            out.push(s);
+        }
+    }
+    out
+}
+
+fn handle_propose_manage_headings(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let op = args
+        .get("operation")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match op.as_str() {
+        "insert_worksheet_heading" => {
+            let row_index = match args.get("row_index").or_else(|| args.get("rowIndex")) {
+                Some(v) if !v.is_null() => match parse_lenient_usize(v) {
+                    Some(idx) => Some(idx),
+                    None => {
+                        return json!({
+                            "status": "validation_error",
+                            "error": "Parameter 'row_index' harus berupa integer 0-based (>= 0)."
+                        })
+                        .to_string();
+                    }
+                },
+                _ => None,
+            };
+            let items = collect_headings_input(args, 20);
+            if items.is_empty() {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'heading_name' atau 'headings' wajib berisi minimal 1 nama heading."
+                })
+                .to_string();
+            }
+            let (heading_name, headings) = if items.len() == 1 {
+                (Some(items[0].clone()), Vec::new())
+            } else {
+                (None, items)
+            };
+            let action = AiPendingAction::ManageHeadings {
+                operation: op,
+                row_index,
+                old_heading: None,
+                heading_name,
+                headings,
+            };
+            pending_actions.push(action.clone());
+            json!({
+                "status": "staged_for_user_confirmation",
+                "action": action
+            })
+            .to_string()
+        }
+        "rename_worksheet_heading" => {
+            let new_heading = args
+                .get("new_heading")
+                .or_else(|| args.get("newHeading"))
+                .or_else(|| args.get("heading_name"))
+                .or_else(|| args.get("headingName"))
+                .and_then(|v| v.as_str())
+                .map(sanitize_heading_text)
+                .filter(|s| !s.is_empty());
+            let Some(new_h) = new_heading else {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'heading_name' (nama heading baru) wajib diisi untuk rename_worksheet_heading."
+                })
+                .to_string();
+            };
+            let available_ws: Vec<String> = snapshot
+                .rows
+                .iter()
+                .filter(|r| r.kind == "heading" && !r.name.trim().is_empty())
+                .map(|r| format!("#{} {}", r.row_index + 1, r.name.trim()))
+                .collect();
+
+            let target = match args.get("row_index").or_else(|| args.get("rowIndex")) {
+                Some(v) if !v.is_null() => {
+                    let Some(idx) = parse_lenient_usize(v) else {
+                        return json!({
+                            "status": "validation_error",
+                            "error": "Parameter 'row_index' harus berupa integer 0-based."
+                        })
+                        .to_string();
+                    };
+                    let Some(row) = snapshot.rows.iter().find(|r| r.row_index == idx) else {
+                        return json!({
+                            "status": "validation_error",
+                            "error": format!("Baris index {idx} tidak ditemukan di worksheet."),
+                            "availableWorksheetHeadings": available_ws
+                        })
+                        .to_string();
+                    };
+                    if row.kind != "heading" {
+                        return json!({
+                            "status": "validation_error",
+                            "error": format!("Baris index {idx} bukan baris heading."),
+                            "availableWorksheetHeadings": available_ws
+                        })
+                        .to_string();
+                    }
+                    row
+                }
+                _ => {
+                    let old_q = args
+                        .get("old_heading")
+                        .or_else(|| args.get("oldHeading"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .unwrap_or("");
+                    if old_q.is_empty() {
+                        return json!({
+                            "status": "validation_error",
+                            "error": "Berikan 'old_heading' atau 'row_index' untuk memilih heading worksheet yang akan diganti.",
+                            "availableWorksheetHeadings": available_ws
+                        })
+                        .to_string();
+                    }
+                    let Some(row) = snapshot.rows.iter().find(|r| {
+                        r.kind == "heading" && r.name.trim().eq_ignore_ascii_case(old_q)
+                    }) else {
+                        return json!({
+                            "status": "validation_error",
+                            "error": format!("Heading \"{old_q}\" tidak ditemukan di worksheet."),
+                            "availableWorksheetHeadings": available_ws
+                        })
+                        .to_string();
+                    };
+                    row
+                }
+            };
+
+            let action = AiPendingAction::ManageHeadings {
+                operation: op,
+                row_index: Some(target.row_index),
+                old_heading: Some(target.name.trim().to_string()),
+                heading_name: Some(new_h),
+                headings: Vec::new(),
+            };
+            pending_actions.push(action.clone());
+            json!({
+                "status": "staged_for_user_confirmation",
+                "action": action
+            })
+            .to_string()
+        }
+        "add_master_headings" | "replace_master_headings" => {
+            let items = collect_headings_input(args, 30);
+            if items.is_empty() {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'headings' atau 'heading_name' wajib berisi minimal 1 nama heading."
+                })
+                .to_string();
+            }
+            let action = AiPendingAction::ManageHeadings {
+                operation: op,
+                row_index: None,
+                old_heading: None,
+                heading_name: None,
+                headings: items,
+            };
+            pending_actions.push(action.clone());
+            json!({
+                "status": "staged_for_user_confirmation",
+                "action": action
+            })
+            .to_string()
+        }
+        _ => json!({
+            "status": "validation_error",
+            "error": "Parameter 'operation' harus salah satu dari 'insert_worksheet_heading', 'rename_worksheet_heading', 'add_master_headings', atau 'replace_master_headings'."
+        })
+        .to_string(),
+    }
+}
+
+fn handle_propose_adjust_energy(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    data: &AiAppDataRef<'_>,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    if data.foods.is_empty() || data.meta.is_empty() {
+        return json!({
+            "status": "error",
+            "error": "Database dataset belum dimuat sehingga energi worksheet belum dapat dihitung."
+        })
+        .to_string();
+    }
+    let Some(target) = args
+        .get("target_energy")
+        .or_else(|| args.get("targetEnergy"))
+        .or_else(|| args.get("kcal"))
+        .and_then(parse_lenient_f64)
+    else {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'target_energy' wajib berupa angka > 0."
+        })
+        .to_string();
+    };
+    if !target.is_finite() || target <= 0.0 || target > 50_000.0 {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'target_energy' harus berada di rentang > 0 sampai 50000."
+        })
+        .to_string();
+    }
+
+    let grid_rows = snapshot_rows_to_grid_rows(snapshot);
+    let items = rows_to_diet_items(&grid_rows);
+    let rec_group = data
+        .rec_files
+        .get(&snapshot.rec_file)
+        .and_then(|list| list.get(snapshot.rec_group_index));
+    let days = snapshot.days.max(1);
+    let analysis = analyze_plan_with_indices(
+        &items,
+        data.by_code,
+        data.foods,
+        data.meta,
+        rec_group,
+        &[0],
+        snapshot.kcal,
+        days,
+        snapshot.use_12_30_58,
+        snapshot.target_energy_kcal,
+    );
+    let cur_e = analysis.rows.first().map(|r| r.amount).unwrap_or(0.0);
+    if !cur_e.is_finite() || cur_e <= 0.0 {
+        return json!({
+            "status": "validation_error",
+            "error": "Worksheet saat ini tidak memiliki energi > 0 untuk disesuaikan."
+        })
+        .to_string();
+    }
+
+    let unit = if snapshot.kcal { "kcal" } else { "kJ" }.to_string();
+    let action = AiPendingAction::AdjustEnergy {
+        current_energy: round1(cur_e),
+        target_energy: round1(target as f32),
+        unit,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_set_options(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let kcal = match args.get("energy_unit").or_else(|| args.get("energyUnit")) {
+        Some(v) if !v.is_null() => {
+            let s = v.as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
+            match s.as_str() {
+                "kcal" => Some(true),
+                "kj" => Some(false),
+                _ => {
+                    return json!({
+                        "status": "validation_error",
+                        "error": "Parameter 'energy_unit' harus bernilai 'kcal' atau 'kJ'."
+                    })
+                    .to_string();
+                }
+            }
+        }
+        _ => None,
+    };
+
+    let use_12_30_58 = match args.get("use_12_30_58").or_else(|| args.get("use123058")) {
+        Some(v) if !v.is_null() => match v.as_bool() {
+            Some(b) => Some(b),
+            None => {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'use_12_30_58' harus bernilai boolean (true/false)."
+                })
+                .to_string();
+            }
+        },
+        _ => None,
+    };
+
+    let show_portion_col = match args.get("show_portion_col").or_else(|| args.get("showPortionCol")) {
+        Some(v) if !v.is_null() => match v.as_bool() {
+            Some(b) => Some(b),
+            None => {
+                return json!({
+                    "status": "validation_error",
+                    "error": "Parameter 'show_portion_col' harus bernilai boolean (true/false)."
+                })
+                .to_string();
+            }
+        },
+        _ => None,
+    };
+
+    if kcal.is_none() && use_12_30_58.is_none() && show_portion_col.is_none() {
+        return json!({
+            "status": "validation_error",
+            "error": "Minimal satu opsi ('energy_unit', 'use_12_30_58', atau 'show_portion_col') harus diisi."
+        })
+        .to_string();
+    }
+
+    let action = AiPendingAction::SetOptions {
+        kcal,
+        use_12_30_58,
+        show_portion_col,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn resolve_nutrient_meta<'a>(meta: &'a [NutrientMeta], item: &Value) -> Result<&'a NutrientMeta, String> {
+    if let Some(idx) = parse_lenient_usize(item) {
+        if let Some(m) = meta.get(idx).filter(|m| !m.name.trim().is_empty()) {
+            return Ok(m);
+        }
+        return Err(format!("Indeks zat gizi {idx} tidak valid atau kosong."));
+    }
+    let q = item.as_str().map(str::trim).unwrap_or("");
+    if q.is_empty() {
+        return Err("Item zat gizi tidak boleh kosong.".to_string());
+    }
+    let active: Vec<&NutrientMeta> = meta.iter().filter(|m| !m.name.trim().is_empty()).collect();
+    if let Some(m) = active.iter().find(|m| {
+        m.short_name.trim().eq_ignore_ascii_case(q)
+            || m.name.trim().eq_ignore_ascii_case(q)
+            || (!m.code.trim().is_empty() && m.code.trim().eq_ignore_ascii_case(q))
+    }) {
+        return Ok(*m);
+    }
+    let q_low = q.to_lowercase();
+    let partial: Vec<&NutrientMeta> = active
+        .iter()
+        .copied()
+        .filter(|m| {
+            m.name.to_lowercase().contains(&q_low) || m.short_name.to_lowercase().contains(&q_low)
+        })
+        .collect();
+    if partial.len() == 1 {
+        return Ok(partial[0]);
+    }
+    if partial.len() > 1 {
+        let opts: Vec<String> = partial
+            .iter()
+            .take(5)
+            .map(|m| format!("{} [{}]", m.name.trim(), m.index))
+            .collect();
+        return Err(format!(
+            "Zat gizi \"{q}\" ambigu. Pilih nama atau indeks persis: {}",
+            opts.join(", ")
+        ));
+    }
+    Err(format!("Zat gizi \"{q}\" tidak ditemukan di dataset aktif."))
+}
+
+fn handle_propose_choose_nutrients(
+    args: &Value,
+    data: &AiAppDataRef<'_>,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    if data.meta.is_empty() {
+        return json!({
+            "status": "error",
+            "error": "Metadata zat gizi (sprache.dat) belum dimuat."
+        })
+        .to_string();
+    }
+    let Some(raw_list) = args.get("nutrients").and_then(|v| v.as_array()) else {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'nutrients' wajib berupa array berisi 1..30 zat gizi."
+        })
+        .to_string();
+    };
+    if raw_list.is_empty() || raw_list.len() > 30 {
+        return json!({
+            "status": "validation_error",
+            "error": "Jumlah zat gizi di 'nutrients' harus di antara 1 sampai 30."
+        })
+        .to_string();
+    }
+
+    let mut display_indices = Vec::new();
+    let mut nutrient_names = Vec::new();
+    for item in raw_list {
+        let m = match resolve_nutrient_meta(data.meta, item) {
+            Ok(found) => found,
+            Err(e) => {
+                return json!({
+                    "status": "validation_error",
+                    "error": e
+                })
+                .to_string();
+            }
+        };
+        if !display_indices.contains(&m.index) {
+            display_indices.push(m.index);
+            let disp = if m.short_name.trim().is_empty() {
+                m.name.trim().to_string()
+            } else {
+                m.short_name.trim().to_string()
+            };
+            nutrient_names.push(disp);
+        }
+    }
+
+    let action = AiPendingAction::ChooseNutrients {
+        display_indices,
+        nutrient_names,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn handle_propose_save_record_as_recipe(
+    args: &Value,
+    snapshot: &AiWorksheetSnapshot,
+    data: &AiAppDataRef<'_>,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let recipe_name: String = args
+        .get("recipe_name")
+        .or_else(|| args.get("recipeName"))
+        .or_else(|| args.get("name"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.replace(['\r', '\n', '\t'], " ").trim().chars().take(60).collect())
+        .unwrap_or_default();
+    if recipe_name.is_empty() {
+        return json!({
+            "status": "validation_error",
+            "error": "Parameter 'recipe_name' wajib diisi (1..60 karakter)."
+        })
+        .to_string();
+    }
+
+    let mut ingredient_count = 0usize;
+    let mut total_grams = 0.0_f32;
+    for r in &snapshot.rows {
+        if r.kind != "food" || r.grams <= 0.0 {
+            continue;
+        }
+        let code = r.code.trim();
+        if code.starts_with('_') || code.starts_with('X') || code.starts_with('Y') {
+            return json!({
+                "status": "validation_error",
+                "error": "Tidak dapat menyimpan resep karena worksheet mengandung bahan resep/sub-resep (kode diawali _, X, atau Y)."
+            })
+            .to_string();
+        }
+        ingredient_count += 1;
+        total_grams += r.grams;
+    }
+
+    if ingredient_count == 0 {
+        return json!({
+            "status": "validation_error",
+            "error": "Worksheet belum memiliki baris bahan makanan (> 0 g) untuk disimpan sebagai resep."
+        })
+        .to_string();
+    }
+    if !total_grams.is_finite() || total_grams > 99_999.0 {
+        return json!({
+            "status": "validation_error",
+            "error": "Total berat resep melebihi batas maksimum 99999 g."
+        })
+        .to_string();
+    }
+    if data
+        .foods
+        .iter()
+        .any(|f| f.code.starts_with('_') && f.name.trim_end().eq_ignore_ascii_case(&recipe_name))
+    {
+        return json!({
+            "status": "validation_error",
+            "error": format!("Resep \"{recipe_name}\" sudah ada di database. Gunakan nama resep lain.")
+        })
+        .to_string();
+    }
+
+    let action = AiPendingAction::SaveRecordAsRecipe {
+        recipe_name,
+        ingredient_count,
+        total_grams: round1(total_grams),
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
+fn parse_optional_bool(
+    args: &Value,
+    snake_key: &str,
+    camel_key: &str,
+    default_val: bool,
+) -> Result<bool, String> {
+    match args.get(snake_key).or_else(|| args.get(camel_key)) {
+        Some(v) if !v.is_null() => v
+            .as_bool()
+            .ok_or_else(|| format!("Parameter '{snake_key}' harus bernilai boolean (true/false).")),
+        _ => Ok(default_val),
+    }
+}
+
+fn handle_propose_reset_all_defaults(
+    args: &Value,
+    pending_actions: &mut Vec<AiPendingAction>,
+) -> String {
+    let clear_worksheet = match parse_optional_bool(args, "clear_worksheet", "clearWorksheet", false)
+    {
+        Ok(b) => b,
+        Err(error) => {
+            return json!({
+                "status": "validation_error",
+                "error": error
+            })
+            .to_string();
+        }
+    };
+    let reset_master_headings =
+        match parse_optional_bool(args, "reset_master_headings", "resetMasterHeadings", true) {
+            Ok(b) => b,
+            Err(error) => {
+                return json!({
+                    "status": "validation_error",
+                    "error": error
+                })
+                .to_string();
+            }
+        };
+
+    let action = AiPendingAction::ResetAllDefaults {
+        clear_worksheet,
+        reset_master_headings,
+    };
+    pending_actions.push(action.clone());
+    json!({
+        "status": "staged_for_user_confirmation",
+        "action": action
+    })
+    .to_string()
+}
+
 pub fn execute_tool(
     tool_name: &str,
     args: &Value,
@@ -1933,6 +2730,18 @@ pub fn execute_tool(
             handle_propose_open_extras_feature(args, pending_actions)
         }
         "propose_view_action" => handle_propose_view_action(args, pending_actions),
+        "propose_manage_headings" => handle_propose_manage_headings(args, snapshot, pending_actions),
+        "propose_adjust_energy" => {
+            handle_propose_adjust_energy(args, snapshot, data, pending_actions)
+        }
+        "propose_set_options" => handle_propose_set_options(args, pending_actions),
+        "propose_choose_nutrients" => handle_propose_choose_nutrients(args, data, pending_actions),
+        "propose_save_record_as_recipe" => {
+            handle_propose_save_record_as_recipe(args, snapshot, data, pending_actions)
+        }
+        "propose_reset_all_defaults" => {
+            handle_propose_reset_all_defaults(args, pending_actions)
+        }
         other => json!({
             "status": "error",
             "error": format!("Unknown tool: {other}")
@@ -2099,9 +2908,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_contains_all_nineteen_tools() {
+    fn schema_contains_all_twenty_five_tools() {
         let defs = openrouter_tool_definitions();
-        assert_eq!(defs.len(), 19);
+        assert_eq!(defs.len(), 25);
         let names: Vec<&str> = defs
             .iter()
             .filter_map(|d| d["function"]["name"].as_str())
@@ -2128,6 +2937,12 @@ mod tests {
                 "propose_open_food_feature",
                 "propose_open_extras_feature",
                 "propose_view_action",
+                "propose_manage_headings",
+                "propose_adjust_energy",
+                "propose_set_options",
+                "propose_choose_nutrients",
+                "propose_save_record_as_recipe",
+                "propose_reset_all_defaults",
             ]
         );
     }
@@ -2883,5 +3698,301 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(ok_zoom["status"], "staged_for_user_confirmation");
+
+        // Harmless aliases for open_record_info / open_headings and fallback text keys stage cleanly
+        let ok_alias: Value = serde_json::from_str(&execute_tool(
+            "propose_edit_action",
+            &json!({ "action": "record_info", "text": "BREAKFAST=SARAPAN\nLUNCH=MAKAN SIANG" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_alias["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::EditAction {
+                action: "open_record_info".to_string(),
+                record_info_text: Some("BREAKFAST=SARAPAN LUNCH=MAKAN SIANG".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn direct_write_tools_validate_and_stage_cleanly() {
+        let mut foods = sample_foods();
+        let mut n_rec = vec![0.0_f32; NUM_NUTRIENTS];
+        n_rec[0] = 100.0 * KCAL_FACTOR;
+        foods.push(FoodRecord {
+            code: "_001".to_string(),
+            name: "Existing Recipe".to_string(),
+            synonyms: String::new(),
+            nutrients: n_rec,
+            default_portion_g: 100.0,
+            portions: Vec::new(),
+            kitchen_waste: 0.0,
+            has_picture: false,
+        });
+        let meta = sample_meta();
+        let rec_files = sample_rec_files();
+        let by_code: HashMap<String, usize> = foods
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.code.clone(), i))
+            .collect();
+        let headings = vec!["BREAKFAST".to_string(), "LUNCH".to_string()];
+        let data = AiAppDataRef {
+            foods: &foods,
+            by_code: &by_code,
+            meta: &meta,
+            rec_files: &rec_files,
+            headings: &headings,
+        };
+        let snap = sample_snapshot();
+        let mut logs = Vec::new();
+        let mut pending = Vec::new();
+
+        // 1. propose_manage_headings
+        let bad_hd: Value = serde_json::from_str(&execute_tool(
+            "propose_manage_headings",
+            &json!({ "operation": "rename_worksheet_heading", "old_heading": "SUPPER", "heading_name": "MAKAN MALAM" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_hd["status"], "validation_error");
+
+        let ok_ins_hd: Value = serde_json::from_str(&execute_tool(
+            "propose_manage_headings",
+            &json!({ "operation": "insert_worksheet_heading", "headings": ["SARAPAN", "MAKAN SIANG"] }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_ins_hd["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::ManageHeadings {
+                operation: "insert_worksheet_heading".to_string(),
+                row_index: None,
+                old_heading: None,
+                heading_name: None,
+                headings: vec!["SARAPAN".to_string(), "MAKAN SIANG".to_string()],
+            })
+        );
+
+        let ok_ren_hd: Value = serde_json::from_str(&execute_tool(
+            "propose_manage_headings",
+            &json!({ "operation": "rename_worksheet_heading", "old_heading": "breakfast", "heading_name": "SARAPAN" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_ren_hd["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::ManageHeadings {
+                operation: "rename_worksheet_heading".to_string(),
+                row_index: Some(0),
+                old_heading: Some("BREAKFAST".to_string()),
+                heading_name: Some("SARAPAN".to_string()),
+                headings: Vec::new(),
+            })
+        );
+
+        let ok_master_hd: Value = serde_json::from_str(&execute_tool(
+            "propose_manage_headings",
+            &json!({ "operation": "add_master_headings", "headings": ["SARAPAN", "SNACK PAGI"] }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_master_hd["status"], "staged_for_user_confirmation");
+
+        // 2. propose_adjust_energy
+        let bad_adj: Value = serde_json::from_str(&execute_tool(
+            "propose_adjust_energy",
+            &json!({ "target_energy": 0 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_adj["status"], "validation_error");
+
+        let ok_adj: Value = serde_json::from_str(&execute_tool(
+            "propose_adjust_energy",
+            &json!({ "target_energy": 1800 }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_adj["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::AdjustEnergy {
+                current_energy: 260.0,
+                target_energy: 1800.0,
+                unit: "kcal".to_string(),
+            })
+        );
+
+        // 3. propose_set_options
+        let bad_opt: Value = serde_json::from_str(&execute_tool(
+            "propose_set_options",
+            &json!({}),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_opt["status"], "validation_error");
+
+        let ok_opt: Value = serde_json::from_str(&execute_tool(
+            "propose_set_options",
+            &json!({ "energy_unit": "kJ", "use_12_30_58": true, "show_portion_col": true }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_opt["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::SetOptions {
+                kcal: Some(false),
+                use_12_30_58: Some(true),
+                show_portion_col: Some(true),
+            })
+        );
+
+        // 4. propose_choose_nutrients
+        let bad_nut: Value = serde_json::from_str(&execute_tool(
+            "propose_choose_nutrients",
+            &json!({ "nutrients": ["Unobtanium"] }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_nut["status"], "validation_error");
+
+        let ok_nut: Value = serde_json::from_str(&execute_tool(
+            "propose_choose_nutrients",
+            &json!({ "nutrients": ["Energy", 2, "Carbohydr.", "Energy"] }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_nut["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::ChooseNutrients {
+                display_indices: vec![0, 2, 4],
+                nutrient_names: vec![
+                    "Energy".to_string(),
+                    "Protein".to_string(),
+                    "Carbohydr.".to_string(),
+                ],
+            })
+        );
+
+        // 5. propose_save_record_as_recipe
+        let dup_rec: Value = serde_json::from_str(&execute_tool(
+            "propose_save_record_as_recipe",
+            &json!({ "recipe_name": "existing recipe" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(dup_rec["status"], "validation_error");
+
+        let ok_rec: Value = serde_json::from_str(&execute_tool(
+            "propose_save_record_as_recipe",
+            &json!({ "recipe_name": "Sarapan Nasi" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_rec["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::SaveRecordAsRecipe {
+                recipe_name: "Sarapan Nasi".to_string(),
+                ingredient_count: 1,
+                total_grams: 200.0,
+            })
+        );
+
+        // 6. propose_reset_all_defaults
+        let bad_rst: Value = serde_json::from_str(&execute_tool(
+            "propose_reset_all_defaults",
+            &json!({ "clear_worksheet": "ya" }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(bad_rst["status"], "validation_error");
+
+        let ok_rst_default: Value = serde_json::from_str(&execute_tool(
+            "propose_reset_all_defaults",
+            &json!({}),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_rst_default["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::ResetAllDefaults {
+                clear_worksheet: false,
+                reset_master_headings: true,
+            })
+        );
+
+        let ok_rst_ws: Value = serde_json::from_str(&execute_tool(
+            "propose_reset_all_defaults",
+            &json!({ "clear_worksheet": true, "reset_master_headings": false }),
+            &snap,
+            &data,
+            &mut logs,
+            &mut pending,
+        ))
+        .unwrap();
+        assert_eq!(ok_rst_ws["status"], "staged_for_user_confirmation");
+        assert_eq!(
+            pending.last(),
+            Some(&AiPendingAction::ResetAllDefaults {
+                clear_worksheet: true,
+                reset_master_headings: false,
+            })
+        );
+
+        assert_eq!(pending.len(), 9);
     }
 }

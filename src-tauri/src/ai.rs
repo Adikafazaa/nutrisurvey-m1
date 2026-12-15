@@ -536,19 +536,22 @@ fn build_openrouter_messages(messages: &[AiChatMessage]) -> Vec<serde_json::Valu
          Jawab ringkas, terstruktur, dan jelas mengikuti bahasa pengguna (Bahasa Indonesia atau Inggris). \
          Panel tampilan mendukung format kaya: heading (#, ##, ###), tebal (**teks**), miring (*teks*), garis bawah (<u>teks</u> atau __teks__), coret (~~teks~~), pangkat atas/bawah (<sup>/<sub> atau ^/~), rumus LaTeX inline ($...$) dan blok ($$...$$), daftar angka (1.), daftar bulat (*), daftar strip (-), perataan (<div align=\"left|center|right|justify\">), serta tabel Markdown dengan perataan kolom (:--- kiri, :---: tengah, ---: kanan; gunakan ---: untuk kolom angka zat gizi). \
          Susun tabel Markdown secara ringkas dan ramah sidebar: gunakan header singkat (mis. Energi, Prot, Fat, Carb), hindari kolom kode database panjang terpisah kecuali diminta pengguna, dan pertahankan perataan kanan (---:) untuk angka. \
-         Daftar resmi 19 tools NutriSurvey-M1: \
+         Daftar resmi 25 tools NutriSurvey-M1: \
          - Read-Only (auto-execute): search_food_db(query, limit?), get_food_details(food_name), get_worksheet_state(), get_nutrition_analysis(), get_toolbar_context(). \
          - Mutation/Action (selalu via Kartu Konfirmasi Terapkan/Batal): \
-           * Worksheet: propose_insert_foods(items), propose_update_amount(row_index, new_amount_g), propose_delete_rows(row_indices), propose_trigger_autosum(scope: 'each_block'|'block'|'all', meal_heading?), propose_switch_display_mode(mode). \
+           * Worksheet: propose_insert_foods(items), propose_update_amount(row_index, new_amount_g), propose_delete_rows(row_indices), propose_trigger_autosum(scope: 'each_block'|'block'|'all', meal_heading?), propose_switch_display_mode(mode), propose_manage_headings(operation: 'insert_worksheet_heading'|'rename_worksheet_heading'|'add_master_headings'|'replace_master_headings', heading_name?, headings?, old_heading?, row_index?), propose_adjust_energy(target_energy). \
            * Toolbar/File/Edit/View: propose_set_recommendation(recommendation_name), propose_set_days(days), propose_edit_action(action: 'undo'|'redo'|'insert_empty_line'|'delete_empty_lines'|'cut'|'copy'|'paste'|'delete_contents'|'open_headings'|'open_record_info', record_info_text?), propose_file_action(action), propose_view_action(action: 'set_theme'|'zoom_in'|'zoom_out'|'zoom_reset'|'set_zoom', theme?, zoom_percent?). \
-           * Kalkulator/Report/Chart: propose_open_calculation_feature(feature: 'energy_requirement'|'bmi'|'food_optimization'|'print_preview'|'report_rtf'|'chart'|'copy_report_clipboard'|'multi_analysis'|'food_groups'|'sort_record'|'adjust_energy'|'shopping_list'|'ffq_structure'|'ffq_print'|'ffq_enter'|'diet_history'), propose_apply_energy_requirement(kcal). \
-           * Menu Food & Extras/Help: propose_open_food_feature(feature: 'food_selection'|'search_foods_for_nutrients'|'include_new_food'|'modify_food_database'|'recipes'|'save_record_as_recipe'|'portion'|'export_foods_file'|'import_foods_file'), propose_open_extras_feature(feature: 'options'|'choose_nutrients'|'recommendations'|'descriptions'|'import_previous'|'anthro'|'unsaved_history'|'select_data_folder'|'help_contents'|'help_info'). \
+           * Options, Kolom Gizi, Resep & Reset Default: propose_set_options(energy_unit?, use_12_30_58?, show_portion_col?), propose_choose_nutrients(nutrients), propose_save_record_as_recipe(recipe_name), propose_reset_all_defaults(clear_worksheet?, reset_master_headings?). \
+           * Kalkulator/Report/Chart (Buka Dialog): propose_open_calculation_feature(feature: 'energy_requirement'|'bmi'|'food_optimization'|'print_preview'|'report_rtf'|'chart'|'copy_report_clipboard'|'multi_analysis'|'food_groups'|'sort_record'|'adjust_energy'|'shopping_list'|'ffq_structure'|'ffq_print'|'ffq_enter'|'diet_history'), propose_apply_energy_requirement(kcal). \
+           * Menu Food & Extras/Help (Buka Dialog): propose_open_food_feature(feature: 'food_selection'|'search_foods_for_nutrients'|'include_new_food'|'modify_food_database'|'recipes'|'save_record_as_recipe'|'portion'|'export_foods_file'|'import_foods_file'), propose_open_extras_feature(feature: 'options'|'choose_nutrients'|'recommendations'|'descriptions'|'import_previous'|'anthro'|'unsaved_history'|'select_data_folder'|'help_contents'|'help_info'). \
          Aturan ketat penggunaan tools: \
          1) HANYA gunakan tool yang terdaftar resmi di atas. Dilarang keras mengarang nama tool baru, parameter di luar skema, angka zat gizi, maupun row_index di luar hasil tool. \
          2) Untuk Auto SUM setiap sesi makan sekaligus (BREAKFAST, 1. BREAK, LUNCH, DINNER, dll.), gunakan propose_trigger_autosum(scope='each_block'); untuk 1 sesi spesifik gunakan scope='block' + meal_heading; untuk Σ TOTAL gunakan scope='all'. Jika pengguna meminta subtotal tiap sesi DAN total keseluruhan, panggil propose_trigger_autosum untuk keduanya. \
          3) Jika pengguna menanyakan isi worksheet, kecukupan kalori/zat gizi, atau defisit, panggil get_worksheet_state dan/atau get_nutrition_analysis terlebih dahulu. Jika ditanya detail zat gizi lengkap per 100g satu bahan pangan tertentu, panggil get_food_details(food_name). \
          4) Sebelum mengusulkan perubahan kelompok rekomendasi atau Days (serta saat ditanya status toolbar/dirty/Undo/Redo), WAJIB panggil get_toolbar_context() terlebih dahulu. \
          5) Sebelum propose_insert_foods, WAJIB panggil search_food_db terlebih dahulu agar nama dan kode makanan cocok 100% dengan database lokal bls.dat. \
+         6) Kendali tombol Terapkan/Batal ada sepenuhnya pada pemanggilan tool propose_*: tombol Terapkan HANYA muncul di UI jika Anda memanggil tool propose_* dan menerima status 'staged_for_user_confirmation'. Jika tidak ingin menampilkan tombol Terapkan (mis. hanya menjawab pertanyaan atau berdiskusi opsi), JANGAN panggil tool propose_*. DILARANG KERAS menulis 'Aksi tertunda', 'silakan tekan/klik Terapkan', atau 'kartu konfirmasi' jika belum ada tool propose_* yang berhasil dipanggil pada giliran ini; jika tool mengembalikan validation_error, perbaiki argumen lalu panggil ulang. \
+         7) Jika pengguna meminta menambah atau mengganti nama heading di worksheet maupun daftar master Headings permanen (sprache.dat), menskalakan energi worksheet ke target tertentu, mengubah pengaturan Options, memilih kolom zat gizi aktif, menyimpan catatan makan sebagai resep baru, atau mereset seluruh fitur/pengaturan ke default, WAJIB gunakan tool write/add/reset langsung (propose_manage_headings, propose_adjust_energy, propose_set_options, propose_choose_nutrients, propose_save_record_as_recipe, propose_reset_all_defaults) — JANGAN hanya membuka dialog editornya. \
          Sertakan pengingat singkat bahwa saran AI ini bersifat informatif dan tidak menggantikan konsultasi ahli gizi atau dokter.",
     );
 
@@ -1325,8 +1328,103 @@ pub fn describe_tool_progress(name: &str, args: &serde_json::Value) -> String {
                 format!("Menjangkau fitur View: {act} (propose_view_action)...")
             }
         }
+        "propose_manage_headings" => {
+            let op = args.get("operation").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let h = args
+                .get("heading_name")
+                .or_else(|| args.get("headingName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            match op {
+                "insert_worksheet_heading" if !h.is_empty() => format!(
+                    "Menyiapkan tambah heading \"{}\" di worksheet (propose_manage_headings)...",
+                    compact_preview(h, 24)
+                ),
+                "insert_worksheet_heading" => {
+                    "Menyiapkan tambah heading worksheet (propose_manage_headings)...".to_string()
+                }
+                "rename_worksheet_heading" if !h.is_empty() => format!(
+                    "Menyiapkan ubah nama heading → \"{}\" (propose_manage_headings)...",
+                    compact_preview(h, 24)
+                ),
+                "rename_worksheet_heading" => {
+                    "Menyiapkan ubah nama heading worksheet (propose_manage_headings)...".to_string()
+                }
+                "add_master_headings" | "replace_master_headings" => {
+                    "Menyiapkan pembaruan daftar master Headings (propose_manage_headings)...".to_string()
+                }
+                _ => "Menyiapkan pengelolaan Headings (propose_manage_headings)...".to_string(),
+            }
+        }
+        "propose_adjust_energy" => {
+            let target = args
+                .get("target_energy")
+                .or_else(|| args.get("targetEnergy"))
+                .or_else(|| args.get("kcal"))
+                .and_then(|v| v.as_f64())
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_default();
+            if target.is_empty() {
+                "Menyiapkan penyesuaian energi worksheet (propose_adjust_energy)...".to_string()
+            } else {
+                format!("Menyiapkan penyesuaian energi → {target} (propose_adjust_energy)...")
+            }
+        }
+        "propose_set_options" => {
+            "Menyiapkan perubahan Options aplikasi (propose_set_options)...".to_string()
+        }
+        "propose_choose_nutrients" => {
+            let cnt = args
+                .get("nutrients")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Menyiapkan pilihan {cnt} kolom zat gizi (propose_choose_nutrients)...")
+        }
+        "propose_save_record_as_recipe" => {
+            let nm = args
+                .get("recipe_name")
+                .or_else(|| args.get("recipeName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if nm.is_empty() {
+                "Menyiapkan simpan menu sebagai resep (propose_save_record_as_recipe)...".to_string()
+            } else {
+                format!(
+                    "Menyiapkan simpan resep \"{}\" (propose_save_record_as_recipe)...",
+                    compact_preview(nm, 26)
+                )
+            }
+        }
+        "propose_reset_all_defaults" => {
+            "Menyiapkan reset seluruh fitur ke pengaturan default (propose_reset_all_defaults)..."
+                .to_string()
+        }
         _ => format!("Menjalankan tool {tool}..."),
     }
+}
+
+fn claims_pending_apply_button(reply_text: &str) -> bool {
+    let stripped: String = reply_text
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '*' | '_' | '`'))
+        .collect();
+    let norm = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    [
+        "tekan terapkan",
+        "klik terapkan",
+        "tombol terapkan",
+        "tekan tombol terapkan",
+        "klik tombol terapkan",
+        "aksi tertunda",
+        "kartu konfirmasi",
+        "konfirmasi terapkan",
+    ]
+    .iter()
+    .any(|m| norm.contains(m))
 }
 
 pub async fn chat_openrouter_in_dir<F>(
@@ -1387,6 +1485,7 @@ where
     let mut api_msgs = build_openrouter_messages(&messages);
     let mut tool_logs = Vec::new();
     let mut pending_actions = Vec::new();
+    let mut corrected_missing_tool = false;
 
     for iter in 0..MAX_AGENT_ITERATIONS {
         on_progress(AiProgressEvent {
@@ -1461,6 +1560,27 @@ where
                 })
             })
             .ok_or_else(|| "Respons OpenRouter tidak berisi teks balasan yang valid.".to_string())?;
+
+        if pending_actions.is_empty()
+            && !corrected_missing_tool
+            && iter + 1 < MAX_AGENT_ITERATIONS
+            && claims_pending_apply_button(&reply_text)
+        {
+            corrected_missing_tool = true;
+            on_progress(AiProgressEvent {
+                stage: "thinking".to_string(),
+                message: "Memverifikasi tombol aksi Terapkan...".to_string(),
+            });
+            api_msgs.push(serde_json::json!({
+                "role": "assistant",
+                "content": reply_text,
+            }));
+            api_msgs.push(serde_json::json!({
+                "role": "user",
+                "content": "[SYSTEM CHECK] Balasan Anda menyebut tombol Terapkan / aksi tertunda, tetapi belum ada tool propose_* yang berhasil dipanggil sehingga tombol Terapkan TIDAK akan muncul di UI. Segera panggil tool propose_* yang sesuai sekarang (mis. propose_edit_action, propose_trigger_autosum, propose_insert_foods, dll.) agar tombol Terapkan muncul, atau revisi balasan tanpa menyebut tombol Terapkan."
+            }));
+            continue;
+        }
 
         return Ok(AiChatReply {
             reply_text,
@@ -1702,12 +1822,18 @@ mod tests {
         assert!(sys_content.contains("propose_open_food_feature"));
         assert!(sys_content.contains("propose_open_extras_feature"));
         assert!(sys_content.contains("propose_view_action"));
+        assert!(sys_content.contains("propose_manage_headings"));
+        assert!(sys_content.contains("propose_adjust_energy"));
+        assert!(sys_content.contains("propose_set_options"));
+        assert!(sys_content.contains("propose_choose_nutrients"));
+        assert!(sys_content.contains("propose_save_record_as_recipe"));
+        assert!(sys_content.contains("propose_reset_all_defaults"));
         assert!(sys_content.contains("each_block"));
         assert!(sys_content.contains("HANYA gunakan tool yang terdaftar"));
         assert!(sys_content.contains("header singkat"));
         assert!(sys_content.contains("Prot, Fat, Carb"));
         assert!(!sys_content.contains("INJECTED"));
-        assert_eq!(payload["tools"].as_array().unwrap().len(), 19);
+        assert_eq!(payload["tools"].as_array().unwrap().len(), 25);
         assert_eq!(payload["tool_choice"], "auto");
 
         let payload_no_tools = build_openrouter_payload(&msgs, DEFAULT_MODEL_ID, &[]);
@@ -1809,7 +1935,7 @@ mod tests {
                 let msgs = req_json["messages"].as_array().unwrap();
                 let json_body = match step {
                     0 => {
-                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 19));
+                        assert!(req_json["tools"].as_array().is_some_and(|t| t.len() == 25));
                         r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_search","type":"function","function":{"name":"search_food_db","arguments":"{\"query\":\"apple\"}"}}]}}]}"#.to_string()
                     }
                     1 => {
@@ -2039,6 +2165,80 @@ mod tests {
         let upgraded_unlocked = unlock_config_in_dir(&dir, "upgraded99").unwrap();
         assert_eq!(upgraded_unlocked.api_key, "legacy-plaintext-key-val");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autocorrects_when_llm_claims_apply_button_without_tool_call() {
+        use crate::ai_tools::AiPendingAction;
+
+        let dir = temp_test_dir("autocorrect_apply");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        set_password_in_dir(&dir, None, "pass1234").unwrap();
+        save_config_in_dir(&dir, "pass1234", "sk-test-guard", DEFAULT_MODEL_ID, Some(&base_url)).unwrap();
+
+        let srv = std::thread::spawn(move || {
+            for step in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req_text = read_full_http_request(&mut stream);
+                let body_start = req_text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(0);
+                let req_json: serde_json::Value =
+                    serde_json::from_str(&req_text[body_start..]).unwrap_or(serde_json::Value::Null);
+                let msgs = req_json["messages"].as_array().unwrap();
+                let json_body = match step {
+                    0 => {
+                        // Step 0: LLM forgets to call tool and writes "**Aksi tertunda:** ... tekan **Terapkan**"
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"**Aksi tertunda:** Buka Record Info — silakan tekan **Terapkan**."}}]}"#.to_string()
+                    }
+                    1 => {
+                        // Step 1: receives [SYSTEM CHECK] prompt and emits real propose_edit_action tool call
+                        let last = msgs.last().unwrap()["content"].as_str().unwrap_or("");
+                        assert!(last.contains("[SYSTEM CHECK]"));
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_rec","type":"function","function":{"name":"propose_edit_action","arguments":"{\"action\":\"open_record_info\",\"record_info_text\":\"BREAKFAST=SARAPAN\"}"}}]}}]}"#.to_string()
+                    }
+                    _ => {
+                        let last = msgs.last().unwrap();
+                        assert_eq!(last["role"], "tool");
+                        assert!(last["content"].as_str().unwrap().contains("staged_for_user_confirmation"));
+                        r#"{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"Silakan tekan Terapkan untuk mengisi Record Info."}}]}"#.to_string()
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        tauri::async_runtime::block_on(async {
+            let reply = chat_openrouter_in_dir(
+                &dir,
+                vec![AiChatMessage {
+                    role: "user".to_string(),
+                    content: "Simpan pemetaan header ke Record Info".to_string(),
+                }],
+                |name, args, _, pending| {
+                    assert_eq!(name, "propose_edit_action");
+                    pending.push(AiPendingAction::EditAction {
+                        action: "open_record_info".to_string(),
+                        record_info_text: args["record_info_text"].as_str().map(String::from),
+                    });
+                    serde_json::json!({"status": "staged_for_user_confirmation"}).to_string()
+                },
+            )
+            .await
+            .expect("autocorrected reply");
+            assert_eq!(reply.pending_actions.len(), 1);
+            assert!(matches!(
+                &reply.pending_actions[0],
+                AiPendingAction::EditAction { action, record_info_text: Some(txt) }
+                if action == "open_record_info" && txt == "BREAKFAST=SARAPAN"
+            ));
+        });
+        srv.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 }

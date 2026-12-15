@@ -1399,6 +1399,47 @@ fn save_descriptions_cmd(
 }
 
 #[tauri::command]
+fn save_headings_cmd(
+    headings: Vec<String>,
+    state: State<Mutex<AppState>>,
+) -> Result<Vec<String>, String> {
+    let mut clean_headings: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for raw in headings {
+        let cleaned: String = raw
+            .replace(['\r', '\n', '\t'], " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cleaned.is_empty() {
+            continue;
+        }
+        let clipped: String = cleaned.chars().take(60).collect();
+        let key = clipped.to_lowercase();
+        if seen.insert(key) {
+            clean_headings.push(clipped);
+            if clean_headings.len() >= 30 {
+                break;
+            }
+        }
+    }
+    if clean_headings.is_empty() {
+        return Err("Daftar headings tidak boleh kosong.".to_string());
+    }
+
+    let mut st = state.lock().map_err(|_| "State lock failed")?;
+    let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
+    let spr_path = resolve_data_file(&dir, "sprache.dat");
+    let occ_count = st.occupation_count.min(st.activities.len());
+    let occ = st.activities[..occ_count].to_vec();
+    let spr = st.activities[occ_count..].to_vec();
+    save_sprache_full(&spr_path, &st.meta, &clean_headings, &occ, &spr)?;
+    let (re_headings, _, _) = parse_sprache_extras(&spr_path)?;
+    st.headings = re_headings.clone();
+    Ok(re_headings)
+}
+
+#[tauri::command]
 fn reset_sprache_cmd(state: State<Mutex<AppState>>) -> Result<(), String> {
     let mut st = state.lock().map_err(|_| "State lock failed")?;
     let dir = st.data_dir.clone().ok_or("Dataset not loaded")?;
@@ -1894,6 +1935,109 @@ fn set_ui_zoom_cmd(webview: tauri::WebviewWindow, scale: f64) -> Result<f64, Str
     Ok(clamped)
 }
 
+#[cfg(target_os = "windows")]
+fn detect_windows_apps_theme() -> Option<&'static str> {
+    use std::ffi::c_void;
+
+    const HKEY_CURRENT_USER: isize = -2147483647_i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    fn wide_z(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let sub_key = wide_z("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value_name = wide_z("AppsUseLightTheme");
+    let mut val: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    // Safety: `sub_key` and `value_name` are null-terminated UTF-16 buffers valid for this call,
+    // and `val`/`size` point to stack storage of matching size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub_key.as_ptr(),
+            value_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut val as *mut u32).cast::<c_void>(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    Some(if val == 0 { "dark" } else { "light" })
+}
+
+#[cfg(target_os = "macos")]
+fn detect_macos_system_theme(window: &tauri::WebviewWindow) -> &'static str {
+    if let Ok(output) = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleInterfaceStyle"])
+        .output()
+    {
+        if output.status.success() {
+            let style = String::from_utf8_lossy(&output.stdout);
+            if style.trim().eq_ignore_ascii_case("dark") {
+                return "dark";
+            }
+        } else {
+            // macOS omits AppleInterfaceStyle when Appearance is Light.
+            return "light";
+        }
+    }
+    match window.theme() {
+        Ok(tauri::Theme::Light) => "light",
+        _ => "dark",
+    }
+}
+
+fn detect_system_theme(window: &tauri::WebviewWindow) -> &'static str {
+    #[cfg(target_os = "windows")]
+    if let Some(theme) = detect_windows_apps_theme() {
+        return theme;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return detect_macos_system_theme(window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    match window.theme() {
+        Ok(tauri::Theme::Light) => "light",
+        _ => "dark",
+    }
+}
+
+#[tauri::command]
+fn set_window_theme_cmd(mode: String, window: tauri::WebviewWindow) -> Result<String, String> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "dark" => {
+            let _ = window.set_theme(Some(tauri::Theme::Dark));
+            Ok("dark".to_string())
+        }
+        "light" => {
+            let _ = window.set_theme(Some(tauri::Theme::Light));
+            Ok("light".to_string())
+        }
+        _ => {
+            let _ = window.set_theme(None);
+            Ok(detect_system_theme(&window).to_string())
+        }
+    }
+}
+
 fn resolve_autosave_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
@@ -2233,6 +2377,7 @@ fn main() {
             recalculate_all_recipes_cmd,
             save_record_as_recipe_cmd,
             save_descriptions_cmd,
+            save_headings_cmd,
             reset_sprache_cmd,
             get_deckung_details_cmd,
             run_multi_analysis_cmd,
@@ -2248,6 +2393,7 @@ fn main() {
             get_anthro_curves_cmd,
             open_external_url_cmd,
             set_ui_zoom_cmd,
+            set_window_theme_cmd,
             save_autosave_snapshot_cmd,
             list_autosave_snapshots_cmd,
             load_autosave_snapshot_cmd,
@@ -2568,5 +2714,15 @@ mod context_menu_tests {
         assert_eq!(fs::read(&p2).unwrap(), b"second");
         let _ = fs::remove_file(&p1);
         let _ = fs::remove_file(&p2);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn detect_windows_apps_theme_returns_valid_theme_or_none() {
+        let detected = detect_windows_apps_theme();
+        assert!(matches!(detected, Some("dark") | Some("light") | None));
+        if let Some(theme) = detected {
+            eprintln!("detected_windows_apps_theme={theme}");
+        }
     }
 }

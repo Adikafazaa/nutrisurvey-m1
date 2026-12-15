@@ -25,6 +25,7 @@ import {
   formatNative,
   tsvToHtmlTable,
   sanitizeDisplayIndices,
+  DEFAULT_DISPLAY_INDICES,
   clampUiZoom,
   normalizeUiTheme,
   UI_ZOOM_STEP,
@@ -365,6 +366,58 @@ configureAiChatbot({
   },
   onSyncWorkspace: syncWorkspace,
   onUiSync: () => updateHeaderUI(),
+  onPrefsSaved: () => {
+    savePrefs();
+    syncWorkspace();
+  },
+  onSaveMasterHeadings: async (act) => {
+    const incoming = (Array.isArray(act?.headings) ? act.headings : [])
+      .map((h) => String(h ?? "").replace(/[\r\n\t]+/g, " ").trim())
+      .filter(Boolean);
+    if (!incoming.length) return false;
+    let nextHeadings;
+    if (act.operation === "replace_master_headings") {
+      nextHeadings = incoming.slice(0, 30);
+    } else {
+      const seen = new Set();
+      nextHeadings = [];
+      for (const h of [...(state.headings || []), ...incoming]) {
+        const clean = String(h ?? "").replace(/[\r\n\t]+/g, " ").trim();
+        if (!clean) continue;
+        const k = clean.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        nextHeadings.push(clean);
+        if (nextHeadings.length >= 30) break;
+      }
+    }
+    const saved = await invoke("save_headings_cmd", { headings: nextHeadings });
+    if (Array.isArray(saved) && saved.length) state.headings = saved;
+    updateHeaderUI();
+    return true;
+  },
+  onSaveRecordAsRecipe: async (act) => {
+    const nm = String(act?.recipeName || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 60);
+    if (!nm) throw new Error("Nama resep tidak boleh kosong.");
+    const ings = state.rows
+      .filter((r) => r && r.kind === "food" && Number(r.grams) > 0)
+      .map((r) => ({
+        grams: Number(r.grams),
+        code: String(r.code || ""),
+        name: String(r.name || ""),
+        notes: String(r.portion || ""),
+      }));
+    if (!ings.length) {
+      throw new Error("Worksheet belum memiliki bahan makanan (> 0 g) untuk disimpan sebagai resep.");
+    }
+    await invoke("save_record_as_recipe_cmd", { name: nm, ingredients: ings });
+    if (state.dataDir) await loadFolder(state.dataDir);
+    return true;
+  },
+  onResetAllDefaults: (act) => resetAllFeaturesToDefault({
+    clearWorksheet: Boolean(act?.clearWorksheet),
+    resetMasterHeadings: act?.resetMasterHeadings !== false,
+  }),
 });
 
 async function loadFolder(dir) {
@@ -444,21 +497,46 @@ function resolveEffectiveTheme(mode) {
     : "dark";
 }
 
+let themeReqSeq = 0;
+
 function syncNativeWindowTheme(effective) {
   try {
-    window.__TAURI__?.window?.getCurrentWindow?.()?.setTheme?.(effective)?.catch?.(() => {});
+    window.__TAURI__?.window?.getCurrentWindow?.()?.setTheme?.(effective ?? null)?.catch?.(() => {});
   } catch {}
+}
+
+function setDomTheme(effective) {
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.dataset.theme = effective === "light" ? "light" : "dark";
+  }
 }
 
 function applyUiTheme(targetTheme, persist = true) {
   const next = normalizeUiTheme(targetTheme);
   state.uiTheme = next;
-  const effective = resolveEffectiveTheme(next);
-  if (typeof document !== "undefined" && document.documentElement) {
-    document.documentElement.dataset.theme = effective;
-  }
-  syncNativeWindowTheme(effective);
   if (persist) savePrefs();
+  const seq = ++themeReqSeq;
+  if (next === "dark" || next === "light") {
+    setDomTheme(next);
+    if (typeof invoke === "function") {
+      invoke("set_window_theme_cmd", { mode: next })?.catch?.(() => syncNativeWindowTheme(next));
+    } else {
+      syncNativeWindowTheme(next);
+    }
+  } else if (typeof invoke === "function") {
+    Promise.resolve(invoke("set_window_theme_cmd", { mode: "system" }))
+      .then((eff) => {
+        if (seq !== themeReqSeq || state.uiTheme !== "system") return;
+        setDomTheme(eff);
+      })
+      .catch(() => {
+        if (seq !== themeReqSeq || state.uiTheme !== "system") return;
+        syncNativeWindowTheme(null);
+        setDomTheme(resolveEffectiveTheme("system"));
+      });
+  } else {
+    setDomTheme(resolveEffectiveTheme("system"));
+  }
   return next;
 }
 
@@ -809,6 +887,70 @@ function doNewPlanReset() {
   syncWorkspace();
 }
 
+async function resetAllFeaturesToDefault({ clearWorksheet = false, resetMasterHeadings = true } = {}) {
+  state.kcal = true;
+  state.use123058 = true;
+  state.showPortionCol = false;
+  state.days = 1;
+  state.recGroupIndex = 0;
+  state.targetEnergyKcal = null;
+  state.displayMode = "TA";
+  state.colWidths = {};
+  state.savedPresets = [];
+  state.displayIndices = sanitizeDisplayIndices([...DEFAULT_DISPLAY_INDICES], state.meta);
+  state.userTouchedPrefs = false;
+  applyUiZoom(1.0, false);
+  applyUiTheme("dark", false);
+  if (clearWorksheet) doNewPlanReset();
+  if (resetMasterHeadings && state.loaded) {
+    try { await invoke("reset_sprache_cmd"); } catch {}
+  }
+  if (state.loaded && state.dataDir) {
+    savePrefs();
+    await loadFolder(state.dataDir);
+  } else {
+    savePrefs();
+    await syncWorkspace();
+  }
+}
+
+function openResetAllFeaturesDialog() {
+  showModal({
+    title: "Reset All Features to Default",
+    width: "420px",
+    bodyHtml: `
+      <div style="font-size:12px;line-height:1.45">
+        <p style="margin:0 0 8px">Mengembalikan seluruh fitur &amp; pengaturan aplikasi ke kondisi default:</p>
+        <ul style="margin:0 0 8px;padding-left:18px">
+          <li><b>Options (non-Print):</b> satuan energi <code>kcal</code>, rasio makronutrien <code>Calculated</code>, kolom Portion disembunyikan</li>
+          <li><b>Kolom &amp; Tampilan:</b> kolom zat gizi default, lebar kolom, mode <code>TA</code>, UI Zoom <code>100%</code>, tema <code>Dark</code></li>
+          <li><b>Parameter Sesi:</b> <code>Days = 1</code>, Rec Group awal, target energi direset, daftar master Headings (<code>sprache.dat</code>) kembali ke bawaan asli</li>
+        </ul>
+        <p style="margin:0 0 8px;color:var(--muted)">API Key / password AI, file <code>.epl</code> tersimpan, dan database/resep <code>bls.dat</code> tetap aman dan tidak dihapus.</p>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
+          <input type="checkbox" id="reset-all-clear-ws" />
+          <span>Juga kosongkan isi worksheet saat ini</span>
+        </label>
+      </div>`,
+    buttons: [
+      { label: "Cancel", onClick: closeModal },
+      {
+        label: "Reset to Default",
+        primary: true,
+        onClick: async (bd) => {
+          const clearWorksheet = Boolean(bd.querySelector("#reset-all-clear-ws")?.checked);
+          closeModal();
+          try {
+            await resetAllFeaturesToDefault({ clearWorksheet, resetMasterHeadings: true });
+          } catch (err) {
+            openMessageModal({ title: "Reset Error", message: String(err) });
+          }
+        },
+      },
+    ],
+  });
+}
+
 function confirmDiscardOrSaveAs(onProceed) {
   if (!state.dirty) {
     onProceed();
@@ -1112,6 +1254,7 @@ setHeaderHandlers({
   openImportPrevious: () => openImportPreviousModal(() => loadFolder(state.dataDir)),
   openAnthro: openAnthroModal,
   openRecordInfo: openRecordInfoDialog,
+  resetAllFeatures: openResetAllFeaturesDialog,
   openHelp: openHelpModal,
   toggleAiSidebar,
   isAiSidebarOpen,
@@ -1291,6 +1434,11 @@ window.addEventListener("keydown", (e) => {
 
 loadPrefs();
 applyUiTheme(state.uiTheme, false);
+window.__TAURI__?.window?.getCurrentWindow?.()?.onThemeChanged?.(({ payload }) => {
+  if (state.uiTheme === "system" && (payload === "dark" || payload === "light")) {
+    setDomTheme(payload);
+  }
+})?.catch?.(() => {});
 if (typeof window !== "undefined" && window.matchMedia) {
   const themeMql = window.matchMedia("(prefers-color-scheme: light)");
   const onSystemThemeChange = () => {

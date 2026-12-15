@@ -189,6 +189,8 @@ function getMenuItems(key) {
       { sep: true },
       { label: "&Headings...", sc: `${mod}+U`, disabled: dis, fn: () => handlers.openHeadings?.(state.activeCell.row) },
       { label: "I&nformation for the food record", disabled: dis, fn: () => handlers.openRecordInfo?.() },
+      { sep: true },
+      { label: "&Reset All Features to Default...", fn: () => handlers.resetAllFeatures?.() },
     ];
   }
   if (key === "calc") {

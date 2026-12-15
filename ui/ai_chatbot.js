@@ -9,6 +9,7 @@ import {
   redoMutation,
   insertLineAtActiveRow,
   storeCachedWorkspaceResult,
+  sanitizeDisplayIndices,
 } from "./state.js";
 import { ICONS } from "./icons.js";
 
@@ -35,6 +36,10 @@ let onFoodFeatureFn = null;
 let onExtrasFeatureFn = null;
 let onSyncWorkspaceFn = null;
 let onUiSyncFn = null;
+let onSaveMasterHeadingsFn = null;
+let onSaveRecordAsRecipeFn = null;
+let onPrefsSavedFn = null;
+let onResetAllDefaultsFn = null;
 
 let aiSidebarOpen = false;
 let isSending = false;
@@ -66,6 +71,10 @@ export function configureAiChatbot(opts = {}) {
   if ("onExtrasFeature" in opts) onExtrasFeatureFn = opts.onExtrasFeature || null;
   if ("onSyncWorkspace" in opts) onSyncWorkspaceFn = opts.onSyncWorkspace || null;
   if ("onUiSync" in opts) onUiSyncFn = opts.onUiSync || null;
+  if ("onSaveMasterHeadings" in opts) onSaveMasterHeadingsFn = opts.onSaveMasterHeadings || null;
+  if ("onSaveRecordAsRecipe" in opts) onSaveRecordAsRecipeFn = opts.onSaveRecordAsRecipe || null;
+  if ("onPrefsSaved" in opts) onPrefsSavedFn = opts.onPrefsSaved || null;
+  if ("onResetAllDefaults" in opts) onResetAllDefaultsFn = opts.onResetAllDefaults || null;
 }
 
 export function clampAiSidebarWidth(rawWidth, viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280) {
@@ -1061,6 +1070,64 @@ function formatPendingActionLines(act) {
     };
     return [`<strong>${escHtml(featLabels[act.feature] || act.feature)}</strong>`];
   }
+  if (act.type === "manage_headings") {
+    const list = Array.isArray(act.headings) && act.headings.length
+      ? act.headings
+      : (act.headingName ? [act.headingName] : []);
+    if (act.operation === "insert_worksheet_heading") {
+      const loc = Number.isInteger(act.rowIndex) ? ` pada baris #${act.rowIndex + 1}` : "";
+      return [`Tambah heading ke worksheet${loc}: <strong>${list.map((h) => escHtml(h)).join(", ")}</strong>`];
+    }
+    if (act.operation === "rename_worksheet_heading") {
+      const rowInfo = Number.isInteger(act.rowIndex) ? ` (baris #${act.rowIndex + 1})` : "";
+      return [`Ganti nama heading worksheet${rowInfo}: ${escHtml(act.oldHeading || "")} → <strong>${escHtml(act.headingName || "")}</strong>`];
+    }
+    if (act.operation === "add_master_headings") {
+      return [`Tambahkan ke daftar master Headings (<code>sprache.dat</code>): <strong>${list.map((h) => escHtml(h)).join(", ")}</strong>`];
+    }
+    if (act.operation === "replace_master_headings") {
+      return [`Ganti daftar master Headings (<code>sprache.dat</code>) menjadi: <strong>${list.map((h) => escHtml(h)).join(", ")}</strong>`];
+    }
+  }
+  if (act.type === "adjust_energy") {
+    const u = escHtml(act.unit || "kcal");
+    return [`Sesuaikan energi worksheet: ${escHtml(formatNative(act.currentEnergy, 1))} → <strong>${escHtml(formatNative(act.targetEnergy, 1))} ${u}</strong>`];
+  }
+  if (act.type === "set_options") {
+    const parts = [];
+    if (typeof act.kcal === "boolean") parts.push(`Satuan energi: <strong>${act.kcal ? "kcal" : "kJ"}</strong>`);
+    if (typeof act.use123058 === "boolean") {
+      parts.push(`Energi makronutrien: <strong>${act.use123058 ? "Calculated" : "Fix values (12/30/58)"}</strong>`);
+    }
+    if (typeof act.showPortionCol === "boolean") {
+      parts.push(`Kolom Portion: <strong>${act.showPortionCol ? "Tampilkan" : "Sembunyikan"}</strong>`);
+    }
+    return [`Ubah Options: ${parts.join(" · ")}`];
+  }
+  if (act.type === "choose_nutrients") {
+    const names = Array.isArray(act.nutrientNames) && act.nutrientNames.length
+      ? act.nutrientNames
+      : (act.displayIndices || []).map((i) => `#${i}`);
+    return [`Tampilkan ${names.length} kolom zat gizi: <strong>${names.map((n) => escHtml(n)).join(", ")}</strong>`];
+  }
+  if (act.type === "save_record_as_recipe") {
+    return [`Simpan menu worksheet sebagai resep baru: <strong>${escHtml(act.recipeName)}</strong> (${escHtml(act.ingredientCount)} bahan, ${escHtml(formatNative(act.totalGrams, 1))} g)`];
+  }
+  if (act.type === "reset_all_defaults") {
+    const parts = [
+      "Options non-Print (kcal, Calculated 12/30/58, kolom Portion sembunyi)",
+      "Kolom zat gizi default (Choose nutrients)",
+      "Days = 1, Rec Group awal, target energi direset",
+      "Mode tabel TA, UI Zoom 100%, tema Dark",
+    ];
+    if (act.resetMasterHeadings) {
+      parts.push("Daftar master Headings (<code>sprache.dat</code>) kembali ke bawaan asli");
+    }
+    if (act.clearWorksheet) {
+      parts.push("<strong>Kosongkan isi worksheet saat ini</strong>");
+    }
+    return [`Reset seluruh fitur ke default: ${parts.join("; ")}`];
+  }
   return [escHtml(JSON.stringify(act))];
 }
 
@@ -1176,7 +1243,7 @@ const UNLOADED_ALLOWED_EXTRAS = new Set([
 
 function isActionAllowedUnloaded(act) {
   if (!act) return false;
-  if (act.type === "view_action") return true;
+  if (act.type === "view_action" || act.type === "reset_all_defaults") return true;
   return act.type === "open_extras_feature" && UNLOADED_ALLOWED_EXTRAS.has(act.feature);
 }
 
@@ -1188,7 +1255,26 @@ const COMMIT_MUTATION_TYPES = new Set([
   "set_recommendation",
   "set_days",
   "apply_energy_requirement",
+  "adjust_energy",
+  "set_options",
+  "choose_nutrients",
 ]);
+
+function isWorksheetManageHeadings(act) {
+  return Boolean(
+    act &&
+      act.type === "manage_headings" &&
+      (act.operation === "insert_worksheet_heading" || act.operation === "rename_worksheet_heading")
+  );
+}
+
+function isMasterManageHeadings(act) {
+  return Boolean(
+    act &&
+      act.type === "manage_headings" &&
+      (act.operation === "add_master_headings" || act.operation === "replace_master_headings")
+  );
+}
 
 export async function applyPendingActions(actions) {
   const list = Array.isArray(actions) ? actions : [];
@@ -1198,7 +1284,10 @@ export async function applyPendingActions(actions) {
     throw new Error("Dataset NutriSurvey belum dimuat. Buka folder dataset atau plan terlebih dahulu.");
   }
 
-  const commitActions = list.filter((a) => a && COMMIT_MUTATION_TYPES.has(a.type));
+  const commitActions = list.filter((a) => a && (COMMIT_MUTATION_TYPES.has(a.type) || isWorksheetManageHeadings(a)));
+  const masterHeadingsActions = list.filter(isMasterManageHeadings);
+  const saveRecipeActions = list.filter((a) => a && a.type === "save_record_as_recipe");
+  const resetActions = list.filter((a) => a && a.type === "reset_all_defaults");
   const editActions = list.filter((a) => a && a.type === "edit_action");
   const modeActions = list.filter((a) => a && a.type === "switch_display_mode");
   const viewActions = list.filter((a) => a && a.type === "view_action");
@@ -1207,9 +1296,10 @@ export async function applyPendingActions(actions) {
   const extrasFeatureActions = list.filter((a) => a && a.type === "open_extras_feature");
   const fileActions = list.filter((a) => a && a.type === "file_action");
 
+  let prefsChanged = false;
   if (commitActions.length) {
     commitMutation((s) => {
-      // 1. Parameter updates first (recommendation group, days, energy target) inside atomic snapshot
+      // 1. Parameter updates first (recommendation group, days, energy target, options, nutrients) inside atomic snapshot
       for (const act of commitActions) {
         if (act.type === "set_recommendation") {
           const labels = s.recFiles?.[s.recFile] || [];
@@ -1236,6 +1326,16 @@ export async function applyPendingActions(actions) {
             throw new Error("Target energi harus berada di rentang 300..15000 kcal.");
           }
           s.targetEnergyKcal = kcal;
+        } else if (act.type === "set_options") {
+          if (typeof act.kcal === "boolean") s.kcal = act.kcal;
+          if (typeof act.use123058 === "boolean") s.use123058 = act.use123058;
+          if (typeof act.showPortionCol === "boolean") s.showPortionCol = act.showPortionCol;
+          s.userTouchedPrefs = true;
+          prefsChanged = true;
+        } else if (act.type === "choose_nutrients") {
+          s.displayIndices = sanitizeDisplayIndices(act.displayIndices, s.meta);
+          s.userTouchedPrefs = true;
+          prefsChanged = true;
         }
       }
 
@@ -1268,7 +1368,76 @@ export async function applyPendingActions(actions) {
         s.rows.splice(idx, 1);
       }
 
-      // 4. Insert proposed food items (1 blank separator row after each meal_heading block, no double blanks)
+      // 4. Insert / rename worksheet headings before food insertions
+      for (const act of commitActions) {
+        if (!isWorksheetManageHeadings(act)) continue;
+        if (act.operation === "insert_worksheet_heading") {
+          const toInsert = Array.isArray(act.headings) && act.headings.length
+            ? act.headings
+            : (act.headingName ? [act.headingName] : []);
+          const makeHeadingRow = (h) => ({
+            kind: "heading",
+            code: "",
+            name: h,
+            grams: 0,
+            portion: "",
+            gramsText: null,
+            meal: h,
+          });
+          if (Number.isInteger(act.rowIndex) && act.rowIndex >= 0) {
+            let pos = Math.min(act.rowIndex, s.rows.length);
+            for (const h of toInsert) {
+              const clean = String(h || "").trim();
+              if (!clean) continue;
+              s.rows.splice(pos, 0, makeHeadingRow(clean));
+              pos += 1;
+            }
+          } else {
+            let lastIdx = lastNonEmptyGridRowIdx(s.rows);
+            for (let hi = 0; hi < toInsert.length; hi++) {
+              const clean = String(toInsert[hi] || "").trim();
+              if (!clean) continue;
+              let insertAt = 0;
+              if (lastIdx >= 0) {
+                const prevMeal = s.rows[lastIdx]?.meal || clean;
+                ensureSingleEmptyRowAfter(s.rows, lastIdx, prevMeal);
+                insertAt = lastIdx + 2;
+              }
+              s.rows.splice(insertAt, 0, makeHeadingRow(clean));
+              lastIdx = insertAt;
+              if (hi < toInsert.length - 1) {
+                ensureSingleEmptyRowAfter(s.rows, insertAt, clean);
+              }
+            }
+          }
+        } else if (act.operation === "rename_worksheet_heading") {
+          const newH = String(act.headingName || "").trim();
+          if (!newH) throw new Error("Nama heading baru tidak boleh kosong.");
+          let targetIdx = -1;
+          if (Number.isInteger(act.rowIndex) && s.rows[act.rowIndex]?.kind === "heading") {
+            targetIdx = act.rowIndex;
+          } else if (act.oldHeading) {
+            const oldLow = String(act.oldHeading).trim().toLowerCase();
+            targetIdx = s.rows.findIndex(
+              (r) => r && r.kind === "heading" && String(r.name || "").trim().toLowerCase() === oldLow
+            );
+          }
+          if (targetIdx < 0) {
+            throw new Error(`Heading "${act.oldHeading || ""}" tidak ditemukan di worksheet.`);
+          }
+          s.rows[targetIdx].name = newH;
+          s.rows[targetIdx].meal = newH;
+          for (let ri = targetIdx + 1; ri < s.rows.length; ri++) {
+            const rr = s.rows[ri];
+            if (!rr) continue;
+            if (rr.kind === "heading") break;
+            if (rr.kind === "autosum" && rr.sumScope === "all") break;
+            rr.meal = newH;
+          }
+        }
+      }
+
+      // 5. Insert proposed food items (1 blank separator row after each meal_heading block, no double blanks)
       for (const act of commitActions) {
         if (act.type !== "insert_foods") continue;
         for (const it of act.items || []) {
@@ -1320,7 +1489,26 @@ export async function applyPendingActions(actions) {
         }
       }
 
-      // 5. Trigger Auto SUM rows (each_block, specific/last block, or grand total) without duplicating existing SUMs
+      // 6. Scale food amounts proportionally when adjusting energy target
+      for (const act of commitActions) {
+        if (act.type !== "adjust_energy") continue;
+        const curE = Number(act.currentEnergy);
+        const tgtE = Number(act.targetEnergy);
+        if (!Number.isFinite(curE) || curE <= 0 || !Number.isFinite(tgtE) || tgtE <= 0) {
+          throw new Error("Nilai energi saat ini atau target tidak valid untuk penyesuaian energi.");
+        }
+        const factor = tgtE / curE;
+        for (const r of s.rows) {
+          if (r && r.kind === "food" && (Number(r.grams) || 0) !== 0) {
+            const v = Math.fround(r.grams * factor);
+            r.grams = Math.sign(v) * Math.floor(Math.abs(v) + 0.5);
+            r.gramsText = null;
+            r.portion = "";
+          }
+        }
+      }
+
+      // 7. Trigger Auto SUM rows (each_block, specific/last block, or grand total) without duplicating existing SUMs
       for (const act of commitActions) {
         if (act.type !== "trigger_autosum") continue;
         const makeSumRow = (sumScope, meal) => ({
@@ -1416,6 +1604,21 @@ export async function applyPendingActions(actions) {
         }
       }
     });
+    if (prefsChanged) {
+      onPrefsSavedFn?.();
+    }
+  }
+
+  for (const act of masterHeadingsActions) {
+    await onSaveMasterHeadingsFn?.(act);
+  }
+
+  for (const act of saveRecipeActions) {
+    await onSaveRecordAsRecipeFn?.(act);
+  }
+
+  for (const act of resetActions) {
+    await onResetAllDefaultsFn?.(act);
   }
 
   for (const act of editActions) {
